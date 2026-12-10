@@ -132,7 +132,7 @@ const Navbar = ({ isAdmin, user }: { isAdmin: boolean, user: any }) => {
     await signInWithGoogle();
   };
 
-  const navLinks = [
+  const navLinks: { name: string; path: string; dropdown?: { name: string; path: string }[] }[] = [
     { name: 'Map', path: '/map' },
     { name: 'Water', path: '/ground-truth/water-stress' },
     { name: 'Research', path: '/article' },

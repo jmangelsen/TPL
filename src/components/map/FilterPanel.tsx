@@ -1,5 +1,6 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Layers, Zap, Server, ChevronDown, ChevronRight, PanelLeftClose, Droplets } from 'lucide-react';
+import { announceLegendSheet, isPhonePanel, PhoneSheetBackdrop, PhoneSheetBar, useCloseForCardSheet, usePhonePanel } from './phonePanel';
 import type { LayerVisibility, TechFilter, TxBandFilter } from './InfrastructureMap';
 import { PLANT_TECH_COLORS, TX_BAND_DEFS } from '../../lib/gridTheme';
 import { SearchBar } from './SearchBar';
@@ -62,17 +63,26 @@ function Diamond({ color }: { color: string }) {
 }
 
 export function FilterPanel({ layerVis, onToggleLayer, techFilter, onToggleTech, txBands, onToggleTxBand, onSearchSelect }: FilterPanelProps) {
-  const [collapsed, setCollapsed] = useState(() => typeof window !== 'undefined' && window.innerWidth <= 640);
+  const phone = usePhonePanel();
+  const [collapsed, setCollapsed] = useState(isPhonePanel);
   const [focusSearch, setFocusSearch] = useState(0);
   const [open, setOpen] = useState({ layers: true, voltage: true, fuel: true, dc: true });
   const toggleSec = (key: keyof typeof open) => setOpen((prev) => ({ ...prev, [key]: !prev[key] }));
+  const close = () => setCollapsed(true);
+  useEffect(() => { if (phone) setCollapsed(true); }, [phone]);
+  useCloseForCardSheet(phone && !collapsed, close);
+
+  const expand = () => {
+    setCollapsed(false);
+    if (isPhonePanel()) announceLegendSheet();
+  };
 
   const search = onSearchSelect ? (
     <SearchBar
       variant="sidebar"
       onSelect={onSearchSelect}
       autoFocusToken={focusSearch}
-      onExpandRequest={() => { setCollapsed(false); setFocusSearch((n) => n + 1); }}
+      onExpandRequest={() => { expand(); setFocusSearch((n) => n + 1); }}
       headless={collapsed}
     />
   ) : null;
@@ -80,23 +90,25 @@ export function FilterPanel({ layerVis, onToggleLayer, techFilter, onToggleTech,
   if (collapsed) {
     return (
       <aside className="tpl-legend-sidebar is-collapsed" aria-label="Map layers">
-        <button type="button" className="tpl-legend-fab" onClick={() => setCollapsed(false)} title="Show layers">
+        <button type="button" className="tpl-legend-fab" onClick={expand} title="Show layers">
           <Layers size={16} />
+          {phone && <span className="tpl-legend-fab-label">Layers</span>}
         </button>
         {search}
       </aside>
     );
   }
 
-  return (
-    <aside className="tpl-legend-sidebar" aria-label="Map layers" onWheel={(e) => e.stopPropagation()}>
+  const panel = (
+    <aside className={'tpl-legend-sidebar' + (phone ? ' is-sheet' : '')} aria-label="Map layers" onWheel={(e) => e.stopPropagation()}>
+      {phone && <PhoneSheetBar onClose={close} />}
       <div className="tpl-legend-head">
         <div>
           <div className="tpl-legend-kicker">Grid layers</div>
           <div className="tpl-legend-title">US infrastructure</div>
           <div className="tpl-legend-sub">EIA-860 · HIFLD</div>
         </div>
-        <button type="button" className="tpl-legend-collapse" onClick={() => setCollapsed(true)} title="Hide layers" aria-label="Hide layers">
+        <button type="button" className="tpl-legend-collapse" onClick={close} title="Hide layers" aria-label="Hide layers">
           <PanelLeftClose size={14} />
         </button>
       </div>
@@ -167,5 +179,13 @@ export function FilterPanel({ layerVis, onToggleLayer, techFilter, onToggleTech,
       </div>
       <div className="tpl-legend-foot">EIA · HIFLD · Natural Earth</div>
     </aside>
+  );
+
+  if (!phone) return panel;
+  return (
+    <>
+      <PhoneSheetBackdrop onClose={close} />
+      {panel}
+    </>
   );
 }

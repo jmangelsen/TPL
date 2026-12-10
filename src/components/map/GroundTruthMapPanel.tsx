@@ -1,5 +1,6 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Layers, Activity, FileText, Globe, SlidersHorizontal, ChevronDown, ChevronRight, X } from 'lucide-react';
+import { announceLegendSheet, isPhonePanel, PhoneLauncher, PhoneSheetBackdrop, PhoneSheetBar, useCloseForCardSheet, usePhonePanel } from './phonePanel';
 
 export type LayerVisibility = {
   OPERATIONAL: boolean;
@@ -77,24 +78,30 @@ function ToggleRow({ label, dot, stroke, active, onClick, sublabel }: any) {
 }
 
 export function GroundTruthMapPanel({ layers, setLayers, filters, setFilters }: PanelProps) {
-  const [collapsed, setCollapsed] = useState(false);
+  const phone = usePhonePanel();
+  const [collapsed, setCollapsed] = useState(isPhonePanel);
   const [openSecs, setOpenSecs] = useState({ filters: false, dc: true, impact: true, cba: true, context: false });
   const toggle = (key: keyof typeof openSecs) => setOpenSecs(prev => ({ ...prev, [key]: !prev[key] }));
+  const close = () => setCollapsed(true);
+  useEffect(() => { if (phone) setCollapsed(true); }, [phone]);
+  useCloseForCardSheet(phone && !collapsed, close);
 
   if (collapsed) {
+    if (phone) return <PhoneLauncher onClick={() => { setCollapsed(false); announceLegendSheet(); }} />;
     return <button className="tpl-fp-fab" onClick={() => setCollapsed(false)}><SlidersHorizontal size={18} /></button>;
   }
 
   const toggleLayer = (k: keyof LayerVisibility) => setLayers(p => ({ ...p, [k]: !p[k] }));
 
-  return (
-    <aside className="tpl-filter-panel z-10" style={{ pointerEvents: 'auto' }}>
+  const panel = (
+    <aside className={'tpl-filter-panel z-10' + (phone ? ' is-phone-sheet' : '')} style={{ pointerEvents: 'auto' }}>
+      {phone && <PhoneSheetBar onClose={close} />}
       <div className="tpl-fp-header">
         <div className="tpl-fp-header-text">
           <span className="tpl-fp-header-title" style={{ fontFamily: 'var(--gt-font-display)', fontSize: '18px' }}>Ground Truth</span>
           <span className="tpl-fp-header-sub">Data Centers · Community Impact · CBA Status</span>
         </div>
-        <button className="tpl-fp-close" onClick={() => setCollapsed(true)}><X size={14} /></button>
+        <button className="tpl-fp-close" onClick={close}><X size={14} /></button>
       </div>
       <div className="tpl-fp-stats">
         {/* Hardcoded stats per spec */}
@@ -201,5 +208,13 @@ export function GroundTruthMapPanel({ layers, setLayers, filters, setFilters }: 
         <span className="tpl-fp-footer-badge">BETA</span>
       </div>
     </aside>
+  );
+
+  if (!phone) return panel;
+  return (
+    <>
+      <PhoneSheetBackdrop onClose={close} />
+      {panel}
+    </>
   );
 }
