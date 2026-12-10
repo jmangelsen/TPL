@@ -1,0 +1,230 @@
+import { useEffect, useRef, type MutableRefObject, type RefObject } from 'react';
+import type { IControl, Map } from 'maplibre-gl';
+import type { FeatureCollection, Point } from 'geojson';
+import { MapboxOverlay } from '@deck.gl/mapbox';
+import { applyCamera3d, syncContextLines, syncVoltageLift } from '../../../lib/terrain/mode3d';
+import {
+  columnData,
+  columnElevationScale,
+  minPlantMw,
+  pickPlantColumn,
+  plantColumnLayer,
+  seatColumns,
+  type ColumnDatum,
+} from '../../../lib/terrain/plantColumns';
+
+type MapRef = RefObject<Map | null>;
+
+/**
+ * deck.gl 9.3 reads `map.transform.elevation` to seat its camera on terrain.
+ * MapLibre 6 removed `transform`. This stand-in supplies the two fields deck still
+ * reads, from the public camera, so the overlay does not throw when 3D turns on.
+ */
+function shimDeckTransform(map: Map): void {
+  const target = map as Map & { __tplDeckTransform?: boolean; transform?: unknown };
+  if (target.__tplDeckTransform) return;
+  const shim = {
+    get elevation() {
+      try {
+        return map.getCameraTargetElevation();
+      } catch {
+        return 0;
+      }
+    },
+    get height() {
+      return map.getCanvas()?.clientHeight || 1;
+    },
+  };
+  Object.defineProperty(target, 'transform', { configurable: true, get: () => shim });
+  target.__tplDeckTransform = true;
+}
+
+/** Pitch, bearing, and the Terrarium mesh. Off leaves the map north-up and flat. */
+export function useTerrainCamera(mapRef: MapRef, ready: boolean, on: boolean): void {
+  const seen = useRef(false);
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !ready) return;
+    const animate = seen.current;
+    seen.current = true;
+    return applyCamera3d(map, on, animate);
+  }, [mapRef, ready, on]);
+}
+
+/** Re-apply voltage lift when the trace layers show up after a click. */
+export function useVoltageLift(mapRef: MapRef, ready: boolean, on: boolean, highlightPx: number): void {
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !ready) return;
+    const apply = () => syncVoltageLift(map, on, highlightPx);
+    apply();
+    if (!on) return;
+    map.on('idle', apply);
+    return () => {
+      map.off('idle', apply);
+    };
+  }, [mapRef, ready, on, highlightPx]);
+}
+
+export function useContextLineStyle(mapRef: MapRef, ready: boolean, on: boolean): void {
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !ready) return;
+    const apply = () => syncContextLines(map, on);
+    apply();
+    if (!on) return;
+    map.on('idle', apply);
+    return () => {
+      map.off('idle', apply);
+    };
+  }, [mapRef, ready, on]);
+}
+
+/**
+ * Extruded plant columns on the MapLibre map via deck.gl's MapboxOverlay.
+ * The overlay is created the first time 3D is turned on and cleared when it is off.
+ */
+export function usePlantColumns(
+  mapRef: MapRef,
+  ready: boolean,
+  active: boolean,
+  plants: FeatureCollection<Point> | null | undefined,
+  techOn: Record<string, boolean> | null,
+  deckRef: MutableRefObject<MapboxOverlay | null>,
+): void {
+  const plantsRef = useRef(plants);
+  const techRef = useRef(techOn);
+  const activeRef = useRef(active);
+  plantsRef.current = plants;
+  techRef.current = techOn;
+  activeRef.current = active;
+
+  useEffect(() => {
+    return () => {
+      const map = mapRef.current;
+      const overlay = deckRef.current;
+      deckRef.current = null;
+      if (map && overlay) {
+        try {
+          map.removeControl(overlay as unknown as IControl);
+        } catch {
+          /* map already removed */
+        }
+      }
+    };
+  }, [mapRef, deckRef]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !ready) return;
+
+    const ensure = () => {
+      if (deckRef.current) return deckRef.current;
+      try {
+        shimDeckTransform(map);
+        const overlay = new MapboxOverlay({ interleaved: true, layers: [] });
+        map.addControl(overlay as unknown as IControl);
+        deckRef.current = overlay;
+        return overlay;
+      } catch (err) {
+        console.warn('[3d] plant columns unavailable', err);
+        return null;
+      }
+    };
+
+    if (!active) {
+      deckRef.current?.setProps({ layers: [] });
+      return;
+    }
+
+    const overlay = ensure();
+    if (!overlay) return;
+    let data: ColumnDatum[] = [];
+    let seatVersion = 0;
+    let bucket = -1;
+    let seatKey = '';
+    let raf = 0;
+    let lastZoom = -1;
+
+    const viewBounds = () => {
+      const b = map.getBounds();
+      const padLng = Math.abs(b.getEast() - b.getWest()) * 0.2;
+      const padLat = Math.abs(b.getNorth() - b.getSouth()) * 0.25;
+      return {
+        west: b.getWest() - padLng,
+        east: b.getEast() + padLng,
+        south: b.getSouth() - padLat,
+        north: b.getNorth() + padLat,
+      };
+    };
+
+    const push = (reseat: boolean) => {
+      if (!activeRef.current) {
+        overlay.setProps({ layers: [] });
+        return;
+      }
+      const zoom = map.getZoom();
+      const nextBucket = minPlantMw(zoom);
+      const bounds = viewBounds();
+      const key = `${nextBucket}:${bounds.west.toFixed(1)}:${bounds.south.toFixed(1)}:${bounds.east.toFixed(1)}:${bounds.north.toFixed(1)}:${zoom.toFixed(1)}`;
+      if (nextBucket !== bucket || key !== seatKey || data.length === 0) {
+        bucket = nextBucket;
+        data = columnData(plantsRef.current, techRef.current, zoom, bounds);
+        reseat = true;
+      }
+      if (reseat && data.length) {
+        if (key !== seatKey) {
+          const missed = seatColumns(map, data);
+          seatVersion += 1;
+          // Terrain tiles are still loading. Keep the previous columns rather than planting them at sea level.
+          if (missed >= data.length * 0.45) {
+            if (seatVersion === 1) overlay.setProps({ layers: [] });
+            return;
+          }
+          seatKey = key;
+        }
+      }
+      const lat = map.getCenter().lat;
+      overlay.setProps({
+        layers: data.length ? [plantColumnLayer(data, columnElevationScale(zoom, lat), seatVersion)] : [],
+      });
+    };
+
+    const onMove = () => {
+      if (raf) return;
+      raf = window.requestAnimationFrame(() => {
+        raf = 0;
+        const zoom = map.getZoom();
+        if (Math.abs(zoom - lastZoom) < 0.03) return;
+        lastZoom = zoom;
+        push(false);
+      });
+    };
+    const onIdle = () => push(true);
+
+    push(true);
+    map.on('move', onMove);
+    map.on('idle', onIdle);
+
+    let wasColumn = false;
+    const onMouse = (event: { point: { x: number; y: number } }) => {
+      const hit = pickPlantColumn(deckRef.current, event.point.x, event.point.y);
+      if (hit) {
+        map.getCanvas().style.cursor = 'pointer';
+        wasColumn = true;
+      } else if (wasColumn) {
+        map.getCanvas().style.cursor = '';
+        wasColumn = false;
+      }
+    };
+    map.on('mousemove', onMouse);
+
+    return () => {
+      if (raf) window.cancelAnimationFrame(raf);
+      map.off('move', onMove);
+      map.off('idle', onIdle);
+      map.off('mousemove', onMouse);
+      overlay.setProps({ layers: [] });
+    };
+  }, [mapRef, ready, active, plants, techOn, deckRef]);
+}

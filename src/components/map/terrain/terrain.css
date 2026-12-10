@@ -31,6 +31,89 @@
   top: 72px;
 }
 
+.tpl-view3d-toggle {
+  position: absolute;
+  top: 12px;
+  right: 258px;
+  z-index: 40;
+  display: flex;
+  padding: 3px;
+  gap: 2px;
+  background: rgba(7, 9, 12, 0.92);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 8px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+  pointer-events: auto;
+}
+
+.tpl-view3d-toggle button {
+  height: 26px;
+  min-height: 0;
+  padding: 0 10px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: #c5ced8;
+  font: 600 12px/1 Inter, ui-sans-serif, system-ui, sans-serif;
+  letter-spacing: 0.02em;
+  cursor: pointer;
+}
+
+.tpl-view3d-toggle button[aria-pressed="true"] {
+  background: rgba(61, 232, 208, 0.16);
+  color: #f4f7fb;
+}
+
+.tpl-view3d-toggle.is-panel-right {
+  right: 312px;
+  top: 16px;
+}
+
+.tpl-map-root:has(.tpl-outage-banner) .tpl-view3d-toggle {
+  top: 72px;
+}
+
+.tpl-north-reset {
+  position: absolute;
+  right: 14px;
+  bottom: 36px;
+  z-index: 40;
+  width: 36px;
+  height: 36px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(7, 9, 12, 0.92);
+  color: #f4f7fb;
+  cursor: pointer;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+}
+
+.tpl-north-reset.is-panel-right {
+  right: 312px;
+  bottom: 18px;
+}
+
+.tpl-north-needle {
+  display: block;
+  font: 700 11px/1 Inter, ui-sans-serif, system-ui, sans-serif;
+  letter-spacing: 0.04em;
+  color: #f4f7fb;
+}
+
+.tpl-north-needle::before {
+  content: "";
+  display: block;
+  width: 0;
+  height: 0;
+  margin: 0 auto 1px;
+  border-left: 4px solid transparent;
+  border-right: 4px solid transparent;
+  border-bottom: 7px solid #e25b4a;
+}
+
 .tpl-terrain-readout {
   position: absolute;
   left: 312px;
@@ -51,6 +134,25 @@
 }
 
 @media (max-width: 767px) {
+  .tpl-view3d-toggle,
+  .tpl-view3d-toggle.is-panel-right,
+  .tpl-map-root:has(.tpl-outage-banner) .tpl-view3d-toggle {
+    top: 92px;
+    right: 10px;
+  }
+  .tpl-map-root:has(.tpl-outage-banner) .tpl-view3d-toggle {
+    top: 148px;
+  }
+  .tpl-view3d-toggle button {
+    height: 28px;
+    padding: 0 8px;
+    font-size: 11px;
+  }
+  .tpl-north-reset,
+  .tpl-north-reset.is-panel-right {
+    right: 10px;
+    bottom: 72px;
+  }
   .tpl-terrain-toggle,
   .tpl-map-root:has(.tpl-outage-banner) .tpl-terrain-toggle {
     top: 52px;

@@ -175,6 +175,7 @@
 
 .tpl-legend-scroll {
   flex: 1;
+  min-height: 0;
   overflow-y: auto;
   padding: 2px 0 8px;
 }
@@ -296,6 +297,15 @@
   font-size: 9px;
   letter-spacing: 0.04em;
   color: #5c6776;
+}
+
+/* Live feeds docks here on desktop so it cannot cover the voltage rows. */
+.tpl-legend-live-slot:empty { display: none; }
+.tpl-legend-live-slot {
+  flex: none;
+  min-height: 0;
+  border-top: 1px solid rgba(198, 161, 91, 0.35);
+  background: rgba(0, 0, 0, 0.22);
 }
 
 @media (max-width: 767px) {

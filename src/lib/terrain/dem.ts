@@ -33,18 +33,8 @@ export function ensureTerrainSource(map: Map): void {
   });
 }
 
-/*
-Unused. The source above is the whole DEM. A later 3D view can turn it on
-without adding another tileset:
-
-export function enableTerrain3D(map: Map): void {
-  ensureTerrainSource(map);
-  map.setTerrain({ source: TERRAIN_SOURCE_ID, exaggeration: 1.4 });
-  map.easeTo({ pitch: 60, duration: 800 });
-}
-
-Buildings and data centers would then be fill-extrusion layers, with height
-taken from building levels or from data-center capacity scaled to meters.
-map.queryTerrainElevation returns a height only after setTerrain is on.
-Do not call this from the public map. Hillshade stays a flat raster layer.
-*/
+/**
+ * The 3D view calls map.setTerrain({ source: TERRAIN_SOURCE_ID }) on this
+ * same keyless raster-dem. Hillshade and the mesh share one tileset.
+ * No API key and no env var. See src/lib/terrain/mode3d.ts.
+ */

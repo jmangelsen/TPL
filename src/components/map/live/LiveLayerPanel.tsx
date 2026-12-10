@@ -1,3 +1,6 @@
+import { useEffect, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
+import { ChevronDown, ChevronRight } from "lucide-react";
 import { NO_DATA, USDM_CREDIT } from "../../../lib/liveCatalog";
 import {
   announceLegendSheet,
@@ -9,6 +12,24 @@ import {
   usePanelOpenOnDesktop,
 } from "../phonePanel";
 import "./live.css";
+
+/** The legend sidebar renders this node while it is open on a desktop. */
+function useLegendSlot(enabled: boolean) {
+  const [slot, setSlot] = useState<HTMLElement | null>(null);
+  useEffect(() => {
+    if (!enabled) {
+      setSlot(null);
+      return;
+    }
+    const find = () => setSlot(document.getElementById("tpl-legend-live-slot"));
+    find();
+    const root = document.querySelector(".tpl-map-root") ?? document.body;
+    const obs = new MutationObserver(find);
+    obs.observe(root, { childList: true, subtree: true });
+    return () => obs.disconnect();
+  }, [enabled]);
+  return slot;
+}
 
 export interface LiveLayerRow {
   id: string;
@@ -42,6 +63,7 @@ export function LiveLayerPanel({
   onToggle: (id: string) => void;
 }) {
   const { phone, open, setOpen } = usePanelOpenOnDesktop();
+  const slot = useLegendSlot(!phone);
   const close = () => setOpen(false);
   useCloseForCardSheet(phone && open, close);
   useCloseForOtherSheet(phone && open, close, "live");
@@ -80,12 +102,24 @@ export function LiveLayerPanel({
     </div>
   );
 
+  const dock = (body: ReactNode) => (slot ? createPortal(body, slot) : null);
+
   if (!open) {
     if (phone) {
       return (
         <div className="tpl-live-launch">
           <PhoneLauncher onClick={openSheet} label="Live" />
         </div>
+      );
+    }
+    if (slot) {
+      return dock(
+        <div className="tpl-live-dock">
+          <button type="button" className="tpl-live-dock-h" onClick={() => setOpen(true)} aria-expanded={false}>
+            <span>Live feeds</span>
+            <ChevronRight size={12} />
+          </button>
+        </div>,
       );
     }
     return (
@@ -107,6 +141,19 @@ export function LiveLayerPanel({
         {rowsList}
         {credit}
       </PhoneSheet>
+    );
+  }
+
+  if (slot) {
+    return dock(
+      <div className="tpl-live-dock" aria-label="Live grid feeds">
+        <button type="button" className="tpl-live-dock-h" onClick={close} aria-expanded>
+          <span>Live feeds</span>
+          <ChevronDown size={12} />
+        </button>
+        {rowsList}
+        {credit}
+      </div>,
     );
   }
 

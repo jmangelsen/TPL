@@ -22,8 +22,13 @@ import { openOutageLinePopup, OUTAGE_LINE_LAYER_IDS, registerOutageLineLayers } 
 import { BasemapToggle } from './basemap/BasemapToggle';
 import { readBasemap, syncImagery, USGS_IMAGERY_SOURCE, writeBasemap, type BasemapMode } from './basemap/imagery';
 import { TerrainReadout, TerrainToggle } from './terrain/TerrainControl';
+import { NorthReset, View3dToggle } from './terrain/View3dControl';
+import { usePlantColumns, useTerrainCamera, useVoltageLift } from './terrain/useRelief';
 import { TERRAIN_SOURCE_ID } from '../../lib/terrain/dem';
 import { readHillshade, syncHillshade, writeHillshade } from '../../lib/terrain/hillshade';
+import { liftPxForVoltage } from '../../lib/terrain/mode3d';
+import { columnFeature, pickPlantColumn } from '../../lib/terrain/plantColumns';
+import type { MapboxOverlay } from '@deck.gl/mapbox';
 
 const mapboxgl = maplibregl;
 
@@ -62,6 +67,10 @@ export const InfrastructureMap = () => {
   const [layersAdded, setLayersAdded] = useState(false);
   const [basemap, setBasemap] = useState<BasemapMode>(readBasemap);
   const [hillshade, setHillshade] = useState(readHillshade);
+  const [mode3d, setMode3d] = useState(false);
+  const mode3dRef = useRef(false);
+  mode3dRef.current = mode3d;
+  const deckRef = useRef<MapboxOverlay | null>(null);
   const [mapError, setMapError] = useState<string | null>(null);
   const [mapSize, setMapSize] = useState({ width: 0, height: 0 });
 
@@ -196,6 +205,11 @@ const txColorExpr = (): ExpressionSpecification => [
       style: BASEMAP_STYLE,
       center: [-98.5795, 39.8283],
       zoom: 4,
+      pitch: 0,
+      bearing: 0,
+      maxPitch: 0,
+      dragRotate: false,
+      touchPitch: false,
     });
     installMissingStyleImages(map);
 
@@ -249,6 +263,13 @@ const txColorExpr = (): ExpressionSpecification => [
             dcReq.current++;
           }
         };
+        if (mode3dRef.current) {
+          const picked = pickPlantColumn(deckRef.current, e.point.x, e.point.y);
+          if (picked) {
+            take('plant', columnFeature(picked) as GeoJSONFeature);
+            return;
+          }
+        }
         for (const [ids, kind, hitPad] of order) {
           const layers = ids.filter(id => map.getLayer(id) && map.getLayoutProperty(id, 'visibility') !== 'none');
           if (!layers.length) continue;
@@ -332,10 +353,16 @@ const txColorExpr = (): ExpressionSpecification => [
     
     if (map.getLayer('plants-fill')) {
       const plantVis = plantsVisible ? 'visible' : 'none';
-      for (const id of ['plants-fill', 'plants-halo', 'plants-hit']) {
+      // Flat circles step aside while the columns are up. The hit target stays for taps on the base.
+      const circleVis = plantsVisible && !mode3d ? 'visible' : 'none';
+      for (const id of ['plants-fill', 'plants-halo']) {
         if (!map.getLayer(id)) continue;
-        map.setLayoutProperty(id, 'visibility', plantVis);
+        map.setLayoutProperty(id, 'visibility', circleVis);
         map.setFilter(id, plantFilter);
+      }
+      if (map.getLayer('plants-hit')) {
+        map.setLayoutProperty('plants-hit', 'visibility', plantVis);
+        map.setFilter('plants-hit', plantFilter);
       }
       if (map.getLayer('plants-labels')) {
         map.setLayoutProperty('plants-labels', 'visibility', plantVis);
@@ -374,7 +401,7 @@ const txColorExpr = (): ExpressionSpecification => [
       }
     });
 
-  }, [plantsVisible, transmissionVisible, techVisibility, txBands, dcsVisible, substationsVisible, waterVisible, mapLoaded, mapData, layersAdded]);
+  }, [plantsVisible, transmissionVisible, techVisibility, txBands, dcsVisible, substationsVisible, waterVisible, mapLoaded, mapData, layersAdded, mode3d]);
 
   useEffect(() => {
     const map = mapRef.current;
@@ -1005,8 +1032,8 @@ const txColorExpr = (): ExpressionSpecification => [
     const map = mapRef.current;
     if (!map || !layersAdded) return;
     writeHillshade(hillshade);
-    syncHillshade(map, hillshade);
-  }, [hillshade, basemap, layersAdded]);
+    syncHillshade(map, hillshade, mode3d);
+  }, [hillshade, basemap, layersAdded, mode3d]);
 
   useEffect(() => {
     const map = mapRef.current;
@@ -1059,6 +1086,22 @@ const txColorExpr = (): ExpressionSpecification => [
     };
   }, [inspected]);
 
+  const highlightPx = !mode3d
+    ? 0
+    : selection?.type === 'transmission'
+      ? liftPxForVoltage(Number(selection.props?.VOLTAGE) || 0)
+      : 14;
+  useTerrainCamera(mapRef, mapLoaded, mode3d);
+  useVoltageLift(mapRef, mapLoaded && layersAdded, mode3d, highlightPx);
+  usePlantColumns(
+    mapRef,
+    mapLoaded && layersAdded,
+    mode3d && plantsVisible,
+    mapData?.plants ?? null,
+    techVisibility,
+    deckRef,
+  );
+
   let routeSelection: { type: 'transmission' | 'substation'; props: any; lngLat?: [number, number] } | null = null;
   if (selection?.type === 'transmission' || selection?.type === 'substation') routeSelection = selection;
   const routing = useGridRouting(mapRef, routeSelection, mapLoaded && layersAdded);
@@ -1073,6 +1116,8 @@ const txColorExpr = (): ExpressionSpecification => [
         </div>
       )}
       <OutageBanner mapRef={mapRef} mapReady={mapLoaded && layersAdded} />
+      <View3dToggle on={mode3d} onChange={setMode3d} />
+      <NorthReset mapRef={mapRef} active={mode3d} />
       <BasemapToggle mode={basemap} onChange={setBasemap} />
       <TerrainToggle on={hillshade} onChange={setHillshade} />
       <TerrainReadout mapRef={mapRef} enabled={hillshade && mapLoaded} />
@@ -1087,6 +1132,8 @@ const txColorExpr = (): ExpressionSpecification => [
             map.flyTo({
               center: result.center,
               zoom: result.zoom,
+              pitch: map.getPitch(),
+              bearing: map.getBearing(),
               duration: 1100,
               essential: true,
             });
@@ -1099,6 +1146,8 @@ const txColorExpr = (): ExpressionSpecification => [
           map.flyTo({
             center: result.center,
             zoom,
+            pitch: map.getPitch(),
+            bearing: map.getBearing(),
             duration: 1200,
             essential: true
           });
@@ -1138,6 +1187,7 @@ const txColorExpr = (): ExpressionSpecification => [
         onToggleTech={(tech) => setTechVisibility(prev => ({ ...prev, [tech]: !prev[tech] }))}
         txBands={txBands}
         onToggleTxBand={(band: string) => setTxBands(prev => ({ ...prev, [band]: !prev[band] }))}
+        relief={mode3d}
       />
       {livePanel}
       {routing.backControl}

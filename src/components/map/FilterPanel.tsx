@@ -37,6 +37,7 @@ interface FilterPanelProps {
   txBands: TxBandFilter;
   onToggleTxBand: (band: keyof TxBandFilter) => void;
   onSearchSelect?: (result: MapSearchHit) => void;
+  relief?: boolean;
 }
 
 function Check({ on }: { on: boolean }) {
@@ -63,7 +64,7 @@ function Diamond({ color }: { color: string }) {
   return <span className="tpl-legend-swatch tpl-legend-diamond" style={{ background: color, color }} />;
 }
 
-export function FilterPanel({ layerVis, onToggleLayer, techFilter, onToggleTech, txBands, onToggleTxBand, onSearchSelect }: FilterPanelProps) {
+export function FilterPanel({ layerVis, onToggleLayer, techFilter, onToggleTech, txBands, onToggleTxBand, onSearchSelect, relief = false }: FilterPanelProps) {
   const phone = usePhonePanel();
   const [collapsed, setCollapsed] = useState(isPhonePanel);
   const [focusSearch, setFocusSearch] = useState(0);
@@ -148,6 +149,9 @@ export function FilterPanel({ layerVis, onToggleLayer, techFilter, onToggleTech,
               swatch={<Line color={band.color} />}
             />
           ))}
+          {open.voltage && relief && (
+            <p className="tpl-legend-note">In 3D, higher voltage sits higher off the terrain.</p>
+          )}
         </section>
 
         <section className="tpl-legend-sec">
@@ -181,7 +185,11 @@ export function FilterPanel({ layerVis, onToggleLayer, techFilter, onToggleTech,
               </div>
             ))}
           </div>
-          <p className="tpl-legend-note">Circle area follows megawatts, up to 2,500 MW. Smaller plants appear as you zoom in.</p>
+          <p className="tpl-legend-note">
+            {relief
+              ? 'Column height follows megawatts, up to 2,500 MW. Right-drag to tilt and rotate.'
+              : 'Circle area follows megawatts, up to 2,500 MW. Smaller plants appear as you zoom in.'}
+          </p>
         </section>
 
         <section className="tpl-legend-sec">
@@ -199,6 +207,7 @@ export function FilterPanel({ layerVis, onToggleLayer, techFilter, onToggleTech,
         </section>
         <OutageLegendNote />
       </div>
+      {!phone && <div id="tpl-legend-live-slot" className="tpl-legend-live-slot" />}
       <div className="tpl-legend-foot">EIA · HIFLD · Natural Earth</div>
     </aside>
   );

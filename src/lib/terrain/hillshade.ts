@@ -61,10 +61,11 @@ function beforeId(map: Map): string | undefined {
   return undefined;
 }
 
-export function syncHillshade(map: Map, on: boolean): void {
+export function syncHillshade(map: Map, on: boolean, relief = false): void {
   if (!on && !map.getSource(TERRAIN_SOURCE_ID)) return;
   ensureTerrainSource(map);
   const before = beforeId(map);
+  const exaggeration = relief ? 0.32 : 0.7;
   if (!map.getLayer(HILLSHADE_LAYER_ID)) {
     map.addLayer(
       {
@@ -74,7 +75,7 @@ export function syncHillshade(map: Map, on: boolean): void {
         layout: { visibility: on ? 'visible' : 'none' },
         paint: {
           'hillshade-method': 'combined',
-          'hillshade-exaggeration': 0.7,
+          'hillshade-exaggeration': exaggeration,
           'hillshade-illumination-direction': 315,
           'hillshade-illumination-altitude': 40,
           'hillshade-shadow-color': '#02040a',
@@ -87,5 +88,6 @@ export function syncHillshade(map: Map, on: boolean): void {
     return;
   }
   map.setLayoutProperty(HILLSHADE_LAYER_ID, 'visibility', on ? 'visible' : 'none');
+  map.setPaintProperty(HILLSHADE_LAYER_ID, 'hillshade-exaggeration', exaggeration);
   if (before) map.moveLayer(HILLSHADE_LAYER_ID, before);
 }

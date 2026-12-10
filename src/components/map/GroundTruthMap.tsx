@@ -11,6 +11,12 @@ import { InfoCard, type InspectedFeature, type InspectedKind } from './InfoCard'
 import { buildPlantCard, buildTransmissionCard, buildDataCenterCard, inspectWater } from '../../lib/cardModels';
 import { enrichDataCenterCard } from '../../lib/dcProfile';
 import { useGridRouting, type RouteSelection } from './useGridRouting';
+import { NorthReset, View3dToggle } from './terrain/View3dControl';
+import { useContextLineStyle, usePlantColumns, useTerrainCamera } from './terrain/useRelief';
+import { columnFeature, pickPlantColumn } from '../../lib/terrain/plantColumns';
+import { TERRAIN_SOURCE_ID } from '../../lib/terrain/dem';
+import type { MapboxOverlay } from '@deck.gl/mapbox';
+import type { FeatureCollection, Point } from 'geojson';
 
 const mapboxgl = maplibregl;
 
@@ -44,6 +50,11 @@ export const GroundTruthMap = () => {
   const mapRef = useRef<maplibregl.Map | null>(null);
   const [mapLoaded, setMapLoaded] = useState(false);
   const [mapError, setMapError] = useState<string | null>(null);
+  const [mode3d, setMode3d] = useState(false);
+  const mode3dRef = useRef(false);
+  mode3dRef.current = mode3d;
+  const deckRef = useRef<MapboxOverlay | null>(null);
+  const [plantColumns, setPlantColumns] = useState<FeatureCollection<Point> | null>(null);
   const [dataLoaded, setDataLoaded] = useState(false);
   
   const [layers, setLayers] = useState<LayerVisibility>({
@@ -113,12 +124,17 @@ export const GroundTruthMap = () => {
       style: BASEMAP_STYLE,
       center: [-96.5, 39.8],
       zoom: 4,
+      pitch: 0,
+      bearing: 0,
+      maxPitch: 0,
+      dragRotate: false,
+      touchPitch: false,
     });
     installMissingStyleImages(map);
 
     map.on('error', (event: any) => {
       // Ocean/empty tiles of the static power tileset don't exist; the dev server answers with HTML. Not fatal.
-      if (event?.sourceId === 'tpl-power-tiles' || String(event?.error?.message || '').includes('/tiles/power/')) return;
+      if (event?.sourceId === 'tpl-power-tiles' || event?.sourceId === TERRAIN_SOURCE_ID || String(event?.error?.message || '').includes('/tiles/power/')) return;
       setMapError(event.error?.message || 'Basemap failed to load');
     });
 
@@ -336,6 +352,18 @@ export const GroundTruthMap = () => {
           ];
           const box: [[number, number], [number, number]] = [[e.point.x - 4, e.point.y - 4], [e.point.x + 4, e.point.y + 4]];
           for (const [ids, kind] of order) {
+            if (kind === 'plant' && mode3dRef.current) {
+              const picked = pickPlantColumn(deckRef.current, e.point.x, e.point.y);
+              if (picked) {
+                const feature = columnFeature(picked);
+                waterReq.current++;
+                const ll = feature.geometry.coordinates as [number, number];
+                const pt = map.project(ll);
+                setRouteSel(null);
+                setInspected(buildPlantCard(feature.properties, { lngLat: ll, screenPoint: { x: pt.x, y: pt.y }, pinned: true }));
+                return;
+              }
+            }
             const layers = ids.filter(id => map.getLayer(id) && map.getLayoutProperty(id, 'visibility') !== 'none');
             if (!layers.length) continue;
             const fs = map.queryRenderedFeatures(box, { layers });
@@ -437,7 +465,7 @@ export const GroundTruthMap = () => {
       }
     });
     if (map.getLayer('context-plants-layer')) {
-      map.setLayoutProperty('context-plants-layer', 'visibility', layers.POWER_PLANTS ? 'visible' : 'none');
+      map.setLayoutProperty('context-plants-layer', 'visibility', layers.POWER_PLANTS && !mode3d ? 'visible' : 'none');
     }
 
     const waterVis = layers.RIVERS ? 'visible' : 'none';
@@ -447,7 +475,21 @@ export const GroundTruthMap = () => {
       }
     });
     
-  }, [layers, filters, mapLoaded, dataLoaded]);
+  }, [layers, filters, mapLoaded, dataLoaded, mode3d]);
+
+  useEffect(() => {
+    if (!mode3d || !layers.POWER_PLANTS || plantColumns) return;
+    let cancel = false;
+    fetch('/data/plants.geojson')
+      .then((r) => (r.ok ? r.json() : Promise.reject(new Error(String(r.status)))))
+      .then((data) => { if (!cancel) setPlantColumns(data); })
+      .catch(() => { /* columns stay off; the flat layer returns when 3D is off */ });
+    return () => { cancel = true; };
+  }, [mode3d, layers.POWER_PLANTS, plantColumns]);
+
+  useTerrainCamera(mapRef, mapLoaded, mode3d);
+  useContextLineStyle(mapRef, mapLoaded && dataLoaded, mode3d && layers.TRANSMISSION);
+  usePlantColumns(mapRef, mapLoaded && dataLoaded, mode3d && layers.POWER_PLANTS, plantColumns, null, deckRef);
 
   return (
     <>
@@ -457,6 +499,8 @@ export const GroundTruthMap = () => {
           Map unavailable: {mapError}
         </div>
       )}
+      <View3dToggle on={mode3d} onChange={setMode3d} besidePanel />
+      <NorthReset mapRef={mapRef} active={mode3d} besidePanel />
       <SearchBar onSelect={() => {}} />
       {routing.backControl}
       <GroundTruthMapPanel layers={layers} setLayers={setLayers} filters={filters} setFilters={setFilters} />
