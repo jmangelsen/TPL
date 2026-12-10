@@ -3,6 +3,7 @@ import { Layers, Zap, Server, ChevronDown, ChevronRight, PanelLeftClose, Droplet
 import { announceLegendSheet, isPhonePanel, PhoneSheetBackdrop, PhoneSheetBar, useCloseForCardSheet, useCloseForOtherSheet, usePhonePanel } from './phonePanel';
 import type { LayerVisibility, TechFilter, TxBandFilter } from './InfrastructureMap';
 import { PLANT_TECH_COLORS, TX_BAND_DEFS } from '../../lib/gridTheme';
+import { OutageLegendNote } from './outage-banner/OutageLegendNote';
 import { SearchBar, type MapSearchHit } from './SearchBar';
 import './legendSidebar.css';
 
@@ -176,6 +177,7 @@ export function FilterPanel({ layerVis, onToggleLayer, techFilter, onToggleTech,
             </div>
           ))}
         </section>
+        <OutageLegendNote />
       </div>
       <div className="tpl-legend-foot">EIA · HIFLD · Natural Earth</div>
     </aside>
