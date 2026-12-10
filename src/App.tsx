@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { Suspense, useState, useEffect } from 'react';
+import React, { lazy, Suspense, useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { 
   Droplets, 
@@ -88,6 +88,7 @@ import {
   ConstraintMonitorChild,
   Sitemap,
 } from './routes/lazyPages';
+const TestFitPage = lazy(() => import('./pages/TestFitPage'));
 import { auth, db, signInWithGoogle } from './firebase';
 import { doc, getDoc } from 'firebase/firestore';
 import { signOut } from 'firebase/auth';
@@ -917,6 +918,7 @@ export default function App() {
         <Route path="/map" element={<MapLayoutShell />} />
         <Route path="/ground-truth/map" element={<MapLayoutShell><GroundTruthMap /></MapLayoutShell>} />
         <Route path="/ground-truth/water-stress" element={<WaterStressMap />} />
+        <Route path="/app/test-fit" element={<TestFitPage />} />
         <Route path="*" element={
           <div className="tpl-site min-h-screen overflow-x-clip selection:bg-tpl-accent selection:text-white">
             <Seo />
