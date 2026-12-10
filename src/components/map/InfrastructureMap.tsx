@@ -9,7 +9,7 @@ import { InfoCard, type InspectedFeature, type InspectedKind } from './InfoCard'
 import { loadNationalSearchIndex } from '../../lib/searchIndex';
 import { isAddressSuggestion } from '../../lib/geocode/types';
 import { clearAddressPin, dropAddressPin } from './search/addressPin';
-import { TX_BAND_DEFS, PLANT_COLOR_EXPR, plantRadius, restyleBasemap } from '../../lib/gridTheme';
+import { TX_BAND_DEFS, PLANT_CAPACITY_FILTER, PLANT_HALO_EXTRA, plantLayerPaint, plantRadius, substationFillRadius, substationGlowRadius, substationFillOpacity, substationGlowOpacity, substationFillFilter, substationGlowFilter, substationHitRadius, dcFillIconSize, dcHaloIconSize, dcFillOpacity, dcHaloOpacity, restyleBasemap } from '../../lib/gridTheme';
 import { WATER_SOURCES, WATER_LAYERS, WATER_LAYER_IDS } from '../../lib/waterLayerConfig';
 import { buildPlantCard, buildSubstationCard, buildTransmissionCard, buildDataCenterCard, inspectWater } from '../../lib/cardModels';
 import { enrichDataCenterCard } from '../../lib/dcProfile';
@@ -51,7 +51,6 @@ export const InfrastructureMap = () => {
   const [dcsVisible, setDcsVisible] = useState(true);
   const [substationsVisible, setSubstationsVisible] = useState(true);
   const [waterVisible, setWaterVisible] = useState(true);
-  const bubbleScale = 0.65;
   const [inspected, setInspected] = useState<InspectedFeature | null>(null);
   const [selection, setSelection] = useState<
     | { type: 'transmission' | 'substation'; props: any; lngLat?: [number, number] }
@@ -66,9 +65,27 @@ export const InfrastructureMap = () => {
   const [mapError, setMapError] = useState<string | null>(null);
   const [mapSize, setMapSize] = useState({ width: 0, height: 0 });
 
+  const nearestPointFeature = (features: GeoJSONFeature[], point: { x: number; y: number }, map: maplibregl.Map) => {
+    let best = features[0];
+    let bestD = Infinity;
+    for (const f of features) {
+      if (f.geometry?.type !== 'Point') return features[0];
+      const [lng, lat] = f.geometry.coordinates as [number, number];
+      const p = map.project([lng, lat]);
+      const d = Math.hypot(p.x - point.x, p.y - point.y);
+      if (d < bestD) {
+        bestD = d;
+        best = f;
+      }
+    }
+    return best;
+  };
+
   const setupHandlers = (map: maplibregl.Map, layerId: string, kind: InspectedKind) => {
     map.on('mousemove', layerId, (e) => {
-      const f = e.features?.[0];
+      const box: [[number, number], [number, number]] = [[e.point.x - 2, e.point.y - 2], [e.point.x + 2, e.point.y + 2]];
+      const queried = map.queryRenderedFeatures(box, { layers: [layerId] });
+      const f = nearestPointFeature(queried.length ? queried : (e.features || []), e.point, map);
       if (!f) return;
       map.getCanvas().style.cursor = 'pointer';
       setInspected((prev) => (prev?.pinned ? prev : buildInspectedFromFeature(kind, f, map, false, e.lngLat)));
@@ -121,7 +138,8 @@ export const InfrastructureMap = () => {
       let nearby: any[] = [];
       try {
         const pt = map.project(lngLat);
-        nearby = map.queryRenderedFeatures([[pt.x - 28, pt.y - 28], [pt.x + 28, pt.y + 28]], { layers: ['plants-fill'] })
+        const nearbyLayer = map.getLayer('plants-hit') ? 'plants-hit' : 'plants-fill';
+        nearby = map.queryRenderedFeatures([[pt.x - 28, pt.y - 28], [pt.x + 28, pt.y + 28]], { layers: [nearbyLayer] })
           .map(q => q.properties).filter((q, i, arr) => arr.findIndex(o => o.id === q.id) === i)
           .sort((x: any, y: any) => (Number(y.capacityMW) || 0) - (Number(x.capacityMW) || 0));
       } catch { /* layer missing */ }
@@ -143,16 +161,6 @@ export const InfrastructureMap = () => {
     Storage: '#EC4899',
     Other: '#9CA3AF',
   };
-
-  const buildPlantRadiusExpression = () => plantRadius(0);
-  const DC_BASE_RADIUS = [
-    'interpolate', ['linear'], ['sqrt', ['coalesce', ['get', 'powerDrawMW'], 50]],
-    0, 3,
-    50, 5,
-    100, 7,
-    300, 10,
-    1000, 14
-  ];
 
   const techColorExpr = [
     'match', ['get', 'technology'],
@@ -215,9 +223,9 @@ const txColorExpr = (): ExpressionSpecification => [
       // The outage-banner line tooltip is next, then ordinary transmission lines, then any other live feature, then water.
       map.on('click', (e) => {
         const order: [string[], InspectedKind, number][] = [
-          [['plants-fill', 'plants-labels'], 'plant', 4],
+          [['plants-hit', 'plants-fill', 'plants-labels'], 'plant', 4],
           [['data-centers-fill', 'data-centers-halo'], 'dataCenter', 18],
-          [['substations-fill'], 'substation', 4],
+          [['substations-hit', 'substations-fill'], 'substation', 4],
         ];
         const pad = 4;
         const box: [[number, number], [number, number]] = [[e.point.x - pad, e.point.y - pad], [e.point.x + pad, e.point.y + pad]];
@@ -249,7 +257,8 @@ const txColorExpr = (): ExpressionSpecification => [
             : [[e.point.x - hitPad, e.point.y - hitPad], [e.point.x + hitPad, e.point.y + hitPad]];
           const fs = map.queryRenderedFeatures(hitBox, { layers });
           if (!fs.length) continue;
-          take(kind, fs[0]);
+          const pointLike = fs.every((f) => f.geometry?.type === 'Point');
+          take(kind, pointLike ? nearestPointFeature(fs, e.point, map) : fs[0]);
           return;
         }
         const highlightIds = ['tx-highlighted', 'tx-highlighted-glow'].filter(id => map.getLayer(id) && map.getLayoutProperty(id, 'visibility') !== 'none');
@@ -319,17 +328,18 @@ const txColorExpr = (): ExpressionSpecification => [
     const techFilter: any = activeTechs.length === 0 
       ? ['==', 'false', 'true'] 
       : ['in', ['get', 'plantType'], ['literal', activeTechs]];
+    const plantFilter: any = ['all', techFilter, PLANT_CAPACITY_FILTER];
     
     if (map.getLayer('plants-fill')) {
-      map.setLayoutProperty('plants-fill', 'visibility', plantsVisible ? 'visible' : 'none');
-      map.setFilter('plants-fill', techFilter);
-      if (map.getLayer('plants-halo')) {
-        map.setLayoutProperty('plants-halo', 'visibility', plantsVisible ? 'visible' : 'none');
-        map.setFilter('plants-halo', techFilter);
+      const plantVis = plantsVisible ? 'visible' : 'none';
+      for (const id of ['plants-fill', 'plants-halo', 'plants-hit']) {
+        if (!map.getLayer(id)) continue;
+        map.setLayoutProperty(id, 'visibility', plantVis);
+        map.setFilter(id, plantFilter);
       }
       if (map.getLayer('plants-labels')) {
-        map.setLayoutProperty('plants-labels', 'visibility', plantsVisible ? 'visible' : 'none');
-        map.setFilter('plants-labels', ['all', techFilter, ['!=', ['coalesce', ['get', 'name'], ['get', 'Plant_Name'], ''], '']]);
+        map.setLayoutProperty('plants-labels', 'visibility', plantVis);
+        map.setFilter('plants-labels', ['all', plantFilter, ['!=', ['coalesce', ['get', 'name'], ['get', 'Plant_Name'], ''], '']]);
       }
     }
 
@@ -347,11 +357,8 @@ const txColorExpr = (): ExpressionSpecification => [
 
     // 3. Substations Visibility
     const subVis = substationsVisible ? 'visible' : 'none';
-    if (map.getLayer('substations-fill')) {
-      map.setLayoutProperty('substations-fill', 'visibility', subVis);
-    }
-    if (map.getLayer('substations-glow')) {
-      map.setLayoutProperty('substations-glow', 'visibility', subVis);
+    for (const id of ['substations-fill', 'substations-glow', 'substations-hit']) {
+      if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', subVis);
     }
 
     // 4. Data Centers Visibility
@@ -384,8 +391,8 @@ const txColorExpr = (): ExpressionSpecification => [
     const originalOpacity: Record<string, any> = {
       ...Object.fromEntries(TX_BAND_DEFS.map(b => [`tx-${b.id}`, b.id === '69-99' ? 0.6 : (b.id === '100-229' || b.id === '230-344') ? 0.8 : 0.95])),
       ...Object.fromEntries(TX_BAND_DEFS.map(b => [`tx-glow-${b.id}`, b.glow])),
-      'substations-fill': 1,
-      'substations-glow': 0.2
+      'substations-fill': substationFillOpacity,
+      'substations-glow': substationGlowOpacity
     };
     
     const applyTxHighlightFilter = (filter: any[] | null) => {
@@ -525,12 +532,14 @@ const txColorExpr = (): ExpressionSpecification => [
       // Substations — drawn on top of transmission
       'substations-glow',
       'substations-fill',
+      'substations-hit',
       // Data centers — drawn on top of substations
       'data-centers-halo',
       'data-centers-fill',
       // Power plants — drawn on top of everything (most important visual)
       'plants-halo',
       'plants-fill',
+      'plants-hit',
       'tx-highlighted-glow',       // NEW — glow halo underneath
       'tx-highlighted',             // core line on top of glow
       ...OUTAGE_LINE_LAYER_IDS,   // event lines above the normal transmission paint
@@ -602,12 +611,8 @@ const txColorExpr = (): ExpressionSpecification => [
           source: 'tpl-power-tiles',
           'source-layer': 'plants',
           minzoom: 2,
-          paint: {
-            'circle-radius': plantRadius(4),
-            'circle-color': PLANT_COLOR_EXPR,
-            'circle-opacity': 0.3,
-            'circle-blur': 1
-          }
+          filter: PLANT_CAPACITY_FILTER,
+          paint: plantLayerPaint('halo'),
         } as any);
       }
       if (!map.getLayer('plants-fill')) {
@@ -617,15 +622,22 @@ const txColorExpr = (): ExpressionSpecification => [
           source: 'tpl-power-tiles',
           'source-layer': 'plants',
           minzoom: 2,
-          paint: {
-            'circle-radius': plantRadius(0),
-            'circle-color': PLANT_COLOR_EXPR,
-            'circle-opacity': ['interpolate', ['linear'], ['zoom'], 3, 0.72, 7, 0.9],
-            'circle-stroke-width': 0.5,
-            'circle-stroke-color': 'rgba(255,255,255,0.35)'
-          }
+          filter: PLANT_CAPACITY_FILTER,
+          paint: plantLayerPaint('fill'),
         } as any);
-        setupHandlers(map, 'plants-fill', 'plant');
+      }
+      // Invisible, larger than the drawn dot so a phone tap still lands when the circle is 1–3 px.
+      if (!map.getLayer('plants-hit')) {
+        map.addLayer({
+          id: 'plants-hit',
+          type: 'circle',
+          source: 'tpl-power-tiles',
+          'source-layer': 'plants',
+          minzoom: 2,
+          filter: PLANT_CAPACITY_FILTER,
+          paint: plantLayerPaint('hit'),
+        } as any);
+        setupHandlers(map, 'plants-hit', 'plant');
       }
       // Name + MW at high zoom. Collision keeps the largest plants (lower sort key is placed first).
       if (!map.getLayer('plants-labels')) {
@@ -675,12 +687,6 @@ const txColorExpr = (): ExpressionSpecification => [
     // ----- DATA CENTER LAYERS (diamonds, sized by MW) -----
     if (map.getSource('data-centers')) {
       const diamond = ensureDiamondImage(map);
-      const dcIcon = (m3: number, m6: number, m9: number) => [
-        'interpolate', ['linear'], ['zoom'],
-        3, ['/', ['*', DC_BASE_RADIUS, m3], 16],
-        6, ['/', ['*', DC_BASE_RADIUS, m6], 16],
-        9, ['/', ['*', DC_BASE_RADIUS, m9], 16],
-      ];
       const dcColorExpr = [
         'match', ['get', 'type'],
         'Hyperscale', '#FFD166',
@@ -700,8 +706,8 @@ const txColorExpr = (): ExpressionSpecification => [
           id: 'data-centers-halo',
           type: 'symbol',
           source: 'data-centers',
-          layout: { ...dcLayout, 'icon-size': dcIcon(bubbleScale, bubbleScale * 1.3, bubbleScale * 1.6) as any },
-          paint: { 'icon-color': dcColorExpr as any, 'icon-opacity': 0.28 }
+          layout: { ...dcLayout, 'icon-size': dcHaloIconSize as any },
+          paint: { 'icon-color': dcColorExpr as any, 'icon-opacity': dcHaloOpacity as any }
         });
       }
       if (!map.getLayer('data-centers-fill')) {
@@ -709,8 +715,8 @@ const txColorExpr = (): ExpressionSpecification => [
           id: 'data-centers-fill',
           type: 'symbol',
           source: 'data-centers',
-          layout: { ...dcLayout, 'icon-size': dcIcon(bubbleScale * 0.7, bubbleScale, bubbleScale * 1.3) as any },
-          paint: { 'icon-color': dcColorExpr as any, 'icon-opacity': 0.95 }
+          layout: { ...dcLayout, 'icon-size': dcFillIconSize as any },
+          paint: { 'icon-color': dcColorExpr as any, 'icon-opacity': dcFillOpacity as any }
         });
         setupHandlers(map, 'data-centers-fill', 'dataCenter');
       }
@@ -722,8 +728,6 @@ const txColorExpr = (): ExpressionSpecification => [
     // ----- SUBSTATION LAYERS (after source is confirmed) -----
     if (map.getSource('tpl-power-tiles')) {
       // Substation nodes: small glowing points sized by max voltage (kV)
-      const subKv: any = ['coalesce', ['to-number', ['get', 'VOLTAGE']], 0];
-      const subSize = (a: number[]): any => ['interpolate', ['linear'], subKv, 69, a[0], 230, a[1], 500, a[2], 765, a[3]];
       if (!map.getLayer('substations-glow')) {
         map.addLayer({
           id: "substations-glow",
@@ -731,17 +735,12 @@ const txColorExpr = (): ExpressionSpecification => [
           source: "tpl-power-tiles",
           "source-layer": "substations",
           minzoom: 5,
-          filter: [">=", subKv, 138],
+          filter: substationGlowFilter,
           paint: {
-            "circle-radius": [
-              "interpolate", ["linear"], ["zoom"],
-              5, subSize([2, 3, 6, 9]),
-              8, subSize([3, 5, 9, 14]),
-              12, subSize([8, 13, 22, 32])
-            ],
+            "circle-radius": substationGlowRadius,
             "circle-color": "#FFFFFF",
-            "circle-opacity": 0.22,
-            "circle-blur": 1
+            "circle-opacity": substationGlowOpacity,
+            "circle-blur": ['interpolate', ['linear'], ['zoom'], 5, 0.35, 8, 0.8, 12, 1]
           }
         } as any);
       }
@@ -753,24 +752,29 @@ const txColorExpr = (): ExpressionSpecification => [
           source: "tpl-power-tiles",
           "source-layer": "substations",
           minzoom: 5,
-          filter: [">=", subKv, 69],
+          filter: substationFillFilter,
           paint: {
-            "circle-radius": [
-              "interpolate", ["linear"], ["zoom"],
-              5, subSize([0.6, 1.0, 1.8, 3]),
-              8, subSize([1, 1.8, 3, 5]),
-              12, subSize([2.5, 5, 9, 14])
-            ],
+            "circle-radius": substationFillRadius,
             "circle-color": "#FFFFFF",
-            "circle-opacity": [
-              "interpolate", ["linear"], subKv,
-              69, 0.45,
-              230, 0.75,
-              500, 1.0
-            ]
+            "circle-opacity": substationFillOpacity,
           }
         } as any);
-        setupHandlers(map, 'substations-fill', 'substation');
+      }
+      if (!map.getLayer('substations-hit')) {
+        map.addLayer({
+          id: 'substations-hit',
+          type: 'circle',
+          source: 'tpl-power-tiles',
+          'source-layer': 'substations',
+          minzoom: 5,
+          filter: substationFillFilter,
+          paint: {
+            'circle-radius': substationHitRadius(),
+            'circle-color': '#000000',
+            'circle-opacity': 0,
+          }
+        } as any);
+        setupHandlers(map, 'substations-hit', 'substation');
       }
     } else {
       console.warn('Substations source missing – skipping substation layers');
@@ -1008,27 +1012,24 @@ const txColorExpr = (): ExpressionSpecification => [
     const map = mapRef.current;
     if (!map || !mapLoaded) return;
 
-    // plant halo
     if (map.getLayer('plants-halo')) {
-      map.setPaintProperty('plants-halo', 'circle-radius', plantRadius(4) as any);
+      map.setPaintProperty('plants-halo', 'circle-radius', plantRadius(PLANT_HALO_EXTRA) as any);
     }
-    // plant fill
     if (map.getLayer('plants-fill')) {
-      map.setPaintProperty('plants-fill', 'circle-radius', buildPlantRadiusExpression() as any);
+      map.setPaintProperty('plants-fill', 'circle-radius', plantRadius(0) as any);
     }
-    const dcIcon = (m3: number, m6: number, m9: number) => [
-      'interpolate', ['linear'], ['zoom'],
-      3, ['/', ['*', DC_BASE_RADIUS, m3], 16],
-      6, ['/', ['*', DC_BASE_RADIUS, m6], 16],
-      9, ['/', ['*', DC_BASE_RADIUS, m9], 16],
-    ];
+    if (map.getLayer('plants-hit')) {
+      map.setPaintProperty('plants-hit', 'circle-radius', plantLayerPaint('hit')['circle-radius'] as any);
+    }
     if (map.getLayer('data-centers-halo')) {
-      map.setLayoutProperty('data-centers-halo', 'icon-size', dcIcon(bubbleScale, bubbleScale * 1.3, bubbleScale * 1.6) as any);
+      map.setLayoutProperty('data-centers-halo', 'icon-size', dcHaloIconSize as any);
+      map.setPaintProperty('data-centers-halo', 'icon-opacity', dcHaloOpacity as any);
     }
     if (map.getLayer('data-centers-fill')) {
-      map.setLayoutProperty('data-centers-fill', 'icon-size', dcIcon(bubbleScale * 0.7, bubbleScale, bubbleScale * 1.3) as any);
+      map.setLayoutProperty('data-centers-fill', 'icon-size', dcFillIconSize as any);
+      map.setPaintProperty('data-centers-fill', 'icon-opacity', dcFillOpacity as any);
     }
-  }, [bubbleScale, mapLoaded]);
+  }, [mapLoaded]);
 
   useEffect(() => {
     const map = mapRef.current;

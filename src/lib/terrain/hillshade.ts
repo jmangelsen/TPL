@@ -18,10 +18,12 @@ const OVERLAY_ANCHORS = [
   'tx-voltage-labels',
   'substations-glow',
   'substations-fill',
+  'substations-hit',
   'data-centers-halo',
   'data-centers-fill',
   'plants-halo',
   'plants-fill',
+  'plants-hit',
 ];
 
 export function readHillshade(): boolean {
