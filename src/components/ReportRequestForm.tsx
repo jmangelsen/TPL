@@ -98,7 +98,7 @@ export const ReportRequestForm: React.FC<ReportRequestFormProps> = ({ persona, o
             <div className="w-full h-full" style={{ backgroundImage: 'radial-gradient(circle, white 1px, transparent 1px)', backgroundSize: '30px 30px' }} />
           </div>
           <div className="w-1/2 max-w-sm relative z-10 opacity-20 pointer-events-none">
-            <img 
+            <img loading="lazy" decoding="async" 
               src="/tpl-seal.png" 
               alt="TPL Seal" 
               className="w-full h-auto object-contain invert drop-shadow-2xl"
