@@ -61,6 +61,16 @@ export function usableBox(container: HTMLElement | null, fallbackW: number, fall
   const root = container.closest('.tpl-map-shell') || container.parentElement || document;
   const rail = root.querySelector('.tpl-left-rail, .left-rail') as HTMLElement | null;
   if (rail) { const r = rail.getBoundingClientRect(); if (r.width > 0 && r.right > cr.left) box.left = Math.max(box.left, r.right - cr.left); }
+  // Full-height legend column sits left of the map. On a phone it is an overlay, so the bottom sheet keeps the full width.
+  if (!isPhoneWidth()) {
+    const legend = root.querySelector('.tpl-legend-sidebar:not(.is-collapsed)') as HTMLElement | null;
+    if (legend) {
+      const r = legend.getBoundingClientRect();
+      if (r.width > 40 && r.height > cr.height * 0.45 && r.left < cr.left + W * 0.55) {
+        box.left = Math.max(box.left, r.right - cr.left + 8);
+      }
+    }
+  }
   root.querySelectorAll('.tpl-filter-panel').forEach(el => {
     const r = (el as HTMLElement).getBoundingClientRect();
     if (r.width > 0 && r.height > 0 && r.left < cr.right && r.right > cr.left + W / 2) box.right = Math.min(box.right, r.left - cr.left);
