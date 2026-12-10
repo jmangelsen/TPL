@@ -2,13 +2,12 @@ import React, { useState, useEffect, useRef } from 'react';
 import * as maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import type { ExpressionSpecification, GeoJSONFeature, LayerSpecification, SourceSpecification } from 'maplibre-gl';
-import { BASEMAP_STYLE } from '../../lib/basemap';
+import { BASEMAP_STYLE, DC_DIAMOND_ID, ensureDiamondImage, installMissingStyleImages } from '../../lib/basemap';
 import { loadMapData, type MapData } from '../../lib/mapData';
 import { FilterPanel } from './FilterPanel';
 import { InfoCard, type InspectedFeature, type InspectedKind } from './InfoCard';
-import { buildSearchIndex } from '../../lib/searchIndex';
+import { loadNationalSearchIndex, type SearchResult } from '../../lib/searchIndex';
 import { TX_BAND_DEFS, PLANT_COLOR_EXPR, plantRadius, restyleBasemap } from '../../lib/gridTheme';
-import { SearchBar } from './SearchBar';
 import { WATER_SOURCES, WATER_LAYERS, WATER_LAYER_IDS } from '../../lib/waterLayerConfig';
 import { buildPlantCard, buildSubstationCard, buildTransmissionCard, buildDataCenterCard, inspectWater } from '../../lib/cardModels';
 import { useGridRouting } from './useGridRouting';
@@ -30,7 +29,7 @@ export type TxBandFilter = Record<string, boolean>;
 
 export const InfrastructureMap = () => {
   const mapContainer = useRef<HTMLDivElement>(null);
-  const mapRef = useRef<mapboxgl.Map | null>(null);
+  const mapRef = useRef<maplibregl.Map | null>(null);
   const [mapLoaded, setMapLoaded] = useState(false);
   const [mapData, setMapData] = useState<MapData | null>(null);
 
@@ -53,7 +52,7 @@ export const InfrastructureMap = () => {
   const [mapError, setMapError] = useState<string | null>(null);
   const [mapSize, setMapSize] = useState({ width: 0, height: 0 });
 
-  const setupHandlers = (map: mapboxgl.Map, layerId: string, kind: InspectedKind) => {
+  const setupHandlers = (map: maplibregl.Map, layerId: string, kind: InspectedKind) => {
     map.on('mousemove', layerId, (e) => {
       const f = e.features?.[0];
       if (!f) return;
@@ -88,9 +87,9 @@ export const InfrastructureMap = () => {
   function buildInspectedFromFeature(
     kind: InspectedKind,
     f: GeoJSONFeature,
-    map: mapboxgl.Map,
+    map: maplibregl.Map,
     pinned = false,
-    clickLngLat?: mapboxgl.LngLat
+    clickLngLat?: maplibregl.LngLat
   ): InspectedFeature {
     const props = f.properties || {};
 
@@ -141,20 +140,6 @@ export const InfrastructureMap = () => {
     1000, 14
   ];
 
-  const buildDataCenterRadiusExpression = (scale: number) => [
-    'interpolate', ['linear'], ['zoom'],
-    3, ['*', DC_BASE_RADIUS, scale],
-    6, ['*', DC_BASE_RADIUS, scale * 1.3],
-    9, ['*', DC_BASE_RADIUS, scale * 1.6]
-  ];
-
-  const buildDataCenterCoreRadiusExpression = (scale: number) => [
-    'interpolate', ['linear'], ['zoom'],
-    3, ['*', DC_BASE_RADIUS, scale * 0.7],
-    6, ['*', DC_BASE_RADIUS, scale * 1.0],
-    9, ['*', DC_BASE_RADIUS, scale * 1.3]
-  ];
-
   const techColorExpr = [
     'match', ['get', 'technology'],
     'Solar', technologyColors['Solar'],
@@ -190,6 +175,7 @@ const txColorExpr = (): ExpressionSpecification => [
       center: [-98.5795, 39.8283],
       zoom: 4,
     });
+    installMissingStyleImages(map);
 
     map.on('error', (event: any) => {
       // Ocean/empty tiles of the static power tileset don't exist; the dev server answers with HTML. Not fatal.
@@ -210,10 +196,10 @@ const txColorExpr = (): ExpressionSpecification => [
 
 
 
-      // One click handler, priority plants > data centers > substations > lines > water (4 px tolerance for thin lines)
+      // One click handler, priority plants > data centers > substations > lines > live feeds > water (4 px tolerance for thin lines)
       map.on('click', (e) => {
         const order: [string[], InspectedKind][] = [
-          [['plants-fill'], 'plant'], [['data-centers-fill'], 'dataCenter'], [['substations-fill'], 'substation'],
+          [['plants-fill', 'plants-labels'], 'plant'], [['data-centers-fill'], 'dataCenter'], [['substations-fill'], 'substation'],
           [TX_BAND_DEFS.map(b => `tx-${b.id}`), 'transmission'],
         ];
         const pad = 4;
@@ -267,7 +253,7 @@ const txColorExpr = (): ExpressionSpecification => [
     
     // 1. Plants Visibility & Filtering
     const activeTechs = Object.keys(techVisibility).filter(k => techVisibility[k]);
-    const techFilter = activeTechs.length === 0 
+    const techFilter: any = activeTechs.length === 0 
       ? ['==', 'false', 'true'] 
       : ['in', ['get', 'plantType'], ['literal', activeTechs]];
     
@@ -277,6 +263,10 @@ const txColorExpr = (): ExpressionSpecification => [
       if (map.getLayer('plants-halo')) {
         map.setLayoutProperty('plants-halo', 'visibility', plantsVisible ? 'visible' : 'none');
         map.setFilter('plants-halo', techFilter);
+      }
+      if (map.getLayer('plants-labels')) {
+        map.setLayoutProperty('plants-labels', 'visibility', plantsVisible ? 'visible' : 'none');
+        map.setFilter('plants-labels', ['all', techFilter, ['!=', ['coalesce', ['get', 'name'], ['get', 'Plant_Name'], ''], '']]);
       }
     }
 
@@ -435,7 +425,7 @@ const txColorExpr = (): ExpressionSpecification => [
         const data = await loadMapData();
         if (!cancelled) {
           setMapData(data);
-          buildSearchIndex(data.plants, data.substations, data.transmission);
+          loadNationalSearchIndex();
         }
       } catch (err) {
         console.error('Failed to load map data', err);
@@ -447,7 +437,7 @@ const txColorExpr = (): ExpressionSpecification => [
 
   // Enforce visual stacking order: transmission at bottom, then substations, 
   // then plants/data centers on top. Call AFTER all layers are added.
-  const enforceLayerOrder = (map: mapboxgl.Map) => {
+  const enforceLayerOrder = (map: maplibregl.Map) => {
     // Order from BOTTOM to TOP (later entries render on top of earlier ones)
     const orderedLayers = [
       // Transmission lines — drawn first (behind everything)
@@ -465,7 +455,8 @@ const txColorExpr = (): ExpressionSpecification => [
       'plants-fill',
       'tx-highlighted-glow',       // NEW — glow halo underneath
       'tx-highlighted',             // core line on top of glow
-      'substations-highlighted'  // NEW — topmost
+      'substations-highlighted',  // NEW — topmost
+      'plants-labels'
     ];
     
     orderedLayers.forEach(id => {
@@ -557,17 +548,59 @@ const txColorExpr = (): ExpressionSpecification => [
         } as any);
         setupHandlers(map, 'plants-fill', 'plant');
       }
+      // Name + MW at high zoom. Collision keeps the largest plants (lower sort key is placed first).
+      if (!map.getLayer('plants-labels')) {
+        map.addLayer({
+          id: 'plants-labels',
+          type: 'symbol',
+          source: 'tpl-power-tiles',
+          'source-layer': 'plants',
+          minzoom: 8,
+          layout: {
+            'text-field': [
+              'case',
+              ['>', ['to-number', ['coalesce', ['get', 'capacityMW'], 0]], 0],
+              ['concat',
+                ['coalesce', ['get', 'name'], ['get', 'Plant_Name'], ''],
+                '\n',
+                ['to-string', ['round', ['to-number', ['get', 'capacityMW']]]],
+                ' MW'
+              ],
+              ['coalesce', ['get', 'name'], ['get', 'Plant_Name'], '']
+            ],
+            'text-font': ['Noto Sans Regular'],
+            'text-size': ['interpolate', ['linear'], ['zoom'], 8, 10, 11, 13],
+            'text-variable-anchor': ['top', 'bottom', 'left', 'right'],
+            'text-radial-offset': 0.85,
+            'text-justify': 'auto',
+            'text-max-width': 10,
+            'text-allow-overlap': false,
+            'text-ignore-placement': false,
+            'text-padding': 6,
+            'symbol-sort-key': ['*', -1, ['coalesce', ['to-number', ['get', 'capacityMW']], 0]],
+          },
+          paint: {
+            'text-color': '#E8EEF4',
+            'text-halo-color': '#05070a',
+            'text-halo-width': 1.25,
+            'text-halo-blur': 0.4,
+            'text-opacity': ['interpolate', ['linear'], ['zoom'], 8, 0, 8.35, 1],
+          },
+        } as any);
+        setupHandlers(map, 'plants-labels', 'plant');
+      }
     } else {
       console.warn('Power tiles source missing – skipping plant layers');
     }
 
-    // ----- DATA CENTER LAYERS -----
+    // ----- DATA CENTER LAYERS (diamonds, sized by MW) -----
     if (map.getSource('data-centers')) {
-      const dcRadius = [
+      const diamond = ensureDiamondImage(map);
+      const dcIcon = (m3: number, m6: number, m9: number) => [
         'interpolate', ['linear'], ['zoom'],
-        3, ['*', DC_BASE_RADIUS, bubbleScale],
-        6, ['*', DC_BASE_RADIUS, bubbleScale * 1.3],
-        9, ['*', DC_BASE_RADIUS, bubbleScale * 1.6]
+        3, ['/', ['*', DC_BASE_RADIUS, m3], 16],
+        6, ['/', ['*', DC_BASE_RADIUS, m6], 16],
+        9, ['/', ['*', DC_BASE_RADIUS, m9], 16],
       ];
       const dcColorExpr = [
         'match', ['get', 'type'],
@@ -577,37 +610,28 @@ const txColorExpr = (): ExpressionSpecification => [
         'IX', '#97A7FF',
         '#FFFFFF'
       ];
+      const dcLayout = {
+        'icon-image': diamond,
+        'icon-allow-overlap': true,
+        'icon-ignore-placement': true,
+      };
 
-      // halo
       if (!map.getLayer('data-centers-halo')) {
         map.addLayer({
           id: 'data-centers-halo',
-          type: 'circle',
+          type: 'symbol',
           source: 'data-centers',
-          paint: {
-            'circle-color': dcColorExpr as any,
-            'circle-radius': dcRadius as any,
-            'circle-opacity': 0.25,
-            'circle-blur': 0.9
-          }
+          layout: { ...dcLayout, 'icon-size': dcIcon(bubbleScale, bubbleScale * 1.3, bubbleScale * 1.6) as any },
+          paint: { 'icon-color': dcColorExpr as any, 'icon-opacity': 0.28 }
         });
       }
-      // fill
       if (!map.getLayer('data-centers-fill')) {
         map.addLayer({
           id: 'data-centers-fill',
-          type: 'circle',
+          type: 'symbol',
           source: 'data-centers',
-          paint: {
-            'circle-color': dcColorExpr as any,
-            'circle-radius': [
-              'interpolate', ['linear'], ['zoom'],
-              3, ['*', DC_BASE_RADIUS, bubbleScale * 0.7],
-              6, ['*', DC_BASE_RADIUS, bubbleScale * 1.0],
-              9, ['*', DC_BASE_RADIUS, bubbleScale * 1.3]
-            ] as any,
-            'circle-opacity': 0.95
-          }
+          layout: { ...dcLayout, 'icon-size': dcIcon(bubbleScale * 0.7, bubbleScale, bubbleScale * 1.3) as any },
+          paint: { 'icon-color': dcColorExpr as any, 'icon-opacity': 0.95 }
         });
         setupHandlers(map, 'data-centers-fill', 'dataCenter');
       }
@@ -898,18 +922,17 @@ const txColorExpr = (): ExpressionSpecification => [
     if (map.getLayer('plants-fill')) {
       map.setPaintProperty('plants-fill', 'circle-radius', buildPlantRadiusExpression() as any);
     }
-    // data-center halo
+    const dcIcon = (m3: number, m6: number, m9: number) => [
+      'interpolate', ['linear'], ['zoom'],
+      3, ['/', ['*', DC_BASE_RADIUS, m3], 16],
+      6, ['/', ['*', DC_BASE_RADIUS, m6], 16],
+      9, ['/', ['*', DC_BASE_RADIUS, m9], 16],
+    ];
     if (map.getLayer('data-centers-halo')) {
-      map.setPaintProperty('data-centers-halo', 'circle-radius', buildDataCenterRadiusExpression(bubbleScale) as any);
+      map.setLayoutProperty('data-centers-halo', 'icon-size', dcIcon(bubbleScale, bubbleScale * 1.3, bubbleScale * 1.6) as any);
     }
-    // data-center fill
     if (map.getLayer('data-centers-fill')) {
-      map.setPaintProperty('data-centers-fill', 'circle-radius', [
-        'interpolate', ['linear'], ['zoom'],
-        3, ['*', DC_BASE_RADIUS, bubbleScale * 0.7],
-        6, ['*', DC_BASE_RADIUS, bubbleScale * 1.0],
-        9, ['*', DC_BASE_RADIUS, bubbleScale * 1.3]
-      ] as any);
+      map.setLayoutProperty('data-centers-fill', 'icon-size', dcIcon(bubbleScale * 0.7, bubbleScale, bubbleScale * 1.3) as any);
     }
   }, [bubbleScale, mapLoaded]);
 
@@ -948,37 +971,33 @@ const txColorExpr = (): ExpressionSpecification => [
     <div style={{ position: 'fixed', inset: 0 }}>
       <div ref={mapContainer} style={{ width: '100%', height: '100%' }} />
       {mapError && (
-        <div style={{ position: 'absolute', left: 72, bottom: 24, zIndex: 60, maxWidth: 420, padding: '10px 12px', background: '#1a1212', color: '#f3d2d2', border: '1px solid #5c2a2a', borderRadius: 8, fontSize: 13 }}>
+        <div style={{ position: 'absolute', right: 16, bottom: 16, zIndex: 60, maxWidth: 420, padding: '10px 12px', background: '#1a1212', color: '#f3d2d2', border: '1px solid #5c2a2a', borderRadius: 8, fontSize: 13 }}>
           Map unavailable: {mapError}
         </div>
       )}
-      <SearchBar
-        onSelect={(result) => {
+      <FilterPanel
+        onSearchSelect={(result: SearchResult) => {
           const map = mapRef.current;
           if (!map) return;
-          
-          // Zoom level chosen per feature type
-          const zoom = result.type === 'transmission' ? 10 
-                     : result.type === 'substation'   ? 11
-                     : 11;
-          
+
+          const zoom = result.type === 'transmission' ? 10 : 11;
           map.flyTo({
             center: result.center,
             zoom,
             duration: 1200,
             essential: true
           });
-          
-          // Reuse existing selection state
+
           if (result.type !== 'plant') {
             setSelection({
               type: result.type as 'transmission' | 'substation',
               props: result.props,
               lngLat: result.center as [number, number]
             });
+          } else {
+            setSelection(null);
           }
-           
-          // Mock feature to open InfoCard
+
           const mockedFeature = {
             properties: result.props,
             geometry: { type: 'Point', coordinates: result.center },
@@ -986,9 +1005,6 @@ const txColorExpr = (): ExpressionSpecification => [
 
           setInspected(buildInspectedFromFeature(result.type as any, mockedFeature, map, true));
         }}
-      />
-      {livePanel}
-      <FilterPanel
         layerVis={{
           plants: plantsVisible,
           transmission: transmissionVisible,
@@ -1008,6 +1024,7 @@ const txColorExpr = (): ExpressionSpecification => [
         txBands={txBands}
         onToggleTxBand={(band: string) => setTxBands(prev => ({ ...prev, [band]: !prev[band] }))}
       />
+      {livePanel}
       {inspected && (
         <InfoCard
           inspected={inspected}

@@ -52,7 +52,7 @@ export const CompanyDetailTemplate = ({ company }: { company: Company }) => {
       {/* Header Section */}
       <div className="relative border-b border-white/5 bg-[#0f1a24] py-12 z-10">
         <div className="absolute top-0 right-0 w-64 h-64 opacity-5 pointer-events-none overflow-hidden">
-          <img 
+          <img loading="lazy" decoding="async" 
             src="/tpl-seal.png" 
             alt="TPL Seal" 
             className="w-full h-full object-contain invert"
@@ -68,7 +68,7 @@ export const CompanyDetailTemplate = ({ company }: { company: Company }) => {
             <div className="flex items-start gap-6">
               {company.logoUrl && !imgError ? (
                 <div className="w-16 h-16 md:w-20 md:h-20 bg-white rounded flex items-center justify-center p-2 shrink-0 shadow-lg border border-white/10">
-                  <img 
+                  <img loading="lazy" decoding="async" 
                     src={company.logoUrl} 
                     alt={company.logoAlt || `${company.name} logo`} 
                     className="max-w-full max-h-full object-contain"

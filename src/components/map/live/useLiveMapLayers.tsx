@@ -195,7 +195,6 @@ async function loadFeed(path: string): Promise<FeedPayload> {
 }
 
 export function useLiveMapLayers(mapRef: RefObject<MlMap | null>, mapLoaded: boolean) {
-  const [collapsed, setCollapsed] = useState(false);
   const [on, setOn] = useState<Record<string, boolean>>({
     outages: true, alerts: true, fires: true, psps: true, drought: true, stress: true,
   });
@@ -274,8 +273,6 @@ export function useLiveMapLayers(mapRef: RefObject<MlMap | null>, mapLoaded: boo
   const panel = (
     <LiveLayerPanel
       rows={rows.map((row) => ({ ...row, on: on[row.id] !== false }))}
-      collapsed={collapsed}
-      onToggleCollapsed={() => setCollapsed((value) => !value)}
       onToggle={(id) => setOn((prev) => ({ ...prev, [id]: !prev[id] }))}
     />
   );

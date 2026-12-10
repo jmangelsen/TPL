@@ -1,6 +1,7 @@
 import express from "express";
 import path from "path";
 import { fileURLToPath } from "url";
+import dotenv from "dotenv";
 import cron from "node-cron";
 import { Parser } from "json2csv";
 import { initializeApp } from "firebase/app";
@@ -14,6 +15,11 @@ import { mountLiveFeeds } from "./server/live/index.ts";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
+
+// Load local env before any key is read. .env.local overrides .env. Missing files are ignored.
+// NEWSAPI_KEY, SMTP_*, and the other deployment vars come from the environment only — nothing is hard-coded.
+dotenv.config({ path: path.join(__dirname, ".env") });
+dotenv.config({ path: path.join(__dirname, ".env.local"), override: true });
 
 // Initialize Firebase Client SDK
 const app = initializeApp(firebaseConfig);

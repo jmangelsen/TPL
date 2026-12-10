@@ -51,7 +51,7 @@ export const FlagshipArticle: React.FC<FlagshipArticleProps> = ({ user, isSubscr
 
             {/* Foreground seal logo */}
             <div className="w-1/2 max-w-lg relative z-10 opacity-100 flex justify-center">
-              <img 
+              <img loading="lazy" decoding="async" 
                 src="/tpl-seal.png" 
                 alt="The Physical Layer seal" 
                 className="w-40 md:w-56 lg:w-64 h-auto object-contain invert drop-shadow-[0_0_30px_rgba(0,0,0,0.6)]"
@@ -80,7 +80,7 @@ export const FlagshipArticle: React.FC<FlagshipArticleProps> = ({ user, isSubscr
                     <div className="w-full h-full" style={{ backgroundImage: 'radial-gradient(circle, black 1px, transparent 1px)', backgroundSize: '20px 20px' }} />
                   </div>
                   <div className="w-1/3 max-w-sm relative z-10 opacity-20">
-                    <img 
+                    <img loading="lazy" decoding="async" 
                       src="/tpl-seal.png" 
                       alt="TPL Seal" 
                       className="w-full h-auto object-contain drop-shadow-xl"

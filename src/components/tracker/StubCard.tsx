@@ -27,7 +27,7 @@ export const StubCard = ({
       <div className="mb-4 pr-32 flex items-start gap-3">
         {company.logoUrl && !imgError ? (
           <div className="w-8 h-8 bg-white rounded-sm flex items-center justify-center p-1 shrink-0 grayscale opacity-50 border border-[#dcd9d5]">
-            <img 
+            <img loading="lazy" decoding="async" 
               src={company.logoUrl} 
               alt={company.logoAlt || `${company.name} logo`} 
               className="max-w-full max-h-full object-contain mix-blend-multiply"

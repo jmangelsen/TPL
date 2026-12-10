@@ -20,7 +20,7 @@ export function TplSealOverlay({
       className={`pointer-events-none absolute inset-0 ${className}`}
       aria-hidden="true"
     >
-      <img
+      <img loading="lazy" decoding="async"
         src="/tpl-seal.png"
         alt="The Physical Layer"
         style={{

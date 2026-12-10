@@ -85,3 +85,9 @@
   font-size: 12px;
   cursor: pointer;
 }
+/* Sit to the right of the phone Layers button so the two launchers don't stack. */
+.tpl-live-launch .tpl-phone-launcher {
+  left: 168px;
+}
+.tpl-phone-sheet .tpl-live-scroll { padding: 4px 12px 8px; }
+.tpl-phone-sheet .tpl-live-head { border-bottom: 1px solid rgba(255, 255, 255, 0.08); }

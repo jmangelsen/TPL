@@ -1,141 +1,192 @@
-import React, { useState } from 'react';
-import { Layers, Zap, Server, ChevronDown, ChevronRight, X, SlidersHorizontal, Droplets } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { Layers, Zap, Server, ChevronDown, ChevronRight, PanelLeftClose, Droplets } from 'lucide-react';
+import { announceLegendSheet, isPhonePanel, PhoneSheetBackdrop, PhoneSheetBar, useCloseForCardSheet, useCloseForOtherSheet, usePhonePanel } from './phonePanel';
 import type { LayerVisibility, TechFilter, TxBandFilter } from './InfrastructureMap';
 import { PLANT_TECH_COLORS, TX_BAND_DEFS } from '../../lib/gridTheme';
+import { SearchBar } from './SearchBar';
+import type { SearchResult } from '../../lib/searchIndex';
+import './legendSidebar.css';
 
 const TECH_ORDER = [
-  { id: 'Solar',       color: PLANT_TECH_COLORS['Solar'],       label: 'Solar' },
-  { id: 'Wind',        color: PLANT_TECH_COLORS['Wind'],        label: 'Wind' },
-  { id: 'Hydro',       color: PLANT_TECH_COLORS['Hydro'],       label: 'Hydro' },
-  { id: 'Nuclear',     color: PLANT_TECH_COLORS['Nuclear'],     label: 'Nuclear' },
-  { id: 'Natural Gas', color: PLANT_TECH_COLORS['Natural Gas'], label: 'Gas' },
-  { id: 'Coal',        color: PLANT_TECH_COLORS['Coal'],        label: 'Coal' },
-  { id: 'Storage',     color: PLANT_TECH_COLORS['Storage'],     label: 'Storage' },
-  { id: 'Oil',         color: PLANT_TECH_COLORS['Oil'],         label: 'Oil' },
-  { id: 'Geothermal',  color: PLANT_TECH_COLORS['Geothermal'],  label: 'Geothermal' },
-  { id: 'Biomass',     color: PLANT_TECH_COLORS['Biomass'],     label: 'Biomass' },
-  { id: 'Other',       color: PLANT_TECH_COLORS['Other'],       label: 'Other' },
+  { id: 'Solar', label: 'Solar' },
+  { id: 'Wind', label: 'Wind' },
+  { id: 'Hydro', label: 'Hydro' },
+  { id: 'Nuclear', label: 'Nuclear' },
+  { id: 'Natural Gas', label: 'Gas' },
+  { id: 'Coal', label: 'Coal' },
+  { id: 'Storage', label: 'Storage' },
+  { id: 'Oil', label: 'Oil' },
+  { id: 'Geothermal', label: 'Geothermal' },
+  { id: 'Biomass', label: 'Biomass' },
+  { id: 'Other', label: 'Other' },
 ];
 
-const TX_BANDS = TX_BAND_DEFS.map(b => ({ id: b.id, color: b.color, label: b.label, desc: '' }));
-
-const DC_COLORS: Record<string, string> = {
-  Hyperscale: '#FFD166', Colo: '#6BE0FF', Edge: '#FF6BCB', IX: '#97A7FF',
-};
+const DC_COLORS: { id: string; color: string }[] = [
+  { id: 'Hyperscale', color: '#FFD166' },
+  { id: 'Colo', color: '#6BE0FF' },
+  { id: 'Edge', color: '#FF6BCB' },
+  { id: 'IX', color: '#97A7FF' },
+];
 
 interface FilterPanelProps {
-  layerVis: LayerVisibility; onToggleLayer: (key: keyof LayerVisibility) => void;
-  techFilter: TechFilter; onToggleTech: (tech: string) => void;
-  txBands: TxBandFilter; onToggleTxBand: (band: keyof TxBandFilter) => void;
+  layerVis: LayerVisibility;
+  onToggleLayer: (key: keyof LayerVisibility) => void;
+  techFilter: TechFilter;
+  onToggleTech: (tech: string) => void;
+  txBands: TxBandFilter;
+  onToggleTxBand: (band: keyof TxBandFilter) => void;
+  onSearchSelect?: (result: SearchResult) => void;
 }
 
-function Section({ title, icon, expanded, onToggle, children }: {
-  title: string; icon: React.ReactNode; expanded: boolean; onToggle: () => void; children: React.ReactNode;
-}) {
-  return (
-    <div className="tpl-fp-section">
-      <button className="tpl-fp-section-header" onClick={onToggle}>
-        <span className="tpl-fp-section-icon">{icon}</span>
-        <span className="tpl-fp-section-title">{title}</span>
-        <span className="tpl-fp-section-chevron">{expanded ? <ChevronDown size={13} /> : <ChevronRight size={13} />}</span>
-      </button>
-      {expanded && <div className="tpl-fp-section-body">{children}</div>}
-    </div>
-  );
+function Check({ on }: { on: boolean }) {
+  return <span className="tpl-legend-check" aria-hidden>{on ? <i /> : null}</span>;
 }
 
-function ToggleRow({ label, dot, active, onClick, sublabel }: {
-  label: string; dot?: string; active: boolean; onClick: () => void; sublabel?: string;
-}) {
-  const isGradient = dot?.includes('gradient');
+function Row({ on, onClick, swatch, label }: { on: boolean; onClick: () => void; swatch: React.ReactNode; label: string }) {
   return (
-    <button className={'tpl-fp-row ' + (active ? 'tpl-fp-row--active' : 'tpl-fp-row--muted')} onClick={onClick}>
-      {dot && (
-        <span 
-          className="tpl-fp-dot" 
-          style={{ 
-            background: active ? dot : 'transparent', 
-            borderColor: isGradient ? '#6B7280' : dot 
-          }} 
-        />
-      )}
-      <span className="tpl-fp-row-text">
-        <span className="tpl-fp-row-label">{label}</span>
-        {sublabel && <span className="tpl-fp-row-sub">{sublabel}</span>}
-      </span>
-      <span className={'tpl-fp-pill ' + (active ? 'tpl-fp-pill--on' : 'tpl-fp-pill--off')}>{active ? 'ON' : 'OFF'}</span>
+    <button type="button" className={'tpl-legend-row' + (on ? '' : ' is-off')} onClick={onClick} aria-pressed={on}>
+      {swatch}
+      <span className="tpl-legend-name">{label}</span>
+      <Check on={on} />
     </button>
   );
 }
 
-function TxBandRow({ band, active, onClick }: { band: typeof TX_BANDS[0]; active: boolean; onClick: () => void }) {
-  return (
-    <button className={'tpl-fp-row ' + (active ? 'tpl-fp-row--active' : 'tpl-fp-row--muted')} onClick={onClick}>
-      <span className="tpl-fp-tx-line" style={{ background: active ? band.color : 'rgba(255,255,255,0.15)' }} />
-      <span className="tpl-fp-row-text">
-        <span className="tpl-fp-row-label">{band.label}</span>
-        <span className="tpl-fp-row-sub">{band.desc}</span>
-      </span>
-    </button>
-  );
+function Dot({ color }: { color: string }) {
+  return <span className="tpl-legend-swatch tpl-legend-dot" style={{ background: color, color }} />;
+}
+function Line({ color }: { color: string }) {
+  return <span className="tpl-legend-swatch tpl-legend-line" style={{ background: color, color }} />;
+}
+function Diamond({ color }: { color: string }) {
+  return <span className="tpl-legend-swatch tpl-legend-diamond" style={{ background: color, color }} />;
 }
 
-export function FilterPanel({ layerVis, onToggleLayer, techFilter, onToggleTech, txBands, onToggleTxBand }: FilterPanelProps) {
-  const [collapsed, setCollapsed] = useState(false);
-  const [openSecs, setOpenSecs] = useState({ layers: true, plants: true, tx: true, dc: false, water: true });
-  const toggle = (key: keyof typeof openSecs) => setOpenSecs(prev => ({ ...prev, [key]: !prev[key] }));
+export function FilterPanel({ layerVis, onToggleLayer, techFilter, onToggleTech, txBands, onToggleTxBand, onSearchSelect }: FilterPanelProps) {
+  const phone = usePhonePanel();
+  const [collapsed, setCollapsed] = useState(isPhonePanel);
+  const [focusSearch, setFocusSearch] = useState(0);
+  const [open, setOpen] = useState({ layers: true, voltage: true, fuel: true, dc: true });
+  const toggleSec = (key: keyof typeof open) => setOpen((prev) => ({ ...prev, [key]: !prev[key] }));
+  const close = () => setCollapsed(true);
+  useEffect(() => { if (phone) setCollapsed(true); }, [phone]);
+  useCloseForCardSheet(phone && !collapsed, close);
+  useCloseForOtherSheet(phone && !collapsed, close, 'legend');
+
+  const expand = () => {
+    setCollapsed(false);
+    if (isPhonePanel()) announceLegendSheet();
+  };
+
+  const search = onSearchSelect ? (
+    <SearchBar
+      variant="sidebar"
+      onSelect={onSearchSelect}
+      autoFocusToken={focusSearch}
+      onExpandRequest={() => { expand(); setFocusSearch((n) => n + 1); }}
+      headless={collapsed}
+    />
+  ) : null;
 
   if (collapsed) {
-    return <button className="tpl-fp-fab" onClick={() => setCollapsed(false)} title="Open layers panel"><SlidersHorizontal size={18} /></button>;
+    return (
+      <aside className="tpl-legend-sidebar is-collapsed" aria-label="Map layers">
+        <button type="button" className="tpl-legend-fab" onClick={expand} title="Show layers">
+          <Layers size={16} />
+          {phone && <span className="tpl-legend-fab-label">Layers</span>}
+        </button>
+        {search}
+      </aside>
+    );
   }
 
-  return (
-    <aside className="tpl-filter-panel">
-      <div className="tpl-fp-header">
-        <div className="tpl-fp-header-text">
-          <span className="tpl-fp-header-title">US Infrastructure</span>
-          <span className="tpl-fp-header-sub">Power · Transmission · Data Centers</span>
+  const panel = (
+    <aside className={'tpl-legend-sidebar' + (phone ? ' is-sheet' : '')} aria-label="Map layers" onWheel={(e) => e.stopPropagation()}>
+      {phone && <PhoneSheetBar onClose={close} />}
+      <div className="tpl-legend-head">
+        <div>
+          <div className="tpl-legend-kicker">Grid layers</div>
+          <div className="tpl-legend-title">US infrastructure</div>
+          <div className="tpl-legend-sub">EIA-860 · HIFLD</div>
         </div>
-        <button className="tpl-fp-close" onClick={() => setCollapsed(true)} title="Collapse"><X size={14} /></button>
+        <button type="button" className="tpl-legend-collapse" onClick={close} title="Hide layers" aria-label="Hide layers">
+          <PanelLeftClose size={14} />
+        </button>
       </div>
-      <div className="tpl-fp-stats">
-        <div className="tpl-fp-stat"><span className="tpl-fp-stat-value">~10k</span><span className="tpl-fp-stat-label">Plants</span></div>
-        <div className="tpl-fp-stat-divider" />
-        <div className="tpl-fp-stat"><span className="tpl-fp-stat-value">450k+</span><span className="tpl-fp-stat-label">Miles TX</span></div>
-        <div className="tpl-fp-stat-divider" />
-        <div className="tpl-fp-stat"><span className="tpl-fp-stat-value">~1k</span><span className="tpl-fp-stat-label">Data Centers</span></div>
-      </div>
-      <div className="tpl-fp-scroll">
-        <Section title="Layers" icon={<Layers size={13} />} expanded={openSecs.layers} onToggle={() => toggle('layers')}>
-          <ToggleRow label="Power Plants" dot="#A895F7" active={layerVis.plants}       onClick={() => onToggleLayer('plants')} />
-          <ToggleRow label="Transmission" dot="#22C7C9" active={layerVis.transmission} onClick={() => onToggleLayer('transmission')} />
-          <ToggleRow label="Substations"  dot="#FFFFFF" active={layerVis.substations}  onClick={() => onToggleLayer('substations')} />
-          <ToggleRow label="Data Centers" dot="#00E5FF" active={layerVis.dataCenters}  onClick={() => onToggleLayer('dataCenters')} />
-        </Section>
-        <Section title="Plant Technology" icon={<Zap size={13} />} expanded={openSecs.plants} onToggle={() => toggle('plants')}>
-          {TECH_ORDER.map(tech => (
-            <ToggleRow key={tech.id} label={tech.label} dot={tech.color} active={techFilter[tech.id] ?? false} onClick={() => onToggleTech(tech.id)} />
+      {search && <div className="tpl-legend-search">{search}</div>}
+      <div className="tpl-legend-scroll">
+        <section className="tpl-legend-sec">
+          <button type="button" className="tpl-legend-sec-h" onClick={() => toggleSec('layers')}>
+            <span>Layers</span>
+            {open.layers ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+          </button>
+          {open.layers && (
+            <>
+              <Row on={layerVis.plants} onClick={() => onToggleLayer('plants')} label="Power plants" swatch={<Dot color="#A895F7" />} />
+              <Row on={layerVis.transmission} onClick={() => onToggleLayer('transmission')} label="Transmission" swatch={<Line color="#22C7C9" />} />
+              <Row on={layerVis.substations} onClick={() => onToggleLayer('substations')} label="Substations" swatch={<Dot color="#F4F7FA" />} />
+              <Row on={layerVis.dataCenters} onClick={() => onToggleLayer('dataCenters')} label="Data centers" swatch={<Diamond color="#7DF3FF" />} />
+              <Row on={layerVis.water} onClick={() => onToggleLayer('water')} label="Rivers & lakes" swatch={<Droplets size={12} color="#3A8DB8" />} />
+            </>
+          )}
+        </section>
+
+        <section className="tpl-legend-sec">
+          <button type="button" className="tpl-legend-sec-h" onClick={() => toggleSec('voltage')}>
+            <Zap size={11} />
+            <span>Voltage</span>
+            {open.voltage ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+          </button>
+          {open.voltage && TX_BAND_DEFS.map((band) => (
+            <Row
+              key={band.id}
+              on={!!txBands[band.id]}
+              onClick={() => onToggleTxBand(band.id)}
+              label={band.label}
+              swatch={<Line color={band.color} />}
+            />
           ))}
-        </Section>
-        <Section title="Transmission Voltage" icon={<Zap size={13} />} expanded={openSecs.tx} onToggle={() => toggle('tx')}>
-          {TX_BANDS.map(band => <TxBandRow key={band.id} band={band} active={txBands[band.id]} onClick={() => onToggleTxBand(band.id)} />)}
-        </Section>
-        <Section title="Data Center Types" icon={<Server size={13} />} expanded={openSecs.dc} onToggle={() => toggle('dc')}>
-          {Object.entries(DC_COLORS).map(([type, color]) => (
-            <div key={type} className="tpl-fp-dc-row">
-              <span className="tpl-fp-dot" style={{ background: color, borderColor: color }} />
-              <span className="tpl-fp-row-label">{type}</span>
+        </section>
+
+        <section className="tpl-legend-sec">
+          <button type="button" className="tpl-legend-sec-h" onClick={() => toggleSec('fuel')}>
+            <span>Fuel</span>
+            {open.fuel ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+          </button>
+          {open.fuel && TECH_ORDER.map((tech) => (
+            <Row
+              key={tech.id}
+              on={techFilter[tech.id] ?? false}
+              onClick={() => onToggleTech(tech.id)}
+              label={tech.label}
+              swatch={<Dot color={PLANT_TECH_COLORS[tech.id]} />}
+            />
+          ))}
+        </section>
+
+        <section className="tpl-legend-sec">
+          <button type="button" className="tpl-legend-sec-h" onClick={() => toggleSec('dc')}>
+            <Server size={11} />
+            <span>Data centers</span>
+            {open.dc ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+          </button>
+          {open.dc && DC_COLORS.map((dc) => (
+            <div key={dc.id} className="tpl-legend-row" style={{ cursor: 'default' }}>
+              <Diamond color={dc.color} />
+              <span className="tpl-legend-name">{dc.id}</span>
             </div>
           ))}
-        </Section>
-        <Section title="Water" icon={<Droplets size={13} />} expanded={openSecs.water} onToggle={() => toggle('water')}>
-          <ToggleRow label="Major Rivers & Lakes" sublabel="Natural Earth" dot="#3A6178" active={layerVis.water} onClick={() => onToggleLayer('water')} />
-        </Section>
+        </section>
       </div>
-      <div className="tpl-fp-footer">
-        <span className="tpl-fp-footer-text">Data: EIA · HIFLD · GPPD · Natural Earth</span>
-        <span className="tpl-fp-footer-badge">BETA</span>
-      </div>
+      <div className="tpl-legend-foot">EIA · HIFLD · Natural Earth</div>
     </aside>
+  );
+
+  if (!phone) return panel;
+  return (
+    <>
+      <PhoneSheetBackdrop onClose={close} />
+      {panel}
+    </>
   );
 }
