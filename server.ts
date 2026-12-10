@@ -10,6 +10,7 @@ import { getFirestore as getAdminFirestore } from "firebase-admin/firestore";
 import cors from "cors";
 import crypto from "crypto";
 import firebaseConfig from "./firebase-applet-config.json" with { type: "json" };
+import { mountLiveFeeds } from "./server/live/index.ts";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -205,6 +206,8 @@ export function createApiApp() {
       res.status(500).json({ error: "Internal server error" });
     }
   });
+
+  mountLiveFeeds(app);
 
   return app;
 }
