@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { loadGridGraph, traceRoutes, nodesForLine, nodeForSubstation, edgeIndex, routeGeoJSON, fmtMW, type GridGraph, type RouteResult, type RoutePath } from '../../lib/gridGraph';
 import { fuelColor } from '../../lib/cardModels';
+import { routeFitPadding, loadPlacement, isPhoneWidth, useCardPlacement } from '../../lib/cardDock';
 
 export const ROUTE_COLORS = { largest: '#FFC531', start: '#FF4FD8' };
 export type RouteSelection = { type: 'transmission' | 'substation'; props: any; lngLat?: [number, number] } | null;
@@ -18,6 +19,14 @@ export function useGridRouting(mapRef: React.MutableRefObject<any>, selection: R
   const [radius, setRadius] = useState(300);
   const [route, setRoute] = useState<RouteState>({ status: 'idle' });
   const graphRef = useRef<GridGraph | null>(null);
+  const [placement] = useCardPlacement();
+  // Bumped when the card is docked / moved, so the route re-fits clear of the card.
+  const [dockTick, setDockTick] = useState(0);
+  useEffect(() => {
+    const h = () => setDockTick(t => t + 1);
+    window.addEventListener('tpl-card-dock-change', h);
+    return () => window.removeEventListener('tpl-card-dock-change', h);
+  }, []);
 
   useEffect(() => {
     if (!selection) { setRoute({ status: 'idle' }); return; }
@@ -83,13 +92,17 @@ export function useGridRouting(mapRef: React.MutableRefObject<any>, selection: R
       const pts: number[][] = fc.features.flatMap((f: any) => f.geometry.type === 'Point' ? [f.geometry.coordinates] : f.geometry.coordinates);
       // keep both routes clear of the right-hand layer panel (~360 px) and the card
       const W = map.getContainer().clientWidth, H = map.getContainer().clientHeight;
-      const pad = { top: 70, bottom: 70, left: 80, right: Math.min(380, W * 0.35) };
+      // padding unchanged unless the pinned card was docked/moved by the user; then keep the route clear of it
+      void dockTick;
+      const pad = loadPlacement().dock === 'auto' && !isPhoneWidth()
+        ? { top: 70, bottom: 70, left: 80, right: Math.min(380, W * 0.35) }
+        : routeFitPadding(map);
       if (pts.some(p => { const q = map.project(p as any); return q.x < pad.left || q.y < pad.top || q.x > W - pad.right || q.y > H - pad.bottom; })) {
         const xs = pts.map(p => p[0]), ys = pts.map(p => p[1]);
         map.fitBounds([[Math.min(...xs), Math.min(...ys)], [Math.max(...xs), Math.max(...ys)]], { padding: pad, maxZoom: map.getZoom(), duration: 900 });
       }
     }
-  }, [route, ready]);
+  }, [route, ready, dockTick, placement.dock, placement.x, placement.y, placement.sheetH]);
 
   const flyTo = (p: RoutePath) => mapRef.current?.flyTo({ center: [p.plant.lon, p.plant.lat], zoom: Math.max(mapRef.current.getZoom(), 8), duration: 900 });
 

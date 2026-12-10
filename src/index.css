@@ -565,3 +565,38 @@ a.tpl-ogw-badge:hover { background: rgba(13,148,136,0.2); }
 .tpl-ogw-radius { display: flex; gap: 4px; margin-top: 6px; }
 .tpl-ogw-radius button { font: 600 10px/1 ui-monospace, monospace; color: #94a3b8; border: 1px solid rgba(148,163,184,0.25); background: transparent; border-radius: 4px; padding: 4px 7px; cursor: pointer; }
 .tpl-ogw-radius button.on { color: #5eead4; border-color: rgba(45,212,191,0.6); background: rgba(13,148,136,0.12); }
+
+/* ---- Info card drag / dock / bottom sheet (2026-12-09) ---- */
+.tpl-card-handle { display: flex; align-items: center; gap: 6px; margin: -8px -6px 8px; padding: 4px 6px 6px; border-bottom: 1px solid rgba(148,163,184,0.10); color: #64748b; font-size: 10px; letter-spacing: .04em; cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; position: relative; padding-right: 52px; }
+.tpl-card-handle:active { cursor: grabbing; }
+.tpl-card-handle.is-sheet { justify-content: center; padding: 6px 6px 8px; margin-bottom: 10px; }
+.tpl-sheet-grip { display: block; width: 44px; height: 5px; border-radius: 3px; background: rgba(148,163,184,0.45); }
+.tpl-card-handle.is-sheet .tpl-dock-ctl { position: absolute; right: 34px; top: 2px; }
+.tpl-dock-ctl { margin-left: auto; position: relative; }
+.tpl-card-handle:not(.is-sheet) .tpl-dock-ctl { position: absolute; right: 30px; top: 2px; }
+.tpl-dock-btn { display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; border-radius: 6px; border: 1px solid rgba(148,163,184,0.25); background: rgba(15,23,42,0.6); color: #94a3b8; cursor: pointer; }
+.tpl-dock-btn:hover { color: #5eead4; border-color: rgba(45,212,191,0.6); }
+.tpl-dock-menu { position: absolute; right: 0; top: 26px; z-index: 5; width: 168px; padding: 8px; background: rgba(9,12,20,0.98); border: 1px solid rgba(148,163,184,0.2); border-radius: 10px; box-shadow: 0 14px 30px rgba(0,0,0,0.7); cursor: default; }
+.tpl-dock-menu-title { font-size: 9px; letter-spacing: .14em; text-transform: uppercase; color: #64748b; margin-bottom: 6px; font-weight: 700; }
+.tpl-dock-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.tpl-dock-cell { position: relative; height: 34px; border-radius: 6px; border: 1px solid rgba(148,163,184,0.22); background: rgba(30,41,59,0.45); cursor: pointer; padding: 0; }
+.tpl-dock-cell span { position: absolute; width: 12px; height: 8px; border-radius: 2px; background: #64748b; }
+.tpl-dock-cell[data-pos="top-left"] span { left: 4px; top: 4px; }
+.tpl-dock-cell[data-pos="top-right"] span { right: 4px; top: 4px; }
+.tpl-dock-cell[data-pos="left"] span { left: 4px; top: 13px; }
+.tpl-dock-cell[data-pos="right"] span { right: 4px; top: 13px; }
+.tpl-dock-cell[data-pos="bottom-left"] span { left: 4px; bottom: 4px; }
+.tpl-dock-cell[data-pos="bottom-right"] span { right: 4px; bottom: 4px; }
+.tpl-dock-cell:hover { border-color: rgba(45,212,191,0.6); }
+.tpl-dock-cell.on { border-color: #2dd4bf; background: rgba(13,148,136,0.18); }
+.tpl-dock-cell.on span { background: #5eead4; }
+.tpl-dock-row { display: flex; align-items: center; gap: 6px; width: 100%; margin-top: 6px; padding: 5px 6px; font-size: 11px; color: #94a3b8; background: transparent; border: 1px solid rgba(148,163,184,0.18); border-radius: 6px; cursor: pointer; text-align: left; }
+.tpl-dock-row:hover { color: #e2e8f0; }
+.tpl-ogw-card.is-dragging { transition: none; opacity: 0.96; box-shadow: 0 26px 60px rgba(0,0,0,0.85), 0 0 0 1px rgba(45,212,191,0.35); }
+.tpl-ogw-card.is-pinned:not(.is-dragging) { transition: left .18s ease, top .18s ease; }
+.tpl-ogw-card.is-sheet { border-radius: 16px 16px 0 0; border-bottom: none; }
+.tpl-dock-hint { position: absolute; z-index: 55; border: 2px dashed rgba(45,212,191,0.75); border-radius: 12px; background: rgba(45,212,191,0.06); pointer-events: none; }
+.tpl-card-handle { font-size: 9px; white-space: nowrap; overflow: hidden; }
+.tpl-card-handle > span { overflow: hidden; text-overflow: ellipsis; }
+.tpl-card-handle { position: relative; z-index: 3; overflow: visible; }
+.tpl-dock-menu { z-index: 20; }
