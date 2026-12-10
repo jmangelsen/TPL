@@ -60,8 +60,13 @@ export const SubscribeForm: React.FC<SubscribeFormProps> = ({ variant = 'full', 
     <form onSubmit={handleSubmit} className={`relative ${variant === 'full' ? 'w-full max-w-md' : 'w-full'}`}>
       <div className="flex flex-col sm:flex-row gap-2">
         <div className="flex-1 relative">
+          <label htmlFor="subscribe-email" className="sr-only">Email</label>
           <input
+            id="subscribe-email"
             type="email"
+            name="email"
+            autoComplete="email"
+            aria-label="Email"
             value={email}
             onChange={(e) => setEmail(e.target.value)}
             placeholder="Enter your email"

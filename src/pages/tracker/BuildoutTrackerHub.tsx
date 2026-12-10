@@ -125,7 +125,7 @@ export const BuildoutTrackerHub = React.memo(() => {
         </div>
 
         <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-1/2 max-w-xl opacity-5 pointer-events-none">
-          <img 
+          <img loading="lazy" decoding="async" 
             src="/tpl-seal.png" 
             alt="TPL Seal" 
             className="w-full h-auto object-contain invert drop-shadow-2xl"

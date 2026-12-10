@@ -25,7 +25,7 @@ export const IntelligenceArchive = () => {
     <div className="min-h-screen bg-[#1a2633] py-24 px-6 relative overflow-hidden">
       {/* Background Seal */}
       <div className="absolute top-0 right-0 translate-x-1/3 -translate-y-1/4 w-[600px] h-[600px] opacity-[0.02] pointer-events-none">
-        <img src="/tpl-seal.png" alt="" className="w-full h-full object-contain" />
+        <img loading="lazy" decoding="async" src="/tpl-seal.png" alt="" className="w-full h-full object-contain" />
       </div>
 
       <div className="max-w-7xl mx-auto relative z-10">

@@ -30,7 +30,7 @@ const FeatureIcon = ({ icon: Icon, label }: { icon: any, label: string }) => (
 const Logo = () => (
   <div className="flex flex-col items-center gap-8 w-full">
     <div className="w-full max-w-5xl aspect-[21/9] bg-tpl-ink relative overflow-hidden shadow-2xl flex items-center justify-center">
-      <img 
+      <img loading="lazy" decoding="async" 
         src="https://picsum.photos/seed/infrastructure/1920/1080" 
         alt="Large scale data center infrastructure" 
         className="absolute inset-0 w-full h-full object-cover grayscale opacity-40 hover:opacity-60 transition-opacity duration-1000"
@@ -40,7 +40,7 @@ const Logo = () => (
       
       {/* Wordmark Overlay */}
       <div className="relative z-10 w-3/4 max-w-2xl px-8 mix-blend-screen opacity-90">
-        <img 
+        <img loading="lazy" decoding="async" 
           src="/tpl-logo.png" 
           alt="The Physical Layer" 
           className="w-full h-auto object-contain drop-shadow-2xl invert"

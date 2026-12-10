@@ -40,6 +40,10 @@ const EXACT: Record<string, Meta> = {
     title: 'Contact | The Physical Layer',
     description: 'Contact The Physical Layer at Research@aiphysicallayer.net.',
   },
+  '/waitlist': {
+    title: 'Site Fit waitlist | The Physical Layer',
+    description: 'Get notified when the Site Fit tool launches. Email only. No payment.',
+  },
   '/privacy': {
     title: 'Privacy (draft) | The Physical Layer',
     description: 'Draft privacy note for review. Not legal advice.',

@@ -33,7 +33,7 @@ export const CategoryForecast = ({ user, isSubscribed, slug }: { user: any, isSu
       {/* Header Section */}
       <div className="relative border-b border-white/5 bg-[#0f1a24] py-12 z-10">
         <div className="absolute top-0 right-0 w-64 h-64 opacity-5 pointer-events-none overflow-hidden">
-          <img 
+          <img loading="lazy" decoding="async" 
             src="/tpl-seal.png" 
             alt="TPL Seal" 
             className="w-full h-full object-contain invert"

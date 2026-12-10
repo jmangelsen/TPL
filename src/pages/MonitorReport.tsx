@@ -10,7 +10,7 @@ export const MonitorReport = ({ user, isSubscribed }: { user: any, isSubscribed:
     <div className="min-h-screen bg-[#1a2633] text-slate-200 font-sans selection:bg-[#3b82f6] selection:text-white pb-24 relative">
       {/* Background Seal */}
       <div className="fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 opacity-[0.03] pointer-events-none w-[800px] h-[800px] z-0">
-        <img 
+        <img loading="lazy" decoding="async" 
           src="/tpl-seal.png" 
           alt="" 
           className="w-full h-full object-contain invert"
