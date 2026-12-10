@@ -7,7 +7,8 @@ import { restyleBasemap } from '../../lib/gridTheme';
 import type { MapData } from '../../lib/mapData';
 import { footprintFeature, type LonLat } from '../../lib/testfit/footprint';
 import { addPublicGridLayers, addTestFitOverlayLayers, setTileHighlight } from '../../lib/testfit/gridLayers';
-import type { RawFeature } from '../../lib/testfit/nearest';
+import { LINE_SEARCH_MILES, type RawFeature } from '../../lib/testfit/nearest';
+import { probeCenters, viewportRadiusMiles } from '../../lib/testfit/probeWindow';
 import type { MapHighlight } from '../../lib/testfit/report';
 
 export interface ProbeHits {
@@ -36,6 +37,10 @@ interface Props {
 }
 
 const EMPTY: FeatureCollection = { type: 'FeatureCollection', features: [] };
+/** Zoom 9 is the only tile zoom that still includes 69 kV lines. */
+const PROBE_ZOOM = 9;
+/** Square probe. At zoom 9 this covers the 80 mile search across the lower 48. */
+const PROBE_PX = 1280;
 
 function asRaw(features: { geometry?: unknown; properties?: unknown }[]): RawFeature[] {
   return features.map((feature) => ({
@@ -158,7 +163,7 @@ export function TestFitMap({
       container: probeNode,
       style: { version: 8, sources: {}, layers: [{ id: 'bg', type: 'background', paint: { 'background-color': '#000' } }] },
       center: [-98.5795, 39.8283],
-      zoom: 9,
+      zoom: PROBE_ZOOM,
       interactive: false,
       attributionControl: false,
       fadeDuration: 0,
@@ -181,7 +186,6 @@ export function TestFitMap({
       /* Missing power tiles are non-fatal; the report falls back to the local extract. */
     });
 
-    let pending: ((hits: ProbeHits) => void) | null = null;
     const readProbe = (): ProbeHits => {
       try {
         return {
@@ -192,16 +196,31 @@ export function TestFitMap({
         return { lines: [], subs: [] };
       }
     };
-    probe.on('idle', () => {
-      if (!pending) return;
-      const resolve = pending;
-      pending = null;
-      resolve(readProbe());
-    });
 
     const whenProbeReady = () => new Promise<void>((resolve) => {
       if (probeLoaded) resolve();
       else waiters.push(resolve);
+    });
+
+    const jumpProbe = (next: LonLat) => new Promise<ProbeHits>((resolve) => {
+      const current = probe.getCenter();
+      const same = Math.abs(current.lng - next[0]) < 1e-4
+        && Math.abs(current.lat - next[1]) < 1e-4
+        && Math.abs(probe.getZoom() - PROBE_ZOOM) < 0.01;
+      if (same && probe.loaded() && probe.areTilesLoaded() && probe.getSource('tpl-power-tiles')) {
+        resolve(readProbe());
+        return;
+      }
+      let done = false;
+      const finish = () => {
+        if (done) return;
+        done = true;
+        probe.off('idle', finish);
+        resolve(readProbe());
+      };
+      probe.on('idle', finish);
+      probe.jumpTo({ center: next, zoom: PROBE_ZOOM });
+      window.setTimeout(finish, 7000);
     });
 
     const handle: TestFitMapHandle = {
@@ -216,22 +235,18 @@ export function TestFitMap({
         const ll = map.unproject([clientX - rect.left, clientY - rect.top]);
         return [ll.lng, ll.lat];
       },
-      probe: (next) => whenProbeReady().then(() => new Promise((resolve) => {
-        const current = probe.getCenter();
-        const same = Math.abs(current.lng - next[0]) < 1e-5 && Math.abs(current.lat - next[1]) < 1e-5;
-        if (same && probe.loaded() && probe.areTilesLoaded() && probe.getSource('tpl-power-tiles')) {
-          resolve(readProbe());
-          return;
+      probe: (next) => whenProbeReady().then(async () => {
+        const viewRadius = viewportRadiusMiles(next[1], PROBE_PX, PROBE_ZOOM);
+        const centers = probeCenters(next, LINE_SEARCH_MILES, viewRadius);
+        const lines: RawFeature[] = [];
+        const subs: RawFeature[] = [];
+        for (const center of centers) {
+          const hits = await jumpProbe(center);
+          lines.push(...hits.lines);
+          subs.push(...hits.subs);
         }
-        if (pending) pending({ lines: [], subs: [] });
-        pending = resolve;
-        probe.jumpTo({ center: next, zoom: 9 });
-        window.setTimeout(() => {
-          if (pending !== resolve) return;
-          pending = null;
-          resolve(readProbe());
-        }, 7000);
-      })),
+        return { lines, subs };
+      }),
     };
 
     mapRef.current = map;

@@ -4,6 +4,8 @@ import type { LonLat } from './footprint';
 export interface RawFeature {
   geometry?: { type: string; coordinates: unknown } | null;
   properties?: Record<string, unknown> | null;
+  /** Set by mergeSplitLines. Not a tile property. */
+  pieceCount?: number;
 }
 
 export interface NearbySub {
@@ -17,12 +19,18 @@ export interface NearbySub {
   lat: number;
 }
 
+/** Explicit search radius for lines and substations. The probe viewport has to cover it. */
+export const LINE_SEARCH_MILES = 80;
+export const SUB_SEARCH_MILES = 80;
+
 export interface NearbyLine {
   miles: number;
   voltageKv: number | null;
   owner: string;
   status: string;
   objectId: string | null;
+  /** Tile-clipped pieces of this OBJECTID that were joined before measuring. */
+  pieces: number;
   geometry: LineString | MultiLineString | null;
 }
 
@@ -97,6 +105,67 @@ function pathsOf(geometry: RawFeature['geometry']): LonLat[][] {
   return [];
 }
 
+function coordKey(point: LonLat): string {
+  return `${point[0].toFixed(5)},${point[1].toFixed(5)}`;
+}
+
+function pathKey(path: LonLat[]): string {
+  const forward = path.map(coordKey).join('|');
+  const reverse = [...path].reverse().map(coordKey).join('|');
+  return forward < reverse ? forward : reverse;
+}
+
+/**
+ * Power tiles clip each HIFLD line at tile edges, and a buffered tile can
+ * return the same OBJECTID more than once. Join those pieces so one circuit
+ * is measured and drawn once. Distinct OBJECTIDs stay distinct, including
+ * parallel circuits that share a voltage.
+ */
+export function mergeSplitLines(features: RawFeature[]): RawFeature[] {
+  const groups = new Map<string, RawFeature[]>();
+  const passthrough: RawFeature[] = [];
+  features.forEach((feature, index) => {
+    const type = feature.geometry?.type;
+    if (type !== 'LineString' && type !== 'MultiLineString') {
+      passthrough.push(feature);
+      return;
+    }
+    const id = asId(feature.properties?.OBJECTID ?? feature.properties?.id);
+    const key = id ?? `unkeyed-${index}`;
+    const list = groups.get(key);
+    if (list) list.push(feature);
+    else groups.set(key, [feature]);
+  });
+
+  const merged: RawFeature[] = [];
+  for (const parts of groups.values()) {
+    if (parts.length === 1) {
+      merged.push({ ...parts[0], pieceCount: parts[0].pieceCount ?? 1 });
+      continue;
+    }
+    const seen = new Set<string>();
+    const paths: LonLat[][] = [];
+    for (const part of parts) {
+      for (const path of pathsOf(part.geometry)) {
+        if (path.length < 2) continue;
+        const key = pathKey(path);
+        if (seen.has(key)) continue;
+        seen.add(key);
+        paths.push(path);
+      }
+    }
+    const geometry: LineString | MultiLineString = paths.length <= 1
+      ? { type: 'LineString', coordinates: paths[0] || [] }
+      : { type: 'MultiLineString', coordinates: paths };
+    merged.push({
+      geometry,
+      properties: parts[0].properties,
+      pieceCount: Math.max(1, paths.length),
+    });
+  }
+  return merged.concat(passthrough);
+}
+
 function bboxFar(origin: LonLat, paths: LonLat[][], limitMiles: number): boolean {
   let minLng = Infinity;
   let maxLng = -Infinity;
@@ -138,7 +207,7 @@ export function nearestSubstations(origin: LonLat, features: RawFeature[], limit
     const [lng, lat] = geometry.coordinates as LonLat;
     if (!Number.isFinite(lng) || !Number.isFinite(lat)) return;
     const miles = milesBetween(origin, [lng, lat]);
-    if (miles > 80) return;
+    if (miles > SUB_SEARCH_MILES) return;
     const props = feature.properties || {};
     const objectId = asId(props.OBJECTID ?? props.id);
     const key = objectId ?? `${lng.toFixed(4)},${lat.toFixed(4)}`;
@@ -162,16 +231,16 @@ export function nearestSubstations(origin: LonLat, features: RawFeature[], limit
 
 export function nearestLines(origin: LonLat, features: RawFeature[], limit = 4): NearbyLine[] {
   const best = new Map<string, NearbyLine>();
-  features.forEach((feature, index) => {
+  mergeSplitLines(features).forEach((feature, index) => {
     const paths = pathsOf(feature.geometry);
     if (!paths.length || feature.geometry?.type === 'Point') return;
-    if (bboxFar(origin, paths, 40)) return;
+    if (bboxFar(origin, paths, LINE_SEARCH_MILES)) return;
     let miles = Infinity;
     for (const path of paths) {
       const d = milesToPath(origin, path);
       if (d < miles) miles = d;
     }
-    if (!Number.isFinite(miles) || miles > 40) return;
+    if (!Number.isFinite(miles) || miles > LINE_SEARCH_MILES) return;
     const props = feature.properties || {};
     const objectId = asId(props.OBJECTID ?? props.id);
     const key = objectId ?? `line-${index}`;
@@ -185,10 +254,11 @@ export function nearestLines(origin: LonLat, features: RawFeature[], limit = 4):
       owner: !owner || owner === 'NOT AVAILABLE' ? '' : owner,
       status: String(props.STATUS || ''),
       objectId,
+      pieces: feature.pieceCount ?? 1,
       geometry,
     };
     const prev = best.get(key);
-    if (!prev || row.miles < prev.miles) best.set(key, row);
+    if (!prev || row.miles < prev.miles || (row.miles === prev.miles && row.pieces > prev.pieces)) best.set(key, row);
   });
   return [...best.values()].sort((a, b) => a.miles - b.miles).slice(0, limit);
 }

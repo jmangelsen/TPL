@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { LINE_SEARCH_MILES, SUB_SEARCH_MILES } from '../../lib/testfit/nearest';
 import { SCREEN_DISCLAIMER, SCREEN_RULES } from '../../lib/testfit/screen';
 import { formatGallons, formatMw } from '../../lib/testfit/spec';
 import type { SiteReport } from '../../lib/testfit/report';
@@ -72,7 +73,7 @@ export function ReportCard({ report, busy, saveMessage, onNudge, onRotate, onSav
       </div>
 
       <h3>Nearest substations</h3>
-      {report.substations.length === 0 && <p className="tf-hint">None inside 80 miles.</p>}
+      {report.substations.length === 0 && <p className="tf-hint">None inside {SUB_SEARCH_MILES} miles.</p>}
       <ul>
         {report.substations.map((sub) => (
           <li key={`${sub.objectId}-${sub.miles}`}>
@@ -85,7 +86,7 @@ export function ReportCard({ report, busy, saveMessage, onNudge, onRotate, onSav
 
       <h3>Nearest transmission lines</h3>
       <p className="tf-hint">
-        {report.lineSource === 'power-tiles' && 'Distances use static power tiles within about 40 miles.'}
+        {report.lineSource === 'power-tiles' && `Distances use static power tiles inside ${LINE_SEARCH_MILES} miles. Pieces of one line split across tiles are joined.`}
         {report.lineSource === 'partial-extract' && 'Tiles returned no lines. This list uses the partial transmission file, which is not the full grid.'}
         {report.lineSource === 'none' && 'No transmission geometry was available for this spot.'}
       </p>
@@ -93,7 +94,11 @@ export function ReportCard({ report, busy, saveMessage, onNudge, onRotate, onSav
         {report.lines.map((line) => (
           <li key={`${line.objectId}-${line.miles}`}>
             <strong>{line.voltageKv == null ? 'Voltage not in extract' : `${line.voltageKv} kV`}</strong>
-            <span>{miles(line.miles)}{line.owner ? ` · ${line.owner}` : ''}</span>
+            <span>
+              {miles(line.miles)}
+              {line.owner ? ` · ${line.owner}` : ''}
+              {(line.pieces ?? 1) > 1 ? ` · ${line.pieces} pieces joined` : ''}
+            </span>
           </li>
         ))}
       </ul>
