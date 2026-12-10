@@ -12,7 +12,8 @@
     "clean": "rm -rf dist",
     "lint": "tsc --noEmit",
     "test:rules": "node scripts/test-firestore-rules.mjs",
-    "build:map-data": "tsx scripts/build-map-data.ts"
+    "build:map-data": "tsx scripts/build-map-data.ts",
+    "build:water-pollution": "tsx tools/water-pollution/build.ts"
   },
   "dependencies": {
     "@deck.gl/layers": "^9.3.0",

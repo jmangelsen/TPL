@@ -8,7 +8,10 @@ import { Link, useNavigate } from 'react-router-dom';
 import { MapLayoutShell } from '../components/map/MapLayoutShell';
 import { WATER_SOURCES, WATER_LAYERS, WATER_LAYER_IDS } from '../lib/waterLayerConfig';
 import { InfoCard, type InspectedFeature } from '../components/map/InfoCard';
-import { announceLegendSheet, isPhonePanel, PhoneLauncher, PhoneSheetBackdrop, PhoneSheetBar, useCloseForCardSheet, usePhonePanel } from '../components/map/phonePanel';
+import { PollutionPanel } from '../components/map/water/PollutionPanel';
+import { mountWatershedPollution, type PollutionLoadStatus, type WatershedPollutionHandle } from '../components/map/water/mountPollution';
+import { ECHO_LAYER_ID, HUC_FILL_ID } from '../components/map/water/pollutionStyle';
+import { announceLegendSheet, isPhonePanel, PhoneLauncher, PhoneSheetBackdrop, PhoneSheetBar, useCloseForCardSheet, useCloseForOtherSheet, usePhonePanel } from '../components/map/phonePanel';
 import { inspectWater, loadWaterEnrich, hydroInBasin, buildPlantCard, buildDataCenterCard, type WaterEnrich } from '../lib/cardModels';
 import { fmtMW } from '../lib/gridGraph';
 
@@ -61,7 +64,10 @@ export function WaterStressMap() {
     showBws: true,
     showDataCenters: true,
     showWaterBodies: true,
-    showHydro: true
+    showHydro: true,
+    showImpaired: false,
+    showViolations: false,
+    shadeDraftIndex: false,
   });
 
   const mapContainer = useRef<HTMLDivElement>(null);
@@ -74,9 +80,17 @@ export function WaterStressMap() {
   const closePanel = () => setPanelOpen(false);
   useEffect(() => { if (phone) setPanelOpen(false); }, [phone]);
   useCloseForCardSheet(phone && panelOpen, closePanel);
+  useCloseForOtherSheet(phone && panelOpen, closePanel, 'water');
   const [enrich, setEnrich] = useState<WaterEnrich | null>(null);
   const [mapSize, setMapSize] = useState({ width: 0, height: 0 });
   const waterReq = useRef(0);
+  const pollutionRef = useRef<WatershedPollutionHandle | null>(null);
+  const [pollutionStatus, setPollutionStatus] = useState<PollutionLoadStatus>({ watersheds: 'idle', violations: 'idle' });
+  const pollutionStatusRef = useRef(setPollutionStatus);
+  pollutionStatusRef.current = setPollutionStatus;
+  const filtersRef = useRef(filters);
+  filtersRef.current = filters;
+  const skipBasin = useRef(false);
   useEffect(() => {
     const el = mapContainer.current;
     if (!el) return;
@@ -237,6 +251,14 @@ export function WaterStressMap() {
                   'circle-radius': ['interpolate', ['linear'], ['sqrt', ['get', 'capacityMW']], 0, 1.5, 10, 4, 30, 8, 60, 13] } } as any);
             }
           } catch (err) { console.warn('water-enrich.json not loaded', err); }
+          try {
+            if (map.getStyle()) {
+              const api = mountWatershedPollution(map, (s) => pollutionStatusRef.current(s));
+              pollutionRef.current = api;
+              const f = filtersRef.current;
+              api.setVisibility({ watersheds: f.showImpaired, violations: f.showViolations, draftIndex: f.shadeDraftIndex });
+            }
+          } catch (err) { console.warn('watershed pollution layer failed', err); }
           if (map.getSource('water-rivers') && !map.getLayer('water-rivers-hit')) {
             map.addLayer({ id: 'water-rivers-hit', type: 'line', source: 'water-rivers', paint: { 'line-color': '#000', 'line-opacity': 0, 'line-width': 10 } } as any);
           }
@@ -291,6 +313,7 @@ export function WaterStressMap() {
       loadData();
       
       map.on('click', (e) => {
+        skipBasin.current = false;
         const box: [[number, number], [number, number]] = [[e.point.x - 4, e.point.y - 4], [e.point.x + 4, e.point.y + 4]];
         const vis = (ids: string[]) => ids.filter(id => map.getLayer(id) && map.getLayoutProperty(id, 'visibility') !== 'none');
         const hy = vis(['hydro-plants-layer']).length ? map.queryRenderedFeatures(box, { layers: vis(['hydro-plants-layer']) }) : [];
@@ -311,9 +334,31 @@ export function WaterStressMap() {
           setHoverInfo(null); setInspected(card);
           return;
         }
+        const echoL = vis([ECHO_LAYER_ID]);
+        const echoHits = echoL.length ? map.queryRenderedFeatures(box, { layers: echoL }) : [];
+        if (echoHits.length && pollutionRef.current) {
+          waterReq.current++;
+          skipBasin.current = true;
+          const f = echoHits[0];
+          const ll = (f.geometry as any).coordinates as [number, number];
+          const pt = map.project(ll);
+          setHoverInfo(null);
+          setInspected(pollutionRef.current.cardFor(f, ll, { x: pt.x, y: pt.y }));
+          return;
+        }
         const wl = vis(['water-lakes-fill', 'water-rivers-hit']);
         const wf = wl.length ? map.queryRenderedFeatures(box, { layers: wl }) : [];
         if (wf.length) { inspectWater(map, wf[0], e.lngLat, setInspected, waterReq); return; }
+        const hucL = vis([HUC_FILL_ID]);
+        const hucHits = hucL.length ? map.queryRenderedFeatures(box, { layers: hucL }) : [];
+        if (hucHits.length && pollutionRef.current) {
+          waterReq.current++;
+          skipBasin.current = true;
+          const ll: [number, number] = [e.lngLat.lng, e.lngLat.lat];
+          setHoverInfo(null);
+          setInspected(pollutionRef.current.cardFor(hucHits[0], ll, { x: e.point.x, y: e.point.y }));
+          return;
+        }
         waterReq.current++;
         setInspected(null);
       });
@@ -321,6 +366,11 @@ export function WaterStressMap() {
       map.on('mouseleave', 'hydro-plants-layer', () => { map.getCanvas().style.cursor = ''; });
 
       map.on('click', 'water-stress-fill', (e) => {
+        if (skipBasin.current) return;
+        const box: [[number, number], [number, number]] = [[e.point.x - 4, e.point.y - 4], [e.point.x + 4, e.point.y + 4]];
+        const covering = [ECHO_LAYER_ID, HUC_FILL_ID, 'hydro-plants-layer', 'data-centers-context', 'water-lakes-fill', 'water-rivers-hit']
+          .filter((id) => map.getLayer(id) && map.getLayoutProperty(id, 'visibility') !== 'none');
+        if (covering.length && map.queryRenderedFeatures(box, { layers: covering }).length) return;
         if (e.features && e.features[0]) {
           setSelectedBasin(e.features[0].properties);
         }
@@ -377,6 +427,11 @@ export function WaterStressMap() {
           map.setLayoutProperty(id, 'visibility', waterVis);
         }
       });
+      pollutionRef.current?.setVisibility({
+        watersheds: filters.showImpaired,
+        violations: filters.showViolations,
+        draftIndex: filters.shadeDraftIndex,
+      });
     }
   }, [filters]);
 
@@ -401,7 +456,7 @@ export function WaterStressMap() {
       )}
 
       {phone && !panelOpen && (
-        <PhoneLauncher onClick={() => { setPanelOpen(true); announceLegendSheet(); }} />
+        <PhoneLauncher onClick={() => { setPanelOpen(true); announceLegendSheet('water'); }} />
       )}
       {phone && panelOpen && <PhoneSheetBackdrop onClose={closePanel} />}
       {/* RIGHT PANEL / DETAIL PANEL. Closed on phones until Layers is tapped. */}
@@ -499,6 +554,11 @@ export function WaterStressMap() {
         ) : (
           <div className="p-4 flex flex-col gap-6">
             <HeaderStats {...stats} />
+            <PollutionPanel
+              toggles={{ showImpaired: filters.showImpaired, showViolations: filters.showViolations, shadeDraftIndex: filters.shadeDraftIndex }}
+              onChange={(next) => setFilters({ ...filters, ...next })}
+              loadStatus={pollutionStatus}
+            />
             <div className="border border-[#333] bg-[#111]">
               <div className="bg-[#1A1A1A] p-3 text-[10px] font-bold uppercase tracking-[0.2em] text-[#888]">
                 Group: Water Stress
