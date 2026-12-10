@@ -1087,6 +1087,7 @@ const txColorExpr = (): ExpressionSpecification => [
         onToggleTxBand={(band: string) => setTxBands(prev => ({ ...prev, [band]: !prev[band] }))}
       />
       {livePanel}
+      {routing.backControl}
       {inspected && (
         <InfoCard
           inspected={inspected}
