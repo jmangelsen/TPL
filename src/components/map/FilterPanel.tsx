@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Layers, Zap, Server, ChevronDown, ChevronRight, PanelLeftClose, Droplets } from 'lucide-react';
-import { announceLegendSheet, isPhonePanel, PhoneSheetBackdrop, PhoneSheetBar, useCloseForCardSheet, usePhonePanel } from './phonePanel';
+import { announceLegendSheet, isPhonePanel, PhoneSheetBackdrop, PhoneSheetBar, useCloseForCardSheet, useCloseForOtherSheet, usePhonePanel } from './phonePanel';
 import type { LayerVisibility, TechFilter, TxBandFilter } from './InfrastructureMap';
 import { PLANT_TECH_COLORS, TX_BAND_DEFS } from '../../lib/gridTheme';
 import { SearchBar } from './SearchBar';
@@ -71,6 +71,7 @@ export function FilterPanel({ layerVis, onToggleLayer, techFilter, onToggleTech,
   const close = () => setCollapsed(true);
   useEffect(() => { if (phone) setCollapsed(true); }, [phone]);
   useCloseForCardSheet(phone && !collapsed, close);
+  useCloseForOtherSheet(phone && !collapsed, close, 'legend');
 
   const expand = () => {
     setCollapsed(false);

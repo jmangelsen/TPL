@@ -30,8 +30,22 @@ export function usePanelOpenOnDesktop() {
   return { phone, open, setOpen };
 }
 
-export function announceLegendSheet() {
-  window.dispatchEvent(new CustomEvent('tpl-legend-sheet-open'));
+/** `source` lets a second sheet close the one already open. The info card still closes on any announce. */
+export function announceLegendSheet(source = 'legend') {
+  window.dispatchEvent(new CustomEvent('tpl-legend-sheet-open', { detail: source }));
+}
+
+/** Close this phone sheet when a different sheet announces itself. */
+export function useCloseForOtherSheet(active: boolean, close: () => void, selfId: string) {
+  useEffect(() => {
+    if (!active) return;
+    const onOpen = (event: Event) => {
+      const id = (event as CustomEvent<string>).detail;
+      if (id !== selfId) close();
+    };
+    window.addEventListener('tpl-legend-sheet-open', onOpen);
+    return () => window.removeEventListener('tpl-legend-sheet-open', onOpen);
+  }, [active, close, selfId]);
 }
 
 /** Close this panel when a pinned info card takes the bottom sheet. */

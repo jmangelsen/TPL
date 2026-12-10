@@ -11,6 +11,8 @@ import { TX_BAND_DEFS, PLANT_COLOR_EXPR, plantRadius, restyleBasemap } from '../
 import { WATER_SOURCES, WATER_LAYERS, WATER_LAYER_IDS } from '../../lib/waterLayerConfig';
 import { buildPlantCard, buildSubstationCard, buildTransmissionCard, buildDataCenterCard, inspectWater } from '../../lib/cardModels';
 import { useGridRouting } from './useGridRouting';
+import { tryInspectLive } from './live/inspectLive';
+import { useLiveMapLayers } from './live/useLiveMapLayers';
 import { loadGridGraph, tiesForPlant } from '../../lib/gridGraph';
 
 const mapboxgl = maplibregl;
@@ -195,11 +197,11 @@ const txColorExpr = (): ExpressionSpecification => [
 
 
 
-      // One click handler, priority plants > data centers > substations > lines > water (4 px tolerance for thin lines)
+      // One click handler, priority plants > data centers > substations > lines > live feeds > water (4 px tolerance for thin lines)
       map.on('click', (e) => {
         const order: [string[], InspectedKind][] = [
           [['plants-fill', 'plants-labels'], 'plant'], [['data-centers-fill'], 'dataCenter'], [['substations-fill'], 'substation'],
-          [TX_BAND_DEFS.map(b => `tx-${b.id}`), 'transmission'], [['water-lakes-fill', 'water-rivers-hit'], 'water'],
+          [TX_BAND_DEFS.map(b => `tx-${b.id}`), 'transmission'],
         ];
         const pad = 4;
         const box: [[number, number], [number, number]] = [[e.point.x - pad, e.point.y - pad], [e.point.x + pad, e.point.y + pad]];
@@ -209,7 +211,6 @@ const txColorExpr = (): ExpressionSpecification => [
           const fs = map.queryRenderedFeatures(box, { layers });
           if (!fs.length) continue;
           const f = fs[0];
-          if (kind === 'water') { setSelection(null); inspectWater(map, f, e.lngLat, setInspected, waterReq); return; }
           waterReq.current++;
           const lngLat: [number, number] = f.geometry.type === 'Point' ? (f.geometry as any).coordinates : [e.lngLat.lng, e.lngLat.lat];
           setSelection(kind === 'transmission' || kind === 'substation' || kind === 'plant'
@@ -217,6 +218,22 @@ const txColorExpr = (): ExpressionSpecification => [
             : null);
           setInspected(buildInspectedFromFeature(kind, f, map, true, e.lngLat));
           return;
+        }
+        const liveHit = tryInspectLive(map, e);
+        if (liveHit) {
+          waterReq.current++;
+          setSelection(null);
+          setInspected(liveHit);
+          return;
+        }
+        const waterIds = ['water-lakes-fill', 'water-rivers-hit'].filter(id => map.getLayer(id) && map.getLayoutProperty(id, 'visibility') !== 'none');
+        if (waterIds.length) {
+          const waterHits = map.queryRenderedFeatures(box, { layers: waterIds });
+          if (waterHits.length) {
+            setSelection(null);
+            inspectWater(map, waterHits[0], e.lngLat, setInspected, waterReq);
+            return;
+          }
         }
         waterReq.current++;
         setInspected(null);
@@ -967,6 +984,7 @@ const txColorExpr = (): ExpressionSpecification => [
   let routeSelection: { type: 'transmission' | 'substation'; props: any; lngLat?: [number, number] } | null = null;
   if (selection?.type === 'transmission' || selection?.type === 'substation') routeSelection = selection;
   const routing = useGridRouting(mapRef, routeSelection, mapLoaded && layersAdded);
+  const livePanel = useLiveMapLayers(mapRef, mapLoaded);
 
   return (
     <div style={{ position: 'fixed', inset: 0 }}>
@@ -1025,6 +1043,7 @@ const txColorExpr = (): ExpressionSpecification => [
         txBands={txBands}
         onToggleTxBand={(band: string) => setTxBands(prev => ({ ...prev, [band]: !prev[band] }))}
       />
+      {livePanel}
       {inspected && (
         <InfoCard
           inspected={inspected}
