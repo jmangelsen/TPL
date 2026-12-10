@@ -8,11 +8,11 @@
   z-index: 45;
   display: flex;
   flex-direction: column;
-  background: rgba(7, 9, 12, 0.94);
-  border-right: 1px solid rgba(255, 255, 255, 0.07);
-  backdrop-filter: blur(18px) saturate(1.2);
-  color: #e8eef6;
-  font-family: Inter, ui-sans-serif, system-ui, sans-serif;
+  background: rgba(18, 16, 12, 0.96);
+  border-right: 1px solid rgba(198, 161, 91, 0.28);
+  backdrop-filter: blur(18px) saturate(1.1);
+  color: #f4f0e6;
+  font-family: "Space Grotesk", "Inter", sans-serif;
   pointer-events: auto;
   box-shadow: 12px 0 40px rgba(0, 0, 0, 0.28);
 }
@@ -49,18 +49,19 @@
   padding: 14px 12px 8px 14px;
 }
 .tpl-legend-kicker {
-  font-size: 9px;
-  letter-spacing: 0.16em;
+  font-size: 10px;
+  letter-spacing: 0.18em;
   text-transform: uppercase;
-  color: #7f8b9c;
+  color: #c6a15b;
   font-weight: 600;
 }
 .tpl-legend-title {
   margin-top: 3px;
-  font-size: 14px;
-  font-weight: 650;
-  color: #f4f7fb;
-  letter-spacing: -0.01em;
+  font-family: "Space Grotesk", "Inter", sans-serif;
+  font-size: 16px;
+  font-weight: 600;
+  color: #f7f3ea;
+  letter-spacing: -0.03em;
 }
 .tpl-legend-sub {
   margin-top: 2px;
@@ -95,7 +96,7 @@
   border-radius: 7px;
   color: #9aa6b6;
 }
-.tpl-legend-search-input:focus-within { border-color: rgba(61, 232, 208, 0.45); }
+.tpl-legend-search-input:focus-within { border-color: rgba(198, 161, 91, 0.75); }
 .tpl-legend-search-input input {
   flex: 1;
   min-width: 0;
@@ -147,7 +148,7 @@
   cursor: pointer;
   text-align: left;
 }
-.tpl-legend-search-row.is-active { background: rgba(61, 232, 208, 0.08); }
+.tpl-legend-search-row.is-active { background: rgba(198, 161, 91, 0.12); }
 .tpl-legend-search-label {
   font-size: 12px;
   font-weight: 550;
@@ -246,14 +247,14 @@
   justify-content: center;
 }
 .tpl-legend-row:not(.is-off) .tpl-legend-check {
-  background: rgba(61, 232, 208, 0.2);
-  border-color: rgba(61, 232, 208, 0.7);
+  background: rgba(198, 161, 91, 0.2);
+  border-color: rgba(198, 161, 91, 0.85);
 }
 .tpl-legend-check i {
   width: 6px;
   height: 3px;
-  border-left: 1.5px solid #3de8d0;
-  border-bottom: 1.5px solid #3de8d0;
+  border-left: 1.5px solid #c6a15b;
+  border-bottom: 1.5px solid #c6a15b;
   transform: rotate(-45deg) translateY(-1px);
 }
 .tpl-legend-foot {
