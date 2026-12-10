@@ -18,6 +18,8 @@ import { useLiveMapLayers } from './live/useLiveMapLayers';
 import { loadGridGraph, tiesForPlant } from '../../lib/gridGraph';
 import { OutageBanner } from './outage-banner/OutageBanner';
 import { openOutageLinePopup, OUTAGE_LINE_LAYER_IDS, registerOutageLineLayers } from './outage-banner/outageLineLayers';
+import { BasemapToggle } from './basemap/BasemapToggle';
+import { readBasemap, syncImagery, USGS_IMAGERY_SOURCE, writeBasemap, type BasemapMode } from './basemap/imagery';
 
 const mapboxgl = maplibregl;
 
@@ -54,6 +56,7 @@ export const InfrastructureMap = () => {
   >(null);
   const waterReq = useRef(0);
   const [layersAdded, setLayersAdded] = useState(false);
+  const [basemap, setBasemap] = useState<BasemapMode>(readBasemap);
   const [mapError, setMapError] = useState<string | null>(null);
   const [mapSize, setMapSize] = useState({ width: 0, height: 0 });
 
@@ -184,7 +187,7 @@ const txColorExpr = (): ExpressionSpecification => [
 
     map.on('error', (event: any) => {
       // Ocean/empty tiles of the static power tileset don't exist; the dev server answers with HTML. Not fatal.
-      if (event?.sourceId === 'tpl-power-tiles' || String(event?.error?.message || '').includes('/tiles/power/')) return;
+      if (event?.sourceId === 'tpl-power-tiles' || event?.sourceId === USGS_IMAGERY_SOURCE || String(event?.error?.message || '').includes('/tiles/power/')) return;
       const message = event.error?.message || 'Basemap failed to load';
       setMapError(message);
     });
@@ -957,6 +960,13 @@ const txColorExpr = (): ExpressionSpecification => [
 
   useEffect(() => {
     const map = mapRef.current;
+    if (!map || !layersAdded) return;
+    writeBasemap(basemap);
+    syncImagery(map, basemap === 'satellite');
+  }, [basemap, layersAdded]);
+
+  useEffect(() => {
+    const map = mapRef.current;
     if (!map || !mapLoaded) return;
 
     // plant halo
@@ -1023,6 +1033,7 @@ const txColorExpr = (): ExpressionSpecification => [
         </div>
       )}
       <OutageBanner mapRef={mapRef} mapReady={mapLoaded && layersAdded} />
+      <BasemapToggle mode={basemap} onChange={setBasemap} />
       <FilterPanel
         onSearchSelect={(result) => {
           const map = mapRef.current;
