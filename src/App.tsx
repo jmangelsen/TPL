@@ -51,6 +51,7 @@ import { signOut } from 'firebase/auth';
 import { Signup } from './pages/Signup';
 import { Login } from './pages/Login';
 import { EnterpriseRequest } from './pages/EnterpriseRequest';
+import { Waitlist } from './pages/Waitlist';
 import { ViewModeProvider } from './context/ViewModeContext';
 import { ViewModeToggle } from './components/admin/ViewModeToggle';
 import { useEffectiveTier } from './hooks/useEffectiveTier';
@@ -754,8 +755,13 @@ const Contact = () => (
   <section id="contact" className="py-16 md:py-24 px-6 bg-tpl-bg min-h-[80vh] flex items-center">
     <div className="max-w-xl mx-auto text-center w-full">
       <h2 className="text-3xl font-bold mb-4">Contact Us</h2>
-      <p className="text-tpl-slate mb-8 leading-relaxed">
+        <p className="text-tpl-slate mb-8 leading-relaxed">
         Need enterprise access or data integrations? Contact us to discuss an organization-wide plan.
+      </p>
+      <p className="mb-8">
+        <Link to="/waitlist" className="inline-flex items-center min-h-11 text-sm underline">
+          Get notified when the Site Fit tool launches
+        </Link>
       </p>
       <div className="mt-8 flex items-center justify-center gap-6 text-tpl-steel">
         <a href="mailto:Research@aiphysicallayer.com" className="flex items-center gap-2 text-sm hover:text-tpl-ink transition-colors">
@@ -949,6 +955,7 @@ export default function App() {
                 <Route path="/subscribe" element={<SubscribePage />} />
                 <Route path="/get-access" element={<GetAccess />} />
                 <Route path="/enterprise-request" element={<EnterpriseRequest />} />
+                <Route path="/waitlist" element={<Waitlist />} />
                 <Route path="/signup" element={<Signup />} />
                 <Route path="/login" element={<Login />} />
                 <Route path="/intelligence" element={<IntelligenceArchive />} />

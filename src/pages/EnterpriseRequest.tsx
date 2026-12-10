@@ -1,5 +1,7 @@
 import React, { useState } from 'react';
+import { addDoc, collection } from 'firebase/firestore';
 import { Loader2 } from 'lucide-react';
+import { db } from '../firebase';
 
 export const EnterpriseRequest = () => {
   const [formData, setFormData] = useState({
@@ -51,16 +53,24 @@ export const EnterpriseRequest = () => {
     setIsSubmitting(true);
     setError(null);
 
+    const email = formData.email.trim().toLowerCase();
+    if (!/^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/.test(email)) {
+      setError('Enter a valid work email.');
+      setIsSubmitting(false);
+      return;
+    }
+
     try {
-      // In a real app, this would be a POST to /api/enterprise-request
-      // For now, we simulate a successful API call
-      await new Promise(resolve => setTimeout(resolve, 1500));
-      
-      console.log('Enterprise Request Submitted:', formData);
+      await addDoc(collection(db, 'leads'), {
+        ...formData,
+        email,
+        source: '/enterprise-request',
+        createdAt: new Date().toISOString(),
+      });
       setIsSuccess(true);
     } catch (err) {
-      console.error('Submission error:', err);
-      setError('An error occurred while submitting your request. Please try again.');
+      console.error('Lead save failed', err);
+      setError('We could not save this request. Try again, or email Research@aiphysicallayer.net.');
     } finally {
       setIsSubmitting(false);
     }
@@ -72,7 +82,7 @@ export const EnterpriseRequest = () => {
         <div className="max-w-2xl w-full bg-[#0f1a24] p-12 border border-white/10 shadow-xl text-center">
           <h2 className="text-3xl font-bold mb-4">Request Received</h2>
           <p className="text-slate-300 text-lg leading-relaxed mb-8">
-            Thank you. We’ve received your request and will follow up to schedule your first enterprise consultation within 2 business days.
+            Request received. It's saved, and we'll reply at the email you entered.
           </p>
           <button 
             onClick={() => window.location.href = '/'}
