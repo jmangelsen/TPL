@@ -44,6 +44,7 @@ export function buildWatershedCard(
   extra: {
     children?: [string, number, number][];
     dischargers?: Props[];
+    dischargersLoaded?: boolean;
     generatedAt?: string;
   },
 ): InspectedFeature {
@@ -51,7 +52,8 @@ export function buildWatershedCard(
   const causeList = causes(p);
   const kids = extra.children || [];
   const shownKids = kids.slice(0, 5);
-  const dischargers = extra.dischargers || [];
+  const loaded = extra.dischargersLoaded !== false;
+  const dischargers = loaded ? (extra.dischargers || []) : [];
   const shownD = dischargers.slice(0, 6);
   return {
     kind: 'watershed',
@@ -114,9 +116,11 @@ export function buildWatershedCard(
           sub: [d.permit, d.snc || d.cwa_status || (d.current_viol === 'Yes' ? 'Current violation flag' : '')].filter(Boolean).join(' · '),
         })),
         more: Math.max(0, dischargers.length - shownD.length),
-        note: shownD.length
-          ? 'ECHO current-status fields on the extract date. Not a health or enforcement conclusion. Open a point for the permit link.'
-          : 'No permit assigned to this watershed had an ECHO current-violation flag. Terminated permits and facilities that missed the generalized boundary are not in this count.',
+        note: !loaded
+          ? 'The count is on the watershed snapshot. Permit names load when the ECHO violations layer is turned on.'
+          : shownD.length
+            ? 'ECHO current-status fields on the extract date. Not a health or enforcement conclusion. Open a point for the permit link.'
+            : 'No permit assigned to this watershed had an ECHO current-violation flag. Terminated permits and facilities that missed the generalized boundary are not in this count.',
       },
       {
         title: 'HUC12 records inside this HUC8',

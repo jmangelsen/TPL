@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import type { PollutionLoadStatus } from './mountPollution';
 import { ECHO_POINT_COLOR, NO_DATA_COLOR, SHARE_STOPS } from './pollutionStyle';
 
 export interface PollutionToggles {
@@ -23,9 +24,11 @@ function vintageOf(manifest: Manifest | null, id: string): string {
 export function PollutionPanel({
   toggles,
   onChange,
+  loadStatus,
 }: {
   toggles: PollutionToggles;
   onChange: (next: PollutionToggles) => void;
+  loadStatus?: PollutionLoadStatus;
 }) {
   const [manifest, setManifest] = useState<Manifest | null>(null);
   const [failed, setFailed] = useState(false);
@@ -110,6 +113,11 @@ export function PollutionPanel({
         </div>
 
         <div className="text-[9px] text-[#9a9a9a] leading-relaxed pt-2 border-t border-[#333] space-y-1">
+          <p>Watershed polygons and violation points load the first time each toggle is turned on. They are not requested with the page, and they are not a live feed.</p>
+          {loadStatus?.watersheds === 'loading' && <p>Loading watershed snapshot…</p>}
+          {loadStatus?.violations === 'loading' && <p>Loading ECHO violation points…</p>}
+          {loadStatus?.watersheds === 'error' && <p>Watershed snapshot did not load. Turn the layer off and on to retry.</p>}
+          {loadStatus?.violations === 'error' && <p>ECHO points did not load. Turn the layer off and on to retry.</p>}
           <p>ATTAINS vintage: {vintageOf(manifest, 'attains')}{generated ? ` · snapshot ${generated}` : ''}</p>
           <p>ECHO vintage: {vintageOf(manifest, 'echo')}</p>
           <p>WQP: {vintageOf(manifest, 'wqp')}</p>

@@ -56,7 +56,7 @@
       "license": "US government work, public domain. Credit US EPA ECHO / ICIS-NPDES.",
       "retrieved_at": "2026-12-10T06:14:38.533Z",
       "vintage": "Sun, 06 Dec 2026 10:56:29 GMT",
-      "notes": "One point per permit with status Effective, Admin Continued, or Expired and a current-violation flag, a non-blank significant-noncompliance status, or CWA status Violation Identified / Significant/Category I Noncompliance. Terminated permits are omitted. HUC8 is assigned by point-in-polygon on generalized WBD boundaries (about 1 km).",
+      "notes": "One point per permit with status Effective, Admin Continued, or Expired and a current-violation flag, a non-blank significant-noncompliance status, or CWA status Violation Identified / Significant/Category I Noncompliance. Terminated permits are omitted. HUC8 is assigned by point-in-polygon on generalized WBD boundaries. The file is a gzipped row array so the download stays under 3 MB without dropping permit names or status text.",
       "active_permits": 324473,
       "violating_permits": 39262,
       "raw_rows": 869457,
@@ -69,7 +69,7 @@
       "license": "US government work, public domain. Credit USGS The National Map, Watershed Boundary Dataset.",
       "retrieved_at": "2026-12-10T06:14:38.533Z",
       "vintage": "2026-12-10",
-      "notes": "Polygons requested at about 0.01 degree generalization (maxAllowableOffset=0.01, geometryPrecision=3) so the file stays small enough to ship. Not a survey boundary."
+      "notes": "Polygons requested at about 0.01 degree generalization (maxAllowableOffset=0.01, geometryPrecision=3), then Douglas-Peucker at 0.02 degree with coordinates kept at 3 decimal places. Not a survey boundary."
     },
     {
       "id": "wqp",
@@ -97,11 +97,15 @@
     "huc8_with_wqp": 1042
   },
   "bytes": {
-    "huc8.geojson": 5386268,
-    "echo-violations.geojson": 14625721,
-    "huc12.json": 1293732
+    "huc8.geojson": 2561436,
+    "huc12.json": 1293732,
+    "echo-violations.json.gz": 1117545
   },
   "hows_my_waterway": "https://mywaterway.epa.gov/community/{huc}/overview",
   "echo_permit_search": "https://echo.epa.gov/facilities/facility-search/results?p_pid={permit}",
-  "refresh": "npm run build:water-pollution"
+  "refresh": "npm run build:water-pollution",
+  "packaging": {
+    "huc8": "GeoJSON. Coordinates at 3 decimal degrees. Rings simplified with Douglas-Peucker at 0.02° on top of the WBD 0.01° request. Short property keys, expanded in the browser. area_km2 and wqp_exceed are not stored. Zeros and empty strings use the decoder default.",
+    "echo": "gzip JSON, version 1 positional rows (lon, lat, permit, name, city, state, permit-status code, SNC code, CWA code, huc8, huc name). Every point in the file has an ECHO current-violation flag. The browser inflates the gzip and expands the codes. The previous GeoJSON feature wrapper did not fit under 3 MB once facility names were kept."
+  }
 }

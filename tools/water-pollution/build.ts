@@ -31,6 +31,7 @@ import {
   selfCheckMetrics,
   share,
 } from './metrics.ts';
+import { ECHO_FILE, HUC_FILE, writePacked } from './pack.ts';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const OUT_DIR = path.join(__dirname, '..', '..', 'public', 'data', 'water', 'pollution');
@@ -659,18 +660,13 @@ async function main() {
   }
   if (echo.violators < 1000) throw new Error(`Sanity check failed: only ${echo.violators} violating permits`);
 
-  const hucFc = { type: 'FeatureCollection', features: outFeatures };
-  const echoFc = { type: 'FeatureCollection', features: echo.points };
-  const hucPath = path.join(OUT_DIR, 'huc8.geojson');
-  const echoPath = path.join(OUT_DIR, 'echo-violations.geojson');
   const huc12Path = path.join(OUT_DIR, 'huc12.json');
   const manifestPath = path.join(OUT_DIR, 'manifest.json');
-
-  await fs.writeFile(hucPath, JSON.stringify(hucFc));
-  await fs.writeFile(echoPath, JSON.stringify(echoFc));
+  const packed = await writePacked(OUT_DIR, outFeatures, echo.points);
   await fs.writeFile(huc12Path, JSON.stringify(huc12Out));
-
-  const [hucStat, echoStat, h12Stat] = await Promise.all([fs.stat(hucPath), fs.stat(echoPath), fs.stat(huc12Path)]);
+  const h12Stat = await fs.stat(huc12Path);
+  const hucStat = { size: packed.hucBytes };
+  const echoStat = { size: packed.echoBytes };
   const cycleList = [...cycles].sort((a, b) => a - b);
   const manifest = {
     generated_at: started.toISOString(),
@@ -721,7 +717,7 @@ async function main() {
         license: 'US government work, public domain. Credit US EPA ECHO / ICIS-NPDES.',
         retrieved_at: started.toISOString(),
         vintage: echo.echoModified,
-        notes: 'One point per permit with status Effective, Admin Continued, or Expired and a current-violation flag, a non-blank significant-noncompliance status, or CWA status Violation Identified / Significant/Category I Noncompliance. Terminated permits are omitted. HUC8 is assigned by point-in-polygon on generalized WBD boundaries (about 1 km).',
+        notes: 'One point per permit with status Effective, Admin Continued, or Expired and a current-violation flag, a non-blank significant-noncompliance status, or CWA status Violation Identified / Significant/Category I Noncompliance. Terminated permits are omitted. HUC8 is assigned by point-in-polygon on generalized WBD boundaries. The file is a gzipped row array so the download stays under 3 MB without dropping permit names or status text.',
         active_permits: echo.activePermits,
         violating_permits: echo.violators,
         raw_rows: echo.rawRows,
@@ -734,7 +730,7 @@ async function main() {
         license: 'US government work, public domain. Credit USGS The National Map, Watershed Boundary Dataset.',
         retrieved_at: started.toISOString(),
         vintage: started.toISOString().slice(0, 10),
-        notes: 'Polygons requested at about 0.01 degree generalization (maxAllowableOffset=0.01, geometryPrecision=3) so the file stays small enough to ship. Not a survey boundary.',
+        notes: 'Polygons requested at about 0.01 degree generalization (maxAllowableOffset=0.01, geometryPrecision=3), then Douglas-Peucker at 0.02 degree with coordinates kept at 3 decimal places. Not a survey boundary.',
       },
       {
         id: 'wqp',
@@ -755,9 +751,13 @@ async function main() {
       huc8_with_wqp: wqp.byHuc.size,
     },
     bytes: {
-      'huc8.geojson': hucStat.size,
-      'echo-violations.geojson': echoStat.size,
+      [HUC_FILE]: hucStat.size,
+      [ECHO_FILE]: echoStat.size,
       'huc12.json': h12Stat.size,
+    },
+    packaging: {
+      huc8: 'GeoJSON. Coordinates at 3 decimal degrees. Rings simplified with Douglas-Peucker at 0.02° on top of the WBD 0.01° request. Short property keys, expanded in the browser. area_km2 and wqp_exceed are not stored.',
+      echo: 'gzip JSON, version 1 positional rows. Every point has an ECHO current-violation flag. The browser inflates the gzip and expands status codes. Facility names are kept.',
     },
     hows_my_waterway: 'https://mywaterway.epa.gov/community/{huc}/overview',
     echo_permit_search: 'https://echo.epa.gov/facilities/facility-search/results?p_pid={permit}',

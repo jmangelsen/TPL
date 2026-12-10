@@ -9,7 +9,7 @@ import { MapLayoutShell } from '../components/map/MapLayoutShell';
 import { WATER_SOURCES, WATER_LAYERS, WATER_LAYER_IDS } from '../lib/waterLayerConfig';
 import { InfoCard, type InspectedFeature } from '../components/map/InfoCard';
 import { PollutionPanel } from '../components/map/water/PollutionPanel';
-import { mountWatershedPollution, type WatershedPollutionHandle } from '../components/map/water/mountPollution';
+import { mountWatershedPollution, type PollutionLoadStatus, type WatershedPollutionHandle } from '../components/map/water/mountPollution';
 import { ECHO_LAYER_ID, HUC_FILL_ID } from '../components/map/water/pollutionStyle';
 import { announceLegendSheet, isPhonePanel, PhoneLauncher, PhoneSheetBackdrop, PhoneSheetBar, useCloseForCardSheet, useCloseForOtherSheet, usePhonePanel } from '../components/map/phonePanel';
 import { inspectWater, loadWaterEnrich, hydroInBasin, buildPlantCard, buildDataCenterCard, type WaterEnrich } from '../lib/cardModels';
@@ -65,8 +65,8 @@ export function WaterStressMap() {
     showDataCenters: true,
     showWaterBodies: true,
     showHydro: true,
-    showImpaired: true,
-    showViolations: true,
+    showImpaired: false,
+    showViolations: false,
     shadeDraftIndex: false,
   });
 
@@ -85,6 +85,9 @@ export function WaterStressMap() {
   const [mapSize, setMapSize] = useState({ width: 0, height: 0 });
   const waterReq = useRef(0);
   const pollutionRef = useRef<WatershedPollutionHandle | null>(null);
+  const [pollutionStatus, setPollutionStatus] = useState<PollutionLoadStatus>({ watersheds: 'idle', violations: 'idle' });
+  const pollutionStatusRef = useRef(setPollutionStatus);
+  pollutionStatusRef.current = setPollutionStatus;
   const filtersRef = useRef(filters);
   filtersRef.current = filters;
   const skipBasin = useRef(false);
@@ -250,7 +253,7 @@ export function WaterStressMap() {
           } catch (err) { console.warn('water-enrich.json not loaded', err); }
           try {
             if (map.getStyle()) {
-              const api = await mountWatershedPollution(map);
+              const api = mountWatershedPollution(map, (s) => pollutionStatusRef.current(s));
               pollutionRef.current = api;
               const f = filtersRef.current;
               api.setVisibility({ watersheds: f.showImpaired, violations: f.showViolations, draftIndex: f.shadeDraftIndex });
@@ -364,6 +367,10 @@ export function WaterStressMap() {
 
       map.on('click', 'water-stress-fill', (e) => {
         if (skipBasin.current) return;
+        const box: [[number, number], [number, number]] = [[e.point.x - 4, e.point.y - 4], [e.point.x + 4, e.point.y + 4]];
+        const covering = [ECHO_LAYER_ID, HUC_FILL_ID, 'hydro-plants-layer', 'data-centers-context', 'water-lakes-fill', 'water-rivers-hit']
+          .filter((id) => map.getLayer(id) && map.getLayoutProperty(id, 'visibility') !== 'none');
+        if (covering.length && map.queryRenderedFeatures(box, { layers: covering }).length) return;
         if (e.features && e.features[0]) {
           setSelectedBasin(e.features[0].properties);
         }
@@ -550,6 +557,7 @@ export function WaterStressMap() {
             <PollutionPanel
               toggles={{ showImpaired: filters.showImpaired, showViolations: filters.showViolations, shadeDraftIndex: filters.shadeDraftIndex }}
               onChange={(next) => setFilters({ ...filters, ...next })}
+              loadStatus={pollutionStatus}
             />
             <div className="border border-[#333] bg-[#111]">
               <div className="bg-[#1A1A1A] p-3 text-[10px] font-bold uppercase tracking-[0.2em] text-[#888]">
