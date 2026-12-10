@@ -1,10 +1,16 @@
 import { useState, useEffect, useRef, useMemo } from 'react';
-import { Search, X, Zap, Factory, CircleDot } from 'lucide-react';
+import { Search, X, Zap, Factory, CircleDot, MapPin } from 'lucide-react';
 import { loadNationalSearchIndex, onSearchIndex, searchFeatures, searchIndexError, searchIndexReady, type SearchResult } from '../../lib/searchIndex';
 import { PLANT_TECH_COLORS, TX_BAND_DEFS } from '../../lib/gridTheme';
+import { isAddressSuggestion, type AddressSuggestion } from '../../lib/geocode/types';
+import { useAddressSuggestions } from './search/useAddressSuggestions';
+import { usePhonePanel } from './phonePanel';
+import './search/searchPhone.css';
+
+export type MapSearchHit = SearchResult | AddressSuggestion;
 
 interface Props {
-  onSelect: (result: SearchResult) => void;
+  onSelect: (result: MapSearchHit) => void;
   /** `sidebar` renders inside the left legend. `float` is the corner control used by the other maps. */
   variant?: 'float' | 'sidebar';
   /** When true, render nothing but keep the ⌘K listener so a collapsed legend can reopen. */
@@ -12,9 +18,13 @@ interface Props {
   /** Increment to focus the sidebar input (after the legend expands). */
   autoFocusToken?: number;
   onExpandRequest?: () => void;
+  /** Address, city, and ZIP suggestions. On for the infrastructure legend; off for the other maps. */
+  geocode?: boolean;
 }
 
-export function SearchBar({ onSelect, variant = 'float', headless = false, autoFocusToken = 0, onExpandRequest }: Props) {
+export function SearchBar({ onSelect, variant = 'float', headless = false, autoFocusToken = 0, onExpandRequest, geocode }: Props) {
+  const geocodeOn = geocode ?? variant === 'sidebar';
+  const phone = usePhonePanel();
   const [query, setQuery] = useState('');
   const [debounced, setDebounced] = useState('');
   const [isOpen, setIsOpen] = useState(false);
@@ -37,9 +47,10 @@ export function SearchBar({ onSelect, variant = 'float', headless = false, autoF
   }, [query]);
 
   const results = useMemo(() => searchFeatures(debounced), [debounced, rev]);
+  const places = useAddressSuggestions(query, geocodeOn);
   const flat = useMemo(
-    () => [...results.plants, ...results.substations, ...results.transmission],
-    [results]
+    () => [...results.plants, ...results.substations, ...results.transmission, ...places.results],
+    [results, places.results]
   );
 
   useEffect(() => { setActiveIdx(0); }, [debounced]);
@@ -94,20 +105,22 @@ export function SearchBar({ onSelect, variant = 'float', headless = false, autoF
     }
   };
 
-  const pick = (r: SearchResult) => {
+  const pick = (r: MapSearchHit) => {
     onSelect(r);
     setIsOpen(false);
     if (variant === 'float') setExpanded(false);
     setQuery('');
   };
 
-  const iconFor = (r: SearchResult) => {
+  const iconFor = (r: MapSearchHit) => {
+    if (isAddressSuggestion(r)) return <MapPin size={13} />;
     if (r.type === 'plant') return <Factory size={13} />;
     if (r.type === 'substation') return <CircleDot size={13} />;
     return <Zap size={13} />;
   };
 
-  const colorFor = (r: SearchResult) => {
+  const colorFor = (r: MapSearchHit) => {
+    if (isAddressSuggestion(r)) return '#3DE8D0';
     if (r.type === 'plant') return PLANT_TECH_COLORS[r.props?.plantType] || PLANT_TECH_COLORS.Other;
     if (r.type === 'substation') return '#F4F7FA';
     const kv = Number(r.props?.VOLTAGE) || 0;
@@ -115,7 +128,7 @@ export function SearchBar({ onSelect, variant = 'float', headless = false, autoF
   };
 
   let flatCursor = 0;
-  const renderGroup = (title: string, items: SearchResult[]) => {
+  const renderGroup = (title: string, items: MapSearchHit[]) => {
     if (items.length === 0) return null;
     const heading = variant === 'sidebar'
       ? <div className="tpl-legend-search-group">{title}</div>
@@ -171,31 +184,46 @@ export function SearchBar({ onSelect, variant = 'float', headless = false, autoF
     );
   };
 
-  const showDropdown = (variant === 'sidebar' || expanded) && isOpen && debounced.length >= 2;
+  const queryReady = query.trim().length >= 2;
+  const showDropdown = (variant === 'sidebar' || expanded) && isOpen && queryReady;
   const indexNote = !searchIndexReady()
     ? (searchIndexError() ? 'Search index unavailable' : 'Loading national grid index…')
     : null;
+  const placeCount = places.results.length;
+  const shown = results.total + placeCount;
+  const attributions = [...new Set(places.results.map((place) => place.attribution))];
+  const emptyCopy = places.loading
+    ? 'Looking up address…'
+    : (places.note || indexNote || `No matches for "${query.trim()}"`);
 
-  const dropdownBody = results.total === 0 ? (
+  const foot = variant === 'sidebar' ? (
+    <div className="tpl-legend-search-foot">
+      <span>{attributions[0] || '↑↓ · enter · esc'}</span>
+      <span>{shown} shown</span>
+    </div>
+  ) : (
+    <div style={{ padding: '6px 12px', fontSize: 10, color: '#475569', borderTop: '1px solid rgba(255,255,255,0.05)', display: 'flex', justifyContent: 'space-between', gap: 8 }}>
+      <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{attributions[0] || '↑↓ navigate · ↵ select · Esc close'}</span>
+      <span>{shown} result{shown === 1 ? '' : 's'}</span>
+    </div>
+  );
+
+  const dropdownBody = shown === 0 ? (
     <div className={variant === 'sidebar' ? 'tpl-legend-search-empty' : undefined} style={variant === 'sidebar' ? undefined : { padding: 16, textAlign: 'center', color: '#64748B', fontSize: 13 }}>
-      {indexNote || `No matches for "${debounced}"`}
+      {emptyCopy}
     </div>
   ) : (
     <>
       {renderGroup('Power plants', results.plants)}
       {renderGroup('Substations', results.substations)}
       {renderGroup('Transmission lines', results.transmission)}
-      {variant === 'sidebar' ? (
-        <div className="tpl-legend-search-foot">
-          <span>↑↓ · enter · esc</span>
-          <span>{results.total} shown</span>
-        </div>
-      ) : (
-        <div style={{ padding: '6px 12px', fontSize: 10, color: '#475569', borderTop: '1px solid rgba(255,255,255,0.05)', display: 'flex', justifyContent: 'space-between' }}>
-          <span>↑↓ navigate · ↵ select · Esc close</span>
-          <span>{results.total} result{results.total === 1 ? '' : 's'}</span>
+      {renderGroup('Places & addresses', places.results)}
+      {places.loading && placeCount === 0 && (
+        <div className={variant === 'sidebar' ? 'tpl-legend-search-empty' : undefined} style={variant === 'sidebar' ? undefined : { padding: '8px 12px', color: '#64748B', fontSize: 12 }}>
+          Looking up address…
         </div>
       )}
+      {foot}
     </>
   );
 
@@ -213,8 +241,8 @@ export function SearchBar({ onSelect, variant = 'float', headless = false, autoF
             onChange={(e) => { setQuery(e.target.value); setIsOpen(true); }}
             onFocus={() => setIsOpen(true)}
             onKeyDown={handleKeyDown}
-            placeholder="Search the national grid"
-            aria-label="Search plants, substations, and lines"
+            placeholder={phone ? 'Grid, address, or ZIP' : 'Search the grid, an address, or a ZIP'}
+            aria-label="Search plants, substations, lines, addresses, and ZIP codes"
           />
           {query && (
             <button type="button" onClick={() => { setQuery(''); setIsOpen(false); }} aria-label="Clear search">
@@ -232,7 +260,12 @@ export function SearchBar({ onSelect, variant = 'float', headless = false, autoF
       <button
         type="button"
         onClick={() => { setExpanded(true); setTimeout(() => inputRef.current?.focus(), 40); }}
-        style={{
+        style={phone ? {
+          position: 'absolute', top: 12, right: 12, zIndex: 10,
+          width: 36, height: 36, background: '#0a0a0c', border: '1px solid #222',
+          borderRadius: 8, color: '#fff', cursor: 'pointer',
+          display: 'flex', alignItems: 'center', justifyContent: 'center',
+        } : {
           position: 'absolute', bottom: 16, left: 230, zIndex: 10,
           width: 40, height: 40, background: '#0a0a0c', border: '1px solid #222',
           borderRadius: 8, color: '#fff', cursor: 'pointer',
@@ -247,7 +280,9 @@ export function SearchBar({ onSelect, variant = 'float', headless = false, autoF
   }
 
   return (
-    <div ref={rootRef} style={{ position: 'absolute', bottom: 16, left: 230, zIndex: 10, width: 380, maxWidth: 'calc(100vw - 250px)' }}>
+    <div ref={rootRef} style={phone
+      ? { position: 'absolute', top: 12, left: 12, right: 56, zIndex: 10, width: 'auto', maxWidth: 280 }
+      : { position: 'absolute', bottom: 16, left: 230, zIndex: 10, width: 380, maxWidth: 'calc(100vw - 250px)' }}>
       <div style={{
         display: 'flex', alignItems: 'center', gap: 8,
         background: 'rgba(11,18,32,0.95)', backdropFilter: 'blur(8px)',
@@ -263,7 +298,7 @@ export function SearchBar({ onSelect, variant = 'float', headless = false, autoF
           onChange={(e) => { setQuery(e.target.value); setIsOpen(true); }}
           onFocus={() => setIsOpen(true)}
           onKeyDown={handleKeyDown}
-          placeholder="Search plants, substations, lines… (⌘K)"
+          placeholder={phone ? 'Grid, address, or ZIP' : 'Search plants, lines, address, ZIP… (⌘K)'}
           style={{ flex: 1, background: 'transparent', border: 'none', outline: 'none', color: '#E2E8F0', fontSize: 13 }}
         />
         <button type="button" onClick={() => setExpanded(false)} style={{ background: 'transparent', border: 'none', cursor: 'pointer', color: '#64748B' }}>
@@ -271,7 +306,12 @@ export function SearchBar({ onSelect, variant = 'float', headless = false, autoF
         </button>
       </div>
       {showDropdown && (
-        <div style={{
+        <div style={phone ? {
+          position: 'absolute', top: '100%', left: 0, width: '100%', marginTop: 6,
+          background: 'rgba(11,18,32,0.98)', backdropFilter: 'blur(8px)',
+          border: '1px solid rgba(255,255,255,0.08)', borderRadius: 8,
+          maxHeight: '32vh', overflowY: 'auto',
+        } : {
           position: 'absolute', bottom: '100%', left: 0, width: '100%', marginBottom: 6,
           background: 'rgba(11,18,32,0.98)', backdropFilter: 'blur(8px)',
           border: '1px solid rgba(255,255,255,0.08)', borderRadius: 8,

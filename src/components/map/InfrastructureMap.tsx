@@ -6,7 +6,9 @@ import { BASEMAP_STYLE, DC_DIAMOND_ID, ensureDiamondImage, installMissingStyleIm
 import { loadMapData, type MapData } from '../../lib/mapData';
 import { FilterPanel } from './FilterPanel';
 import { InfoCard, type InspectedFeature, type InspectedKind } from './InfoCard';
-import { loadNationalSearchIndex, type SearchResult } from '../../lib/searchIndex';
+import { loadNationalSearchIndex } from '../../lib/searchIndex';
+import { isAddressSuggestion } from '../../lib/geocode/types';
+import { clearAddressPin, dropAddressPin } from './search/addressPin';
 import { TX_BAND_DEFS, PLANT_COLOR_EXPR, plantRadius, restyleBasemap } from '../../lib/gridTheme';
 import { WATER_SOURCES, WATER_LAYERS, WATER_LAYER_IDS } from '../../lib/waterLayerConfig';
 import { buildPlantCard, buildSubstationCard, buildTransmissionCard, buildDataCenterCard, inspectWater } from '../../lib/cardModels';
@@ -1022,10 +1024,24 @@ const txColorExpr = (): ExpressionSpecification => [
       )}
       <OutageBanner mapRef={mapRef} mapReady={mapLoaded && layersAdded} />
       <FilterPanel
-        onSearchSelect={(result: SearchResult) => {
+        onSearchSelect={(result) => {
           const map = mapRef.current;
           if (!map) return;
 
+          if (isAddressSuggestion(result)) {
+            setSelection(null);
+            setInspected(null);
+            map.flyTo({
+              center: result.center,
+              zoom: result.zoom,
+              duration: 1100,
+              essential: true,
+            });
+            dropAddressPin(map, result.center);
+            return;
+          }
+
+          clearAddressPin();
           const zoom = result.type === 'transmission' ? 10 : 11;
           map.flyTo({
             center: result.center,

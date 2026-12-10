@@ -9,6 +9,7 @@ import { getFirestore, collection, doc, setDoc, getDocs, query, where, limit, de
 import admin from "firebase-admin";
 import { getFirestore as getAdminFirestore } from "firebase-admin/firestore";
 import cors from "cors";
+import { geocodeRouter } from "./server/geocode/router.ts";
 import crypto from "crypto";
 import firebaseConfig from "./firebase-applet-config.json" with { type: "json" };
 import { mountLiveFeeds } from "./server/live/index.ts";
@@ -148,6 +149,8 @@ export function createApiApp() {
   });
 
   // API Routes
+  app.use("/api/geocode", geocodeRouter());
+
   app.post("/api/subscribe", async (req, res) => {
     const { email } = req.body;
     if (!email) {

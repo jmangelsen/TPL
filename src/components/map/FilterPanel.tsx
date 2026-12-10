@@ -4,8 +4,7 @@ import { announceLegendSheet, isPhonePanel, PhoneSheetBackdrop, PhoneSheetBar, u
 import type { LayerVisibility, TechFilter, TxBandFilter } from './InfrastructureMap';
 import { PLANT_TECH_COLORS, TX_BAND_DEFS } from '../../lib/gridTheme';
 import { OutageLegendNote } from './outage-banner/OutageLegendNote';
-import { SearchBar } from './SearchBar';
-import type { SearchResult } from '../../lib/searchIndex';
+import { SearchBar, type MapSearchHit } from './SearchBar';
 import './legendSidebar.css';
 
 const TECH_ORDER = [
@@ -36,7 +35,7 @@ interface FilterPanelProps {
   onToggleTech: (tech: string) => void;
   txBands: TxBandFilter;
   onToggleTxBand: (band: keyof TxBandFilter) => void;
-  onSearchSelect?: (result: SearchResult) => void;
+  onSearchSelect?: (result: MapSearchHit) => void;
 }
 
 function Check({ on }: { on: boolean }) {
