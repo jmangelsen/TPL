@@ -6,19 +6,9 @@
 import type { FeatureCollection } from 'geojson';
 import type { LayerSpecification, Map as MaplibreMap, SourceSpecification } from 'maplibre-gl';
 import { DC_DIAMOND_ID, ensureDiamondImage } from '../basemap';
-import { PLANT_COLOR_EXPR, plantRadius, TX_BAND_DEFS } from '../gridTheme';
+import { PLANT_CAPACITY_FILTER, TX_BAND_DEFS, dcFillIconSize, dcFillOpacity, dcHaloIconSize, dcHaloOpacity, plantLayerPaint, substationFillFilter, substationFillOpacity, substationFillRadius, substationGlowFilter, substationGlowOpacity, substationGlowRadius } from '../gridTheme';
 import type { MapData } from '../mapData';
 import { WATER_LAYERS, WATER_SOURCES } from '../waterLayerConfig';
-
-const BUBBLE_SCALE = 0.65;
-const DC_BASE_RADIUS: any = [
-  'interpolate', ['linear'], ['sqrt', ['coalesce', ['get', 'powerDrawMW'], 50]],
-  0, 3,
-  50, 5,
-  100, 7,
-  300, 10,
-  1000, 14,
-];
 
 function moveToTop(map: MaplibreMap, ids: string[]) {
   ids.forEach((id) => {
@@ -65,12 +55,8 @@ export function addPublicGridLayers(map: MaplibreMap, data: MapData) {
         source: 'tpl-power-tiles',
         'source-layer': 'plants',
         minzoom: 2,
-        paint: {
-          'circle-radius': plantRadius(4),
-          'circle-color': PLANT_COLOR_EXPR,
-          'circle-opacity': 0.3,
-          'circle-blur': 1,
-        },
+        filter: PLANT_CAPACITY_FILTER,
+        paint: plantLayerPaint('halo'),
       } as LayerSpecification);
     }
     if (!map.getLayer('plants-fill')) {
@@ -80,13 +66,8 @@ export function addPublicGridLayers(map: MaplibreMap, data: MapData) {
         source: 'tpl-power-tiles',
         'source-layer': 'plants',
         minzoom: 2,
-        paint: {
-          'circle-radius': plantRadius(0),
-          'circle-color': PLANT_COLOR_EXPR,
-          'circle-opacity': ['interpolate', ['linear'], ['zoom'], 3, 0.72, 7, 0.9],
-          'circle-stroke-width': 0.5,
-          'circle-stroke-color': 'rgba(255,255,255,0.35)',
-        },
+        filter: PLANT_CAPACITY_FILTER,
+        paint: plantLayerPaint('fill'),
       } as LayerSpecification);
     }
     if (!map.getLayer('plants-labels')) {
@@ -124,12 +105,6 @@ export function addPublicGridLayers(map: MaplibreMap, data: MapData) {
 
   if (map.getSource('data-centers')) {
     const diamond = ensureDiamondImage(map);
-    const dcIcon = (m3: number, m6: number, m9: number) => [
-      'interpolate', ['linear'], ['zoom'],
-      3, ['/', ['*', DC_BASE_RADIUS, m3], 16],
-      6, ['/', ['*', DC_BASE_RADIUS, m6], 16],
-      9, ['/', ['*', DC_BASE_RADIUS, m9], 16],
-    ];
     const dcColor: any = ['match', ['get', 'type'], 'Hyperscale', '#FFD166', 'Colo', '#6BE0FF', 'Edge', '#FF6BCB', 'IX', '#97A7FF', '#FFFFFF'];
     const layout = { 'icon-image': diamond || DC_DIAMOND_ID, 'icon-allow-overlap': true, 'icon-ignore-placement': true };
     if (!map.getLayer('data-centers-halo')) {
@@ -137,8 +112,8 @@ export function addPublicGridLayers(map: MaplibreMap, data: MapData) {
         id: 'data-centers-halo',
         type: 'symbol',
         source: 'data-centers',
-        layout: { ...layout, 'icon-size': dcIcon(BUBBLE_SCALE, BUBBLE_SCALE * 1.3, BUBBLE_SCALE * 1.6) },
-        paint: { 'icon-color': dcColor, 'icon-opacity': 0.28 },
+        layout: { ...layout, 'icon-size': dcHaloIconSize },
+        paint: { 'icon-color': dcColor, 'icon-opacity': dcHaloOpacity },
       } as LayerSpecification);
     }
     if (!map.getLayer('data-centers-fill')) {
@@ -146,15 +121,13 @@ export function addPublicGridLayers(map: MaplibreMap, data: MapData) {
         id: 'data-centers-fill',
         type: 'symbol',
         source: 'data-centers',
-        layout: { ...layout, 'icon-size': dcIcon(BUBBLE_SCALE * 0.7, BUBBLE_SCALE, BUBBLE_SCALE * 1.3) },
-        paint: { 'icon-color': dcColor, 'icon-opacity': 0.95 },
+        layout: { ...layout, 'icon-size': dcFillIconSize },
+        paint: { 'icon-color': dcColor, 'icon-opacity': dcFillOpacity },
       } as LayerSpecification);
     }
   }
 
   if (map.getSource('tpl-power-tiles')) {
-    const subKv: any = ['coalesce', ['to-number', ['get', 'VOLTAGE']], 0];
-    const subSize = (a: number[]): any => ['interpolate', ['linear'], subKv, 69, a[0], 230, a[1], 500, a[2], 765, a[3]];
     if (!map.getLayer('substations-glow')) {
       map.addLayer({
         id: 'substations-glow',
@@ -162,12 +135,12 @@ export function addPublicGridLayers(map: MaplibreMap, data: MapData) {
         source: 'tpl-power-tiles',
         'source-layer': 'substations',
         minzoom: 5,
-        filter: ['>=', subKv, 138],
+        filter: substationGlowFilter,
         paint: {
-          'circle-radius': ['interpolate', ['linear'], ['zoom'], 5, subSize([2, 3, 6, 9]), 8, subSize([3, 5, 9, 14]), 12, subSize([8, 13, 22, 32])],
+          'circle-radius': substationGlowRadius,
           'circle-color': '#FFFFFF',
-          'circle-opacity': 0.22,
-          'circle-blur': 1,
+          'circle-opacity': substationGlowOpacity,
+          'circle-blur': ['interpolate', ['linear'], ['zoom'], 5, 0.35, 8, 0.8, 12, 1],
         },
       } as LayerSpecification);
     }
@@ -178,11 +151,11 @@ export function addPublicGridLayers(map: MaplibreMap, data: MapData) {
         source: 'tpl-power-tiles',
         'source-layer': 'substations',
         minzoom: 5,
-        filter: ['>=', subKv, 69],
+        filter: substationFillFilter,
         paint: {
-          'circle-radius': ['interpolate', ['linear'], ['zoom'], 5, subSize([0.6, 1, 1.8, 3]), 8, subSize([1, 1.8, 3, 5]), 12, subSize([2.5, 5, 9, 14])],
+          'circle-radius': substationFillRadius,
           'circle-color': '#FFFFFF',
-          'circle-opacity': ['interpolate', ['linear'], subKv, 69, 0.45, 230, 0.75, 500, 1],
+          'circle-opacity': substationFillOpacity,
         },
       } as LayerSpecification);
     }

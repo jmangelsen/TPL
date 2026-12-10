@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Layers, Zap, Server, ChevronDown, ChevronRight, PanelLeftClose, Droplets } from 'lucide-react';
 import { announceLegendSheet, isPhonePanel, PhoneSheetBackdrop, PhoneSheetBar, useCloseForCardSheet, useCloseForOtherSheet, usePhonePanel } from './phonePanel';
 import type { LayerVisibility, TechFilter, TxBandFilter } from './InfrastructureMap';
-import { PLANT_TECH_COLORS, TX_BAND_DEFS } from '../../lib/gridTheme';
+import { PLANT_SIZE_KEY, PLANT_TECH_COLORS, TX_BAND_DEFS } from '../../lib/gridTheme';
 import { OutageLegendNote } from './outage-banner/OutageLegendNote';
 import { SearchBar, type MapSearchHit } from './SearchBar';
 import { TplMark } from './TplMark';
@@ -164,6 +164,24 @@ export function FilterPanel({ layerVis, onToggleLayer, techFilter, onToggleTech,
               swatch={<Dot color={PLANT_TECH_COLORS[tech.id]} />}
             />
           ))}
+        </section>
+
+        <section className="tpl-legend-sec" aria-label="Plant capacity">
+          <div className="tpl-legend-sec-h" style={{ cursor: 'default' }}>
+            <span>Capacity, close zoom</span>
+          </div>
+          <div className="tpl-legend-sizekey">
+            {PLANT_SIZE_KEY.map((stop) => (
+              <div className="tpl-legend-sizekey-item" key={stop.mw}>
+                <span
+                  className="tpl-legend-sizekey-dot"
+                  style={{ width: stop.radius * 2, height: stop.radius * 2 }}
+                />
+                <span className="tpl-legend-sizekey-label">{stop.label}</span>
+              </div>
+            ))}
+          </div>
+          <p className="tpl-legend-note">Circle area follows megawatts, up to 2,500 MW. Smaller plants appear as you zoom in.</p>
         </section>
 
         <section className="tpl-legend-sec">
