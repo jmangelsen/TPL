@@ -8,6 +8,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { MapLayoutShell } from '../components/map/MapLayoutShell';
 import { WATER_SOURCES, WATER_LAYERS, WATER_LAYER_IDS } from '../lib/waterLayerConfig';
 import { InfoCard, type InspectedFeature } from '../components/map/InfoCard';
+import { announceLegendSheet, isPhonePanel, PhoneLauncher, PhoneSheetBackdrop, PhoneSheetBar, useCloseForCardSheet, usePhonePanel } from '../components/map/phonePanel';
 import { inspectWater, loadWaterEnrich, hydroInBasin, buildPlantCard, buildDataCenterCard, type WaterEnrich } from '../lib/cardModels';
 import { fmtMW } from '../lib/gridGraph';
 
@@ -68,6 +69,11 @@ export function WaterStressMap() {
   const [mapError, setMapError] = useState<string | null>(null);
   // OGW-style cards for water bodies + EIA-860 hydro plants; hydro totals per Aqueduct basin
   const [inspected, setInspected] = useState<InspectedFeature | null>(null);
+  const phone = usePhonePanel();
+  const [panelOpen, setPanelOpen] = useState(() => !isPhonePanel());
+  const closePanel = () => setPanelOpen(false);
+  useEffect(() => { if (phone) setPanelOpen(false); }, [phone]);
+  useCloseForCardSheet(phone && panelOpen, closePanel);
   const [enrich, setEnrich] = useState<WaterEnrich | null>(null);
   const [mapSize, setMapSize] = useState({ width: 0, height: 0 });
   const waterReq = useRef(0);
@@ -394,8 +400,16 @@ export function WaterStressMap() {
           onClose={() => { waterReq.current++; setInspected(null); }} />
       )}
 
-      {/* RIGHT PANEL / DETAIL PANEL */}
-      <div className="tpl-filter-panel absolute right-0 top-0 w-[278px] bg-[#111] border-l border-[#333] flex flex-col h-full z-20 overflow-y-auto">
+      {phone && !panelOpen && (
+        <PhoneLauncher onClick={() => { setPanelOpen(true); announceLegendSheet(); }} />
+      )}
+      {phone && panelOpen && <PhoneSheetBackdrop onClose={closePanel} />}
+      {/* RIGHT PANEL / DETAIL PANEL. Closed on phones until Layers is tapped. */}
+      {(panelOpen || !phone) && (
+      <div className={phone
+        ? 'tpl-filter-panel is-phone-sheet bg-[#111] flex flex-col overflow-y-auto'
+        : 'tpl-filter-panel absolute right-0 top-0 w-[278px] bg-[#111] border-l border-[#333] flex flex-col h-full z-20 overflow-y-auto'}>
+        {phone && <PhoneSheetBar onClose={closePanel} />}
         {selectedBasin ? (
           <div className="p-6 pt-20 relative">
             <button 
@@ -571,6 +585,7 @@ export function WaterStressMap() {
           </div>
         )}
       </div>
+      )}
 
     </MapLayoutShell>
   );

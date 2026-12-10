@@ -74,6 +74,16 @@ export function InfoCard({ inspected, mapWidth, mapHeight, onClose, children }: 
   const pinned = !!inspected.pinned;
   // Phones: a pinned card is always a bottom sheet unless the user picked something else explicitly
   const dock: DockId = !pinned ? 'auto' : (phone && (placement.dock === 'auto' || placement.dock === 'sheet') ? 'sheet' : placement.dock);
+  const sheetOpen = pinned && dock === 'sheet';
+  const wasSheet = useRef(false);
+  useEffect(() => {
+    if (sheetOpen && !wasSheet.current) window.dispatchEvent(new CustomEvent('tpl-card-sheet-open'));
+    wasSheet.current = sheetOpen;
+    if (!sheetOpen) return;
+    const onLegend = () => onClose();
+    window.addEventListener('tpl-legend-sheet-open', onLegend);
+    return () => window.removeEventListener('tpl-legend-sheet-open', onLegend);
+  }, [sheetOpen, onClose]);
 
   useLayoutEffect(() => {
     const el = rootRef.current; if (!el) return;
