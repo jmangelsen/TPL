@@ -21,6 +21,9 @@ import { OutageBanner } from './outage-banner/OutageBanner';
 import { openOutageLinePopup, OUTAGE_LINE_LAYER_IDS, registerOutageLineLayers } from './outage-banner/outageLineLayers';
 import { BasemapToggle } from './basemap/BasemapToggle';
 import { readBasemap, syncImagery, USGS_IMAGERY_SOURCE, writeBasemap, type BasemapMode } from './basemap/imagery';
+import { TerrainReadout, TerrainToggle } from './terrain/TerrainControl';
+import { TERRAIN_SOURCE_ID } from '../../lib/terrain/dem';
+import { readHillshade, syncHillshade, writeHillshade } from '../../lib/terrain/hillshade';
 
 const mapboxgl = maplibregl;
 
@@ -59,6 +62,7 @@ export const InfrastructureMap = () => {
   const dcReq = useRef(0);
   const [layersAdded, setLayersAdded] = useState(false);
   const [basemap, setBasemap] = useState<BasemapMode>(readBasemap);
+  const [hillshade, setHillshade] = useState(readHillshade);
   const [mapError, setMapError] = useState<string | null>(null);
   const [mapSize, setMapSize] = useState({ width: 0, height: 0 });
 
@@ -189,7 +193,7 @@ const txColorExpr = (): ExpressionSpecification => [
 
     map.on('error', (event: any) => {
       // Ocean/empty tiles of the static power tileset don't exist; the dev server answers with HTML. Not fatal.
-      if (event?.sourceId === 'tpl-power-tiles' || event?.sourceId === USGS_IMAGERY_SOURCE || String(event?.error?.message || '').includes('/tiles/power/')) return;
+      if (event?.sourceId === 'tpl-power-tiles' || event?.sourceId === USGS_IMAGERY_SOURCE || event?.sourceId === TERRAIN_SOURCE_ID || String(event?.error?.message || '').includes('/tiles/power/')) return;
       const message = event.error?.message || 'Basemap failed to load';
       setMapError(message);
     });
@@ -995,6 +999,13 @@ const txColorExpr = (): ExpressionSpecification => [
 
   useEffect(() => {
     const map = mapRef.current;
+    if (!map || !layersAdded) return;
+    writeHillshade(hillshade);
+    syncHillshade(map, hillshade);
+  }, [hillshade, basemap, layersAdded]);
+
+  useEffect(() => {
+    const map = mapRef.current;
     if (!map || !mapLoaded) return;
 
     // plant halo
@@ -1062,6 +1073,8 @@ const txColorExpr = (): ExpressionSpecification => [
       )}
       <OutageBanner mapRef={mapRef} mapReady={mapLoaded && layersAdded} />
       <BasemapToggle mode={basemap} onChange={setBasemap} />
+      <TerrainToggle on={hillshade} onChange={setHillshade} />
+      <TerrainReadout mapRef={mapRef} enabled={hillshade && mapLoaded} />
       <FilterPanel
         onSearchSelect={(result) => {
           const map = mapRef.current;
