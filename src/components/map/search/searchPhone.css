@@ -1,0 +1,22 @@
+.tpl-address-pin {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: #3de8d0;
+  border: 2px solid #04110f;
+  box-shadow: 0 0 0 6px rgba(61, 232, 208, 0.28);
+  pointer-events: none;
+}
+
+/* Phone: results stay inside the legend sheet instead of covering the map or the info card. */
+@media (max-width: 767px) {
+  .tpl-legend-search-pop {
+    position: static;
+    max-height: 26vh;
+    margin-top: 6px;
+    box-shadow: none;
+  }
+  .tpl-legend-search-input {
+    height: 30px;
+  }
+}
