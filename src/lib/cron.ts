@@ -2,8 +2,11 @@ import { collection, query, where, getDocs, Timestamp } from 'firebase/firestore
 import { db } from '../firebase';
 import { sendEmail } from './mailer';
 
+// Recipient for the early-access summary, from VITE_SUMMARY_REPORT_EMAIL. If unset, no report is sent.
+const SUMMARY_REPORT_TO = String(import.meta.env.VITE_SUMMARY_REPORT_EMAIL || '').trim();
+
 export const runEarlyAccessSummaryReport = async (isAdmin: boolean) => {
-  if (!isAdmin) return;
+  if (!isAdmin || !SUMMARY_REPORT_TO) return;
 
   const lastRun = localStorage.getItem('tpl_last_summary_report');
   const now = Date.now();
@@ -41,7 +44,7 @@ export const runEarlyAccessSummaryReport = async (isAdmin: boolean) => {
   });
 
   await sendEmail({
-    to: 'Mangelsenj@gmail.com',
+    to: SUMMARY_REPORT_TO,
     subject: 'TPL early-access signups — last 5 hours',
     text: emailBody,
   });

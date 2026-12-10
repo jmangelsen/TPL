@@ -14,6 +14,15 @@ interface ConstraintRadarChartProps {
   projectId: MapProjectId;
 }
 
+const AXIS_TOOLTIPS: Record<string, string> = {
+  power: 'Interconnection queue depth and transmission line capacity',
+  cooling: 'Cooling efficiency constraints and supply bounds',
+  water: 'Watershed stress and municipal allocation limits',
+  labor: 'Local specialized trades availability and wage pressure',
+  supply: 'Transformer and switchgear lead times',
+  permitting: 'Local regulatory friction and timeline risks',
+};
+
 const CustomAngleTick = (props: any) => {
   const { x, y, payload } = props;
   return (
@@ -27,6 +36,7 @@ const CustomAngleTick = (props: any) => {
         fontSize={9}
         className="font-sans font-bold uppercase tracking-widest"
       >
+        <title>{AXIS_TOOLTIPS[payload.value] || ''}</title>
         {CONSTRAINT_LABELS[payload.value] || payload.value}
       </text>
     </g>
@@ -53,7 +63,7 @@ export const ConstraintRadarChart: React.FC<ConstraintRadarChartProps> = ({ proj
 
   return (
     <ResponsiveContainer width="100%" height="100%">
-      <RadarChart cx="50%" cy="50%" outerRadius="65%" data={radarData}>
+      <RadarChart cx="50%" cy="50%" outerRadius="55%" data={radarData}>
         <PolarGrid stroke="#dcd9d5" strokeWidth={1} strokeOpacity={0.2} />
         <PolarAngleAxis 
           dataKey="category" 

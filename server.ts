@@ -7,15 +7,12 @@ import { initializeApp } from "firebase/app";
 import { getFirestore, collection, doc, setDoc, getDocs, query, where, limit, deleteDoc, writeBatch, getDoc } from "firebase/firestore";
 import admin from "firebase-admin";
 import { getFirestore as getAdminFirestore } from "firebase-admin/firestore";
-import fs from "fs";
 import cors from "cors";
 import crypto from "crypto";
+import firebaseConfig from "./firebase-applet-config.json" with { type: "json" };
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
-
-// Load Firebase config
-const firebaseConfig = JSON.parse(fs.readFileSync(path.join(__dirname, "firebase-applet-config.json"), "utf-8"));
 
 // Initialize Firebase Client SDK
 const app = initializeApp(firebaseConfig);
@@ -29,7 +26,9 @@ if (!admin.apps.length) {
 }
 const dbAdmin = getAdminFirestore(admin.app(), firebaseConfig.firestoreDatabaseId);
 
-const NEWSAPI_API_KEY = process.env.NEWSAPI_API_KEY || "481562ced8724d2b966b8e3969fb10f8";
+// NewsAPI key comes from the environment only (set NEWSAPI_KEY; NEWSAPI_API_KEY is still read for
+// existing deployments). No key is hard-coded here.
+const NEWSAPI_API_KEY = process.env.NEWSAPI_KEY || process.env.NEWSAPI_API_KEY || "";
 const NEWSAPI_BASE_URL = process.env.NEWSAPI_BASE_URL || "https://newsapi.org/v2";
 
 async function fetchCompanyNews(companyId: string, query: string, fromHours = 48, pageSize = 20) {
@@ -121,23 +120,8 @@ async function refreshCompanyNews() {
   }
 }
 
-// Schedule cron for every 8 hours on weekdays
-cron.schedule("0 */8 * * 1-5", refreshCompanyNews);
-
-async function testConnection() {
-  try {
-    const testDoc = doc(db, 'test', 'connection');
-    await getDoc(testDoc);
-    console.log("Firestore connection test successful.");
-  } catch (error) {
-    console.error("Firestore connection test error:", error);
-  }
-}
-testConnection();
-
-async function startServer() {
+export function createApiApp() {
   const app = express();
-  const PORT = Number(process.env.PORT) || 3000;
 
   app.use(express.json());
   
@@ -221,6 +205,13 @@ async function startServer() {
       res.status(500).json({ error: "Internal server error" });
     }
   });
+
+  return app;
+}
+
+async function startServer() {
+  const app = createApiApp();
+  const PORT = Number(process.env.PORT) || 3000;
 
   // 72-hour CSV export task (runs at midnight every 3 days)
   cron.schedule("0 0 */3 * *", async () => {
@@ -319,4 +310,16 @@ async function startServer() {
   });
 }
 
-startServer();
+function isDirectRun() {
+  const entry = process.argv[1];
+  if (!entry) return false;
+  return path.resolve(entry) === path.resolve(fileURLToPath(import.meta.url));
+}
+
+if (!process.env.VERCEL && isDirectRun()) {
+  cron.schedule("0 */8 * * 1-5", refreshCompanyNews);
+  getDoc(doc(db, "test", "connection"))
+    .then(() => console.log("Firestore connection test successful."))
+    .catch((error) => console.error("Firestore connection test error:", error));
+  startServer();
+}

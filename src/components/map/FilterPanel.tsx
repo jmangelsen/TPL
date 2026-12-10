@@ -1,24 +1,23 @@
 import React, { useState } from 'react';
-import { Layers, Zap, Server, ChevronDown, ChevronRight, X, SlidersHorizontal } from 'lucide-react';
+import { Layers, Zap, Server, ChevronDown, ChevronRight, X, SlidersHorizontal, Droplets } from 'lucide-react';
 import type { LayerVisibility, TechFilter, TxBandFilter } from './InfrastructureMap';
+import { PLANT_TECH_COLORS, TX_BAND_DEFS } from '../../lib/gridTheme';
 
 const TECH_ORDER = [
-  { id: 'Solar',       color: '#F59E0B', label: 'Solar' },
-  { id: 'Wind',        color: '#06B6D4', label: 'Wind' },
-  { id: 'Nuclear',     color: '#10B981', label: 'Nuclear' },
-  { id: 'Natural Gas', color: '#8B5CF6', label: 'Natural Gas' },
-  { id: 'Hydro',       color: '#0EA5E9', label: 'Hydro' },
-  { id: 'Coal',        color: '#6B7280', label: 'Coal' },
-  { id: 'Storage',     color: '#EC4899', label: 'Storage' },
-  { id: 'Other',       color: '#9CA3AF', label: 'Other' },
+  { id: 'Solar',       color: PLANT_TECH_COLORS['Solar'],       label: 'Solar' },
+  { id: 'Wind',        color: PLANT_TECH_COLORS['Wind'],        label: 'Wind' },
+  { id: 'Hydro',       color: PLANT_TECH_COLORS['Hydro'],       label: 'Hydro' },
+  { id: 'Nuclear',     color: PLANT_TECH_COLORS['Nuclear'],     label: 'Nuclear' },
+  { id: 'Natural Gas', color: PLANT_TECH_COLORS['Natural Gas'], label: 'Gas' },
+  { id: 'Coal',        color: PLANT_TECH_COLORS['Coal'],        label: 'Coal' },
+  { id: 'Storage',     color: PLANT_TECH_COLORS['Storage'],     label: 'Storage' },
+  { id: 'Oil',         color: PLANT_TECH_COLORS['Oil'],         label: 'Oil' },
+  { id: 'Geothermal',  color: PLANT_TECH_COLORS['Geothermal'],  label: 'Geothermal' },
+  { id: 'Biomass',     color: PLANT_TECH_COLORS['Biomass'],     label: 'Biomass' },
+  { id: 'Other',       color: PLANT_TECH_COLORS['Other'],       label: 'Other' },
 ];
 
-const TX_BANDS = [
-  { id: '345plus' as const, color: '#3B82F6', label: '345 kV+',     desc: 'Extra high voltage backbone' },
-  { id: '230-344' as const, color: '#8B5CF6', label: '230-344 kV',  desc: 'Regional backbone' },
-  { id: '115-229' as const, color: '#6366F1', label: '115-229 kV',  desc: 'Local transmission' },
-  { id: '60-114'  as const, color: '#94A3B8', label: '60-114 kV',   desc: 'Sub-transmission' }
-];
+const TX_BANDS = TX_BAND_DEFS.map(b => ({ id: b.id, color: b.color, label: b.label, desc: '' }));
 
 const DC_COLORS: Record<string, string> = {
   Hyperscale: '#FFD166', Colo: '#6BE0FF', Edge: '#FF6BCB', IX: '#97A7FF',
@@ -83,7 +82,7 @@ function TxBandRow({ band, active, onClick }: { band: typeof TX_BANDS[0]; active
 
 export function FilterPanel({ layerVis, onToggleLayer, techFilter, onToggleTech, txBands, onToggleTxBand }: FilterPanelProps) {
   const [collapsed, setCollapsed] = useState(false);
-  const [openSecs, setOpenSecs] = useState({ layers: true, plants: true, tx: true, dc: false });
+  const [openSecs, setOpenSecs] = useState({ layers: true, plants: true, tx: true, dc: false, water: true });
   const toggle = (key: keyof typeof openSecs) => setOpenSecs(prev => ({ ...prev, [key]: !prev[key] }));
 
   if (collapsed) {
@@ -108,10 +107,10 @@ export function FilterPanel({ layerVis, onToggleLayer, techFilter, onToggleTech,
       </div>
       <div className="tpl-fp-scroll">
         <Section title="Layers" icon={<Layers size={13} />} expanded={openSecs.layers} onToggle={() => toggle('layers')}>
-          <ToggleRow label="Power Plants" dot="#F7C948" active={layerVis.plants}       onClick={() => onToggleLayer('plants')} />
-          <ToggleRow label="Transmission" dot="#60A5FA" active={layerVis.transmission} onClick={() => onToggleLayer('transmission')} />
+          <ToggleRow label="Power Plants" dot="#A895F7" active={layerVis.plants}       onClick={() => onToggleLayer('plants')} />
+          <ToggleRow label="Transmission" dot="#22C7C9" active={layerVis.transmission} onClick={() => onToggleLayer('transmission')} />
           <ToggleRow label="Substations"  dot="#FFFFFF" active={layerVis.substations}  onClick={() => onToggleLayer('substations')} />
-          <ToggleRow label="Data Centers" dot="#FFD166" active={layerVis.dataCenters}  onClick={() => onToggleLayer('dataCenters')} />
+          <ToggleRow label="Data Centers" dot="#00E5FF" active={layerVis.dataCenters}  onClick={() => onToggleLayer('dataCenters')} />
         </Section>
         <Section title="Plant Technology" icon={<Zap size={13} />} expanded={openSecs.plants} onToggle={() => toggle('plants')}>
           {TECH_ORDER.map(tech => (
@@ -129,9 +128,12 @@ export function FilterPanel({ layerVis, onToggleLayer, techFilter, onToggleTech,
             </div>
           ))}
         </Section>
+        <Section title="Water" icon={<Droplets size={13} />} expanded={openSecs.water} onToggle={() => toggle('water')}>
+          <ToggleRow label="Major Rivers & Lakes" sublabel="Natural Earth" dot="#3A6178" active={layerVis.water} onClick={() => onToggleLayer('water')} />
+        </Section>
       </div>
       <div className="tpl-fp-footer">
-        <span className="tpl-fp-footer-text">Data: EIA · HIFLD · GPPD</span>
+        <span className="tpl-fp-footer-text">Data: EIA · HIFLD · GPPD · Natural Earth</span>
         <span className="tpl-fp-footer-badge">BETA</span>
       </div>
     </aside>

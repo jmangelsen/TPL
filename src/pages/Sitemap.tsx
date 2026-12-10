@@ -114,6 +114,13 @@ const ROUTES: RouteItem[] = [
   { path: '/failures', title: 'Failure Case Studies', status: 'live', access: 'Public', group: 'Forecasts & Reports' },
   { path: '/failures/midwest-ai-campus', title: 'Midwest AI Campus Failure', status: 'live', access: 'Public', group: 'Forecasts & Reports' },
 
+  // Ground Truth & Atlases
+  { path: '/map', title: 'Infrastructure Atlas', status: 'live', access: 'Public', group: 'Ground Truth & Atlases' },
+  { path: '/ground-truth', title: 'The Ground Truth Overview', status: 'live', access: 'Public', group: 'Ground Truth & Atlases' },
+  { path: '/ground-truth/map', title: 'Interactive Map', status: 'live', access: 'Public', group: 'Ground Truth & Atlases' },
+  { path: '/ground-truth/water-stress', title: 'Water Stress', status: 'live', access: 'Public', group: 'Ground Truth & Atlases' },
+  { path: '/ground-truth/request-brief', title: 'Request Brief', status: 'live', access: 'Public', group: 'Ground Truth & Atlases' },
+
   // Constraint Outlooks
   { path: '/constraints/national/power', title: 'Power Outlook', status: 'gated', access: 'Subscriber', group: 'Constraint Outlooks' },
   { path: '/constraints/national/cooling', title: 'Cooling Outlook', status: 'gated', access: 'Subscriber', group: 'Constraint Outlooks' },

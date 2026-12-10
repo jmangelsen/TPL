@@ -36,7 +36,7 @@ export interface SubstationProps {
   STATUS: string;
   STATE: string;
   NAICS_DESC: string;
-  MAX_VOLT: number | null;
+  VOLTAGE: number | null;
   voltageKV: number | null; // Keep for mapping/filtering
 }
 
@@ -271,7 +271,7 @@ export async function loadTransmission(): Promise<TxGeoJSON | null> {
             transmissionCache = data;
             return data;
           }
-          console.warn('[mapData] Local transmission file parsed but has no features — falling back to ArcGIS');
+          console.warn(`[mapData] Local transmission file has only ${data.features?.length || 0} features (truncated) — falling back to ArcGIS`);
         } catch (parseErr) {
           console.warn('[mapData] Local transmission file is truncated or invalid — falling back to ArcGIS', parseErr);
         }
@@ -304,7 +304,7 @@ async function fetchSubstationsFromArcGIS(): Promise<SubstationsGeoJSON> {
   const rawFeatures = await fetchAllFeatures(
     SUBSTATION_ARCGIS_URL, 
     '1=1', 
-    'NAME,CITY,COUNTY,ZIP,STATUS,STATE,NAICS_DESC,MAX_VOLT'
+    'NAME,CITY,COUNTY,ZIP,STATUS,STATE,NAICS_DESC,VOLTAGE'
   );
   
   const features = rawFeatures.map(f => ({
@@ -318,8 +318,8 @@ async function fetchSubstationsFromArcGIS(): Promise<SubstationsGeoJSON> {
       STATUS: f.properties.STATUS,
       STATE: f.properties.STATE,
       NAICS_DESC: f.properties.NAICS_DESC,
-      MAX_VOLT: f.properties.MAX_VOLT,
-      voltageKV: f.properties.MAX_VOLT,
+      VOLTAGE: f.properties.VOLTAGE,
+      voltageKV: f.properties.VOLTAGE,
     }
   }));
 

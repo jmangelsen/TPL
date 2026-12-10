@@ -4,6 +4,20 @@ build/
 .cache/
 .env
 .env.local
+.env.*
+!.env.example
+.vercel/
 *.log
 .DS_Store
 *.map
+
+# Natural Earth raw downloads (build artifacts, not runtime)
+lakes_dir/
+rivers_dir/
+*.zip
+*.shp
+*.shx
+*.dbf
+*.prj
+*.cpg
+test.geojson

@@ -74,7 +74,7 @@ export function buildSearchIndex(
     const state = safeStr(p.STATE);
     const county = safeStr(p.COUNTY);
     const zip = safeStr(p.ZIP);
-    const volt = Number(p.MAX_VOLT || p.voltageKV || 0);
+    const volt = Number(p.VOLTAGE || p.voltageKV || 0);
     const coords = (f.geometry as Point)?.coordinates;
     if (!coords) return;
     

@@ -1,131 +1,253 @@
-import React from 'react';
-import { X, Zap, Server, Radio } from 'lucide-react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { X, GripVertical, LayoutGrid, Check } from 'lucide-react';
+import {
+  DOCK_OPTIONS, clampRect, dockRect, isPhoneWidth, snapTarget, usableBox,
+  useCardPlacement, type Box, type DockId, type Rect,
+} from '../../lib/cardDock';
 
-export type InspectedKind = 'plant' | 'dataCenter' | 'substation' | 'transmission';
+/**
+ * Click-to-inspect card, laid out like OpenGridWorks' map cards (our own implementation):
+ * accent bar + title, big headline (kV / MW), fuel tag, label/value rows, source badges,
+ * a short explainer box, and an optional "nearby" list. Values with no source render as "—".
+ */
+export type InspectedKind = 'plant' | 'dataCenter' | 'substation' | 'transmission' | 'water';
+
+export interface CardRow { label: string; value: string | null | undefined; hint?: string }
+export interface CardListItem { name: string; value?: string; dot?: string; sub?: string; onClick?: () => void }
+export interface CardSection { title: string; rows?: CardRow[]; items?: CardListItem[]; more?: number; note?: string }
 
 export interface InspectedFeature {
   kind: InspectedKind; id: string; title: string; subtitle?: string;
   metrics: { label: string; value: string; emphasize?: boolean }[];
   lngLat: [number, number]; screenPoint?: { x: number; y: number }; pinned?: boolean;
   properties?: any;
+  // OGW-style fields
+  accent?: string;
+  headline?: string;
+  tag?: { label: string; color: string };
+  rows?: CardRow[];
+  badges?: { label: string; href?: string }[];
+  explainer?: string;
+  sections?: CardSection[];
 }
 
 interface InfoCardProps {
   inspected: InspectedFeature; mapWidth: number; mapHeight: number; onClose: () => void;
+  children?: React.ReactNode;
 }
 
-const KIND_META: Record<InspectedKind, any> = {
-  plant:        { icon: <Zap    size={12} />, accentColor: '#F7C948', label: 'Power Plant'  },
-  dataCenter:   { icon: <Server size={12} />, accentColor: '#FFD166', label: 'Data Center'  },
-  substation:   { icon: <Radio  size={12} />, accentColor: '#A78BFA', label: 'Substation'   },
-  transmission: (props: any) => ({
-    icon: <Zap size={12} />,
-    accentColor: getTransmissionColor(Number(props?.VOLTAGE) || 0),
-    label: getTransmissionTitle(props)
-  }),
+const KIND_LABEL: Record<InspectedKind, string> = {
+  plant: 'Power plant', dataCenter: 'Data center', substation: 'Substation', transmission: 'Transmission line', water: 'Water body',
 };
+export const DASH = '—';
+const show = (v: any) => (v === null || v === undefined || String(v).trim() === '' ? DASH : String(v));
 
-// Voltage tier → color (must match FilterPanel voltageBands)
-const getTransmissionColor = (voltage: number): string => {
-  if (voltage >= 345) return '#3B82F6';   // 345 kV+    blue
-  if (voltage >= 230) return '#8B5CF6';   // 230-344   purple
-  if (voltage >= 115) return '#6366F1';   // 115-229   indigo
-  if (voltage >= 60)  return '#94A3B8';   // 60-114    slate
-  return '#64748B';                        // fallback  gray
-};
-
-// Build the transmission card title from substation data
-const getTransmissionTitle = (props: any): string => {
-  const sub1 = String(props.SUB_1 || '').trim();
-  const sub2 = String(props.SUB_2 || '').trim();
-  
-  // Prefer a readable substation name; skip "UNKNOWN######" placeholders
-  const isNamed = (s: string) => s && !/^UNKNOWN\d*$/i.test(s) && s !== 'NOT AVAILABLE';
-  
-  if (isNamed(sub1)) return `${sub1} Transmission Line`;
-  if (isNamed(sub2)) return `${sub2} Transmission Line`;
-  return 'Transmission Line';  // fallback when both substations are UNKNOWN
-};
-
-const PLANT_TYPE_COLORS: Record<string, string> = {
-  'Solar': '#F59E0B',
-  'Wind': '#06B6D4',
-  'Nuclear': '#10B981',
-  'Natural Gas': '#8B5CF6',
-  'Hydro': '#0EA5E9',
-  'Coal': '#6B7280',
-  'Storage': '#EC4899',
-  'Other': '#9CA3AF'
-};
-
-export function InfoCard({ inspected, mapWidth, mapHeight, onClose }: InfoCardProps) {
-  const CARD_W = 280, MAX_H = 400, OFFSET = 16;
+export function InfoCard({ inspected, mapWidth, mapHeight, onClose, children }: InfoCardProps) {
+  const CARD_W = 300, OFFSET = 18;
+  const MAX_H = Math.max(240, Math.min(660, mapHeight - 32));
   const sx = inspected.screenPoint?.x ?? 0, sy = inspected.screenPoint?.y ?? 0;
-  
-  // Approximate height based on metrics count + headers
-  const estimatedH = 80 + (inspected.metrics.length * 34);
+  const rows: CardRow[] = inspected.rows ?? inspected.metrics.map(m => ({ label: m.label, value: m.value }));
+  const estimatedH = 120 + rows.length * 22 + (inspected.explainer ? 90 : 0)
+    + (inspected.sections || []).reduce((a, s) => a + 28 + ((s.rows?.length || 0) + (s.items?.length || 0)) * 30, 0)
+    + (children ? 220 : 0);
   const cardH = Math.min(estimatedH, MAX_H);
-
+  // Original "auto" position: next to the clicked feature (unchanged for hover cards and the 'auto' pin)
   let left = sx + OFFSET, top = sy - cardH / 2;
-  if (left + CARD_W > mapWidth - 16)  left = sx - CARD_W - OFFSET;
-  if (top  + cardH > mapHeight - 16) top  = mapHeight - cardH - 16;
-  if (top  < 16) top  = 16;
+  if (left + CARD_W > mapWidth - 16) left = sx - CARD_W - OFFSET;
+  if (top + cardH > mapHeight - 16) top = mapHeight - cardH - 16;
+  if (top < 16) top = 16;
   if (left < 16) left = 16;
-  
-  const baseMeta = KIND_META[inspected.kind];
-  const meta = typeof baseMeta === 'function' ? baseMeta(inspected.properties) : baseMeta;
-  
-  const isTransmission = inspected.kind === 'transmission';
-  const txColor = isTransmission 
-    ? getTransmissionColor(Number(inspected.properties?.VOLTAGE) || 0)
-    : null;
 
-  const isHighVoltSubstation = inspected.kind === 'substation';
-  const substationValueColor = '#FFFFFF';
+  const rootRef = React.useRef<HTMLDivElement>(null);
+  const [placement, setPlacement] = useCardPlacement();
+  const [phone, setPhone] = useState(() => isPhoneWidth());
+  const [size, setSize] = useState({ w: CARD_W, h: cardH });
+  const [box, setBox] = useState<Box>({ left: 0, top: 0, right: mapWidth, bottom: mapHeight });
+  const [drag, setDrag] = useState<Rect | null>(null);
+  const [snapHint, setSnapHint] = useState<DockId | null>(null);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const dragInfo = useRef<{ px: number; py: number; start: Rect; moved: boolean } | null>(null);
+  const dragRect = useRef<Rect | null>(null);
+  const dragCleanup = useRef<(() => void) | null>(null);
+  useEffect(() => () => { dragCleanup.current?.(); }, []);  // latest dragged rect (state is async; pointer-up reads this)
 
-  // Custom color based on plant type if it's a plant
-  const accentColor = (inspected.kind === 'plant' && inspected.subtitle) 
-    ? (PLANT_TYPE_COLORS[inspected.subtitle] || meta.accentColor)
-    : (isTransmission ? txColor! : (isHighVoltSubstation ? substationValueColor : meta.accentColor));
+  const pinned = !!inspected.pinned;
+  // Phones: a pinned card is always a bottom sheet unless the user picked something else explicitly
+  const dock: DockId = !pinned ? 'auto' : (phone && (placement.dock === 'auto' || placement.dock === 'sheet') ? 'sheet' : placement.dock);
 
-  const kindLabel = searchedKindLabel();
-  function searchedKindLabel() {
-    if (inspected.kind === 'plant') {
-      return `${inspected.subtitle || 'Unknown'} PLANT`.toUpperCase();
+  useLayoutEffect(() => {
+    const el = rootRef.current; if (!el) return;
+    const measure = () => {
+      const container = el.offsetParent as HTMLElement | null;
+      setBox(usableBox(container, mapWidth, mapHeight));
+      setSize({ w: el.offsetWidth, h: el.offsetHeight });
+      setPhone(isPhoneWidth());
+    };
+    measure();
+    const ro = new ResizeObserver(measure); ro.observe(el);
+    window.addEventListener('resize', measure);
+    return () => { ro.disconnect(); window.removeEventListener('resize', measure); };
+  }, [mapWidth, mapHeight, inspected.id, inspected.kind]);
+
+  let pos: Rect = { left, top, width: CARD_W, height: cardH };
+  let sheetStyle: React.CSSProperties = {};
+  if (pinned && dock === 'sheet') {
+    if (drag) { const H = box.bottom; sheetStyle = { left: box.left, right: 0, bottom: 0, top: 'auto', width: 'auto', height: drag.height, maxHeight: drag.height }; void H; }
+    else {
+    const H = box.bottom;
+    const h = Math.min(Math.max(placement.sheetH ?? Math.round(H * 0.45), 140), Math.round(H * 0.88));
+    sheetStyle = { left: box.left, right: 0, bottom: 0, top: 'auto', width: 'auto', height: h, maxHeight: h };
     }
-    return meta.label;
+  } else if (pinned && dock === 'free' && placement.x != null && placement.y != null) {
+    pos = clampRect({ left: placement.x, top: placement.y, width: size.w, height: size.h }, box);
+  } else if (pinned && dock !== 'auto') {
+    pos = dockRect(dock, box, size.w, size.h);
   }
+  if (drag) pos = drag;
+
+  const style: React.CSSProperties = (pinned && dock === 'sheet')
+    ? sheetStyle
+    : { left: pos.left, top: pos.top, width: phone && pinned ? Math.min(CARD_W, box.right - box.left - 20) : CARD_W, maxHeight: MAX_H };
+
+  // ---- drag by header (mouse + touch via pointer events) ----
+  const onHeaderPointerDown = (e: React.PointerEvent) => {
+    if (!pinned || e.button > 0) return;
+    const t = e.target as HTMLElement;
+    if (t.closest('button, a, input, .tpl-dock-menu')) return;
+    const el = rootRef.current; if (!el) return;
+    const container = el.offsetParent as HTMLElement | null;
+    const cr = container ? container.getBoundingClientRect() : { left: 0, top: 0 };
+    const r = el.getBoundingClientRect();
+    const d = { px: e.clientX, py: e.clientY, start: { left: r.left - cr.left, top: r.top - cr.top, width: r.width, height: r.height }, moved: false };
+    dragInfo.current = d;
+    const sheet = dock === 'sheet';
+    e.preventDefault();
+    // Window-level listeners: robust for mouse, touch and pen even if pointer capture is lost when React re-renders.
+    const move = (ev: PointerEvent) => {
+      const dx = ev.clientX - d.px, dy = ev.clientY - d.py;
+      if (!d.moved && Math.hypot(dx, dy) < 4) return;
+      d.moved = true;
+      if (sheet) {
+        const H = box.bottom;
+        const h = Math.min(Math.max(d.start.height - dy, 120), Math.round(H * 0.88));
+        const live = { left: 0, top: H - h, width: d.start.width, height: h };
+        dragRect.current = live; setDrag(live);
+        return;
+      }
+      const next = clampRect({ ...d.start, left: d.start.left + dx, top: d.start.top + dy }, box);
+      dragRect.current = next; setDrag(next);
+      setSnapHint(phone ? null : snapTarget(next, box));
+    };
+    const up = () => {
+      cleanup();
+      dragInfo.current = null;
+      if (!d.moved) { dragRect.current = null; setDrag(null); setSnapHint(null); return; }
+      const cur = dragRect.current;
+      dragRect.current = null; setDrag(null); setSnapHint(null);
+      if (!cur) return;
+      if (sheet) { setPlacement({ dock: 'sheet', sheetH: Math.round(cur.height) }); return; }
+      const snap = phone ? null : snapTarget(cur, box);
+      if (snap) setPlacement({ dock: snap });
+      else setPlacement({ dock: 'free', x: Math.round(cur.left), y: Math.round(cur.top) });
+    };
+    const cleanup = () => {
+      window.removeEventListener('pointermove', move, true);
+      window.removeEventListener('pointerup', up, true);
+      window.removeEventListener('pointercancel', up, true);
+      dragCleanup.current = null;
+    };
+    dragCleanup.current?.();
+    dragCleanup.current = cleanup;
+    window.addEventListener('pointermove', move, true);
+    window.addEventListener('pointerup', up, true);
+    window.addEventListener('pointercancel', up, true);
+  };
+  const chooseDock = (id: DockId) => { setMenuOpen(false); setDrag(null); setPlacement(id === 'sheet' ? { dock: 'sheet', sheetH: placement.sheetH } : { dock: id }); };
+
+  // snap preview outline
+  const hintRect = snapHint && drag ? dockRect(snapHint, box, size.w, size.h) : null;
+
+  const accent = inspected.accent || '#22C7C9';
 
   return (
-    <div className="tpl-ic-root" style={{ left: `${left}px`, top: `${top}px`, width: `${CARD_W}px`, maxHeight: `${MAX_H}px` }}>
-      <div className="tpl-ic-kind" style={{ color: accentColor, borderColor: `${accentColor}44` }}>
-        {meta.icon}<span>{kindLabel}</span>
-        {inspected.pinned && <span className="tpl-ic-pinned-dot" style={{ background: accentColor }} />}
-      </div>
-      <div className="tpl-ic-content-scroll">
-        <div className="tpl-ic-title" style={{ color: isTransmission ? txColor! : accentColor }}>{inspected.title}</div>
-        {inspected.subtitle && inspected.kind !== 'plant' && (
-          <div className="tpl-ic-subtitle" style={inspected.kind === 'substation' ? { color: accentColor } : {}}>
-            {inspected.subtitle}
+    <>
+    {hintRect && <div className="tpl-dock-hint" style={{ left: hintRect.left, top: hintRect.top, width: hintRect.width, height: hintRect.height }} />}
+    <div ref={rootRef} className={'tpl-ic-root tpl-ogw-card' + (pinned ? ' is-pinned' : '') + (dock === 'sheet' ? ' is-sheet' : '') + (drag ? ' is-dragging' : '')}
+         data-dock={dock} style={style}
+         onMouseDown={e => e.stopPropagation()} onWheel={e => e.stopPropagation()} onDoubleClick={e => e.stopPropagation()}>
+      {pinned && (
+        <div className={'tpl-card-handle' + (dock === 'sheet' ? ' is-sheet' : '')}
+             onPointerDown={onHeaderPointerDown}>
+          {dock === 'sheet' ? <span className="tpl-sheet-grip" /> : <><GripVertical size={12} /><span>Drag to move · drop near an edge to snap</span></>}
+          <div className="tpl-dock-ctl">
+            <button type="button" className="tpl-dock-btn" aria-label="Pin position" title="Pin position" onClick={() => setMenuOpen(o => !o)}><LayoutGrid size={12} /></button>
+            {menuOpen && (
+              <div className="tpl-dock-menu" onPointerDown={e => e.stopPropagation()}>
+                <div className="tpl-dock-menu-title">Pin position</div>
+                <div className="tpl-dock-grid">
+                  {DOCK_OPTIONS.map(o => (
+                    <button type="button" key={o.id} className={'tpl-dock-cell' + (dock === o.id ? ' on' : '')} data-pos={o.id} title={o.label} aria-label={o.label}
+                      onClick={() => chooseDock(o.id)}><span /></button>
+                  ))}
+                </div>
+                <button type="button" className="tpl-dock-row" onClick={() => chooseDock('auto')}>{dock === 'auto' && <Check size={11} />}Next to clicked feature</button>
+                {phone && <button type="button" className="tpl-dock-row" onClick={() => chooseDock('sheet')}>{dock === 'sheet' && <Check size={11} />}Bottom sheet</button>}
+              </div>
+            )}
           </div>
-        )}
-        {inspected.metrics.length > 0 && (
-          <div className="tpl-ic-metrics">
-            {inspected.metrics.map(m => (
-              <div key={m.label} className="tpl-ic-metric-row">
-                <span className="tpl-ic-metric-label">{m.label}</span>
-                <span 
-                  className="tpl-ic-metric-value" 
-                  style={{ color: isTransmission ? txColor! : accentColor, fontWeight: isTransmission && m.emphasize ? 700 : 500 }}
-                >
-                  {m.value}
-                </span>
+        </div>
+      )}
+      <div className="tpl-ic-content-scroll">
+        <div className="tpl-ogw-head" style={{ borderLeftColor: accent }}>
+          <div className="tpl-ogw-kind">{KIND_LABEL[inspected.kind]}{inspected.pinned ? '' : ' · hover'}</div>
+          <div className="tpl-ogw-title">{inspected.title}</div>
+          {inspected.headline && <div className="tpl-ogw-headline">{inspected.headline}</div>}
+          {inspected.tag && (
+            <div className="tpl-ogw-tag"><span className="tpl-ogw-dot" style={{ background: inspected.tag.color }} />{inspected.tag.label}</div>
+          )}
+          {rows.length > 0 && (
+            <div className="tpl-ogw-rows">
+              {rows.map((r, i) => (
+                <div className="tpl-ogw-row" key={r.label + i} title={r.hint || ''}>
+                  <span className="tpl-ogw-label">{r.label}</span>
+                  <span className={'tpl-ogw-value' + (show(r.value) === DASH ? ' is-missing' : '')}>{show(r.value)}</span>
+                </div>
+              ))}
+            </div>
+          )}
+          {inspected.badges && inspected.badges.length > 0 && (
+            <div className="tpl-ogw-badges">
+              {inspected.badges.map(b => b.href
+                ? <a key={b.label} className="tpl-ogw-badge" href={b.href} target="_blank" rel="noreferrer"><span>▸</span>{b.label}</a>
+                : <span key={b.label} className="tpl-ogw-badge"><span>▸</span>{b.label}</span>)}
+            </div>
+          )}
+        </div>
+        {children}
+        {(inspected.sections || []).map(s => (
+          <div className="tpl-ogw-section" key={s.title}>
+            <div className="tpl-ogw-section-title">{s.title}</div>
+            {s.rows?.map((r, i) => (
+              <div className="tpl-ogw-row" key={r.label + i} title={r.hint || ''}>
+                <span className="tpl-ogw-label">{r.label}</span>
+                <span className={'tpl-ogw-value' + (show(r.value) === DASH ? ' is-missing' : '')}>{show(r.value)}</span>
               </div>
             ))}
+            {s.items?.map((it, i) => (
+              <div className={'tpl-ogw-item' + (it.onClick ? ' is-link' : '')} key={it.name + i} onClick={it.onClick}>
+                <div className="tpl-ogw-item-top"><span className="tpl-ogw-item-name">{it.name}</span>{it.value && <span className="tpl-ogw-item-val">{it.value}</span>}</div>
+                {(it.sub || it.dot) && <div className="tpl-ogw-item-sub">{it.dot && <span className="tpl-ogw-dot" style={{ background: it.dot }} />}{it.sub}</div>}
+              </div>
+            ))}
+            {!!s.more && s.more > 0 && <div className="tpl-ogw-more">+{s.more} more</div>}
+            {s.note && <div className="tpl-ogw-note">{s.note}</div>}
           </div>
-        )}
+        ))}
+        {inspected.explainer && <div className="tpl-ogw-explainer">{inspected.explainer}</div>}
       </div>
-      <button className="tpl-ic-close" onClick={onClose}><X size={12} /></button>
+      <button className="tpl-ic-close" onClick={onClose} aria-label="Close"><X size={12} /></button>
     </div>
+  );
+    </>
   );
 }

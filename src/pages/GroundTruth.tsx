@@ -4,7 +4,8 @@ import { useNavigate, Link } from 'react-router-dom';
 import * as topojson from 'topojson-client';
 import { groundTruthRegions } from '../data/groundTruthRegions';
 import { proposedSites } from '../data/proposedSites';
-import { ConstraintRadarChart } from '../components/ConstraintRadarChart';
+import { FeaturedBrief } from '../components/groundtruth/FeaturedBrief';
+import { BasinStressMap } from '../components/groundtruth/BasinStressMap';
 import { GroundTruthSubscribeForm } from '../components/GroundTruthSubscribeForm';
 import './GroundTruth.css';
 
@@ -24,21 +25,10 @@ export const GroundTruth = () => {
     const height = 600;
 
     const projection = d3.geoAlbersUsa()
-      .scale(1000)
-      .translate([width / 2, height / 2]);
+      .scale(2200)
+      .translate([width / 2 - 200, height / 2 + 150]);
 
     const path = d3.geoPath().projection(projection);
-
-    // Add watermark seal behind the map
-    svg.append("image")
-      .attr("xlink:href", "/tpl-seal.png")
-      .attr("x", -50)
-      .attr("y", 150)
-      .attr("width", 500)
-      .attr("height", 500)
-      .attr("opacity", 0.08)
-      .attr("filter", "invert(1)")
-      .attr("pointer-events", "none");
 
     d3.json("https://cdn.jsdelivr.net/npm/us-atlas@3/states-10m.json").then((us: any) => {
       if (!us || !us.objects || !us.objects.states) return;
@@ -57,75 +47,43 @@ export const GroundTruth = () => {
         .attr("stroke-opacity", 0.25);
     });
 
-    // Create tooltip
-    const tooltip = d3.select("body").append("div")
-      .attr("class", "gt-tooltip")
-      .style("position", "absolute")
-      .style("visibility", "hidden")
-      .style("background", "var(--gt-surface)")
-      .style("padding", "8px 12px")
-      .style("border", "1px solid var(--gt-border)")
-      .style("color", "var(--gt-text)")
-      .style("font-size", "12px")
-      .style("pointer-events", "none")
-      .style("z-index", "100");
+    const demoMarkers = [
+      { type: 'circle', color: '#C4522A', label: 'CRITICAL IMPACT', lng: -96.5, lat: 43.5 },
+      { type: 'circle', color: '#C49A52', label: 'ELEVATED IMPACT', lng: -93.5, lat: 42.0 },
+      { type: 'circle', color: '#5C8C6B', label: 'MONITORED', lng: -90.5, lat: 41.5 },
+      { type: 'diamond', color: '#6B6B6B', label: 'EARLY WARNING', lng: -87.5, lat: 41.5 },
+      { type: 'diamond', color: '#8C7D52', label: 'RUMORED', lng: -85.0, lat: 42.5 },
+      { type: 'diamond', color: '#C4A862', label: 'ANNOUNCED', lng: -82.0, lat: 41.0 },
+      { type: 'diamond', color: '#C4823A', label: 'UNDER REVIEW', lng: -89.0, lat: 39.5 },
+      { type: 'diamond', color: '#A63A2A', label: 'APPROVED', lng: -92.0, lat: 38.5 }
+    ];
 
-    // Add markers
-    svg.selectAll("circle")
-      .data(groundTruthRegions)
+    // draw circles
+    const circles = demoMarkers.filter(m => m.type === 'circle');
+    svg.selectAll("circle.demo")
+      .data(circles)
       .enter()
       .append("circle")
+      .attr("class", "demo")
       .attr("cx", d => projection([d.lng, d.lat])![0])
       .attr("cy", d => projection([d.lng, d.lat])![1])
       .attr("r", 6)
-      .attr("fill", d => d.status === 'CRITICAL' ? '#C4522A' : d.status === 'ELEVATED' ? '#C49A52' : '#5A7A52')
-      .attr("class", "pulse")
-      .on("mouseover", (event, d) => {
-        tooltip.style("visibility", "visible")
-          .html(`<strong>${d.name}</strong><br/><span class="status-badge">${d.status}</span>`);
-      })
-      .on("mousemove", (event) => {
-        tooltip.style("top", (event.pageY - 10) + "px").style("left", (event.pageX + 10) + "px");
-      })
-      .on("mouseout", () => {
-        tooltip.style("visibility", "hidden");
-      })
-      .on("click", (event, d) => {
-        event.stopPropagation();
-        setSelectedRegion(d);
-        setSelectedSite(null);
-      });
+      .attr("fill", d => d.color);
 
-    // Add proposed site markers (diamonds)
-    svg.selectAll("path.diamond")
-      .data(proposedSites)
+    // draw diamonds
+    const diamonds = demoMarkers.filter(m => m.type === 'diamond');
+    svg.selectAll("path.demo-diamond")
+      .data(diamonds)
       .enter()
       .append("path")
+      .attr("class", "demo-diamond")
       .attr("d", d3.symbol().type(d3.symbolDiamond).size(64))
-      .attr("transform", d => `translate(${projection([d.coordinates[1], d.coordinates[0]])![0]},${projection([d.coordinates[1], d.coordinates[0]])![1]})`)
-      .attr("fill", d => d.status === 'RUMORED' ? '#6A6460' : d.status === 'ANNOUNCED' ? '#C4A862' : d.status === 'PERMITTED' ? '#C49A52' : d.status === 'UNDER_REVIEW' ? '#C4722A' : '#C4522A')
+      .attr("transform", d => `translate(${projection([d.lng, d.lat])![0]},${projection([d.lng, d.lat])![1]})`)
+      .attr("fill", d => d.color)
       .attr("stroke", "white")
-      .attr("stroke-width", 1)
-      .attr("class", "diamond")
-      .on("mouseover", (event, d) => {
-        tooltip.style("visibility", "visible")
-          .html(`<strong>${d.name}</strong><br/><span class="status-badge">${d.status}</span>`);
-      })
-      .on("mousemove", (event) => {
-        tooltip.style("top", (event.pageY - 10) + "px").style("left", (event.pageX + 10) + "px");
-      })
-      .on("mouseout", () => {
-        tooltip.style("visibility", "hidden");
-      })
-      .on("click", (event, d) => {
-        event.stopPropagation();
-        setSelectedSite(d);
-        setSelectedRegion(null);
-      });
+      .attr("stroke-width", 1);
 
-    return () => {
-      tooltip.remove();
-    };
+
   }, []);
 
   return (
@@ -135,75 +93,30 @@ export const GroundTruth = () => {
       {/* Page Subtitle Area */}
       <header className="py-20 px-6 gt-grain-section" style={{ backgroundColor: 'var(--gt-surface-warm)' }}>
         <div className="max-w-7xl mx-auto text-center">
-          <span className="text-[10px] font-bold uppercase tracking-[0.3em] text-[var(--gt-accent)] mb-4 block">IMPACT INTELLIGENCE</span>
+          <span className="text-[10px] font-bold uppercase tracking-[0.3em] text-[var(--gt-accent)] mb-4 block">MUNICIPAL ACCOUNTABILITY</span>
           <h1 className="text-5xl font-bold tracking-tight mb-4" style={{ fontFamily: 'var(--gt-font-display)' }}>Ground Truth</h1>
-          <p className="text-xl text-[var(--gt-text-muted)]">Behind every constraint score is a community. This is what the data looks like from the ground.</p>
-          <p className="text-sm text-[var(--gt-text-faint)] mt-4 italic">◇ Diamond markers indicate proposed or approved sites not yet in operation — early warning for affected communities.</p>
-          <p className="text-sm text-[var(--gt-text-faint)] mt-2 italic">This is a public resource. No subscription required to read any impact brief.</p>
+          <p className="text-xl text-[var(--gt-text-muted)] max-w-3xl mx-auto">Operators arrive with deal teams. Communities arrive with hopes. Ground Truth gives councils, counties, and residents the data to close the gap before the vote.</p>
+          <p className="text-sm text-[var(--gt-text-faint)] mt-4 italic max-w-3xl mx-auto">Every marker is a community decision in motion. Open the map to see where, who, and what's at stake.</p>
+          <div className="mt-8">
+            <Link to="/ground-truth/request-brief" className="inline-flex items-center justify-center px-6 py-3 bg-[var(--gt-accent)] hover:brightness-110 text-[var(--gt-bg)] text-[11px] font-bold uppercase tracking-widest transition-colors duration-200 shadow-md">
+               Request a Pre-Negotiation Brief →
+            </Link>
+          </div>
         </div>
       </header>
 
       {/* Map */}
-      <div className="w-full h-[50vh] md:h-[65vh] bg-[var(--gt-bg)] cursor-pointer" onClick={() => { setSelectedRegion(null); setSelectedSite(null); }}>
-        <svg ref={mapRef} width="100%" height="100%" viewBox="0 0 960 600" preserveAspectRatio="xMidYMid slice" />
+      <Link to="/ground-truth/map" className="block w-full h-[50vh] md:h-[65vh] bg-[var(--gt-bg)] cursor-pointer">
+        <svg ref={mapRef} width="100%" height="100%" viewBox="0 0 960 600" preserveAspectRatio="xMidYMid meet" />
+      </Link>
+      
+      <div className="bg-[var(--gt-bg)] border-t border-[var(--gt-border)] py-8 text-center flex flex-col items-center justify-center">
+         <Link to="/ground-truth/map" className="btn-primary w-full md:w-[480px]">
+           OPEN THE INTERACTIVE GROUND TRUTH MAP →
+         </Link>
       </div>
 
-      {/* Legend Bar */}
-      <div className="bg-[var(--gt-bg)] border-y border-[var(--gt-border)] py-6">
-        <div className="max-w-7xl mx-auto px-6 space-y-6">
-          {/* Row 1 — Community Impact */}
-          <div className="flex flex-col md:flex-row items-start md:items-center">
-            <span className="text-xs text-[var(--gt-text-faint)] tracking-[0.12em] uppercase mr-8 mb-4 md:mb-0 shrink-0">COMMUNITY IMPACT</span>
-            <div className="flex flex-col md:flex-row gap-4 md:gap-8">
-              <div className="flex items-center gap-2">
-                <span className="w-2 h-2 rounded-full" style={{ backgroundColor: '#C4522A' }} />
-                <span className="text-xs text-[var(--gt-text)] font-bold">CRITICAL IMPACT</span>
-                <span className="text-xs text-[var(--gt-text-muted)]">— Active water, grid, or permitting conflict</span>
-              </div>
-              <div className="flex items-center gap-2">
-                <span className="w-2 h-2 rounded-full" style={{ backgroundColor: '#C49A52' }} />
-                <span className="text-xs text-[var(--gt-text)] font-bold">ELEVATED IMPACT</span>
-                <span className="text-xs text-[var(--gt-text-muted)]">— Measurable pressure on local resources</span>
-              </div>
-              <div className="flex items-center gap-2">
-                <span className="w-2 h-2 rounded-full" style={{ backgroundColor: '#5A7A52' }} />
-                <span className="text-xs text-[var(--gt-text)] font-bold">MONITORED</span>
-                <span className="text-xs text-[var(--gt-text-muted)]">— Active build — TPL is tracking</span>
-              </div>
-            </div>
-          </div>
 
-          {/* Divider */}
-          <div className="border-t border-[var(--gt-border)]" />
-
-          {/* Row 2 — Proposed Sites Pipeline */}
-          <div className="flex flex-col md:flex-row items-start md:items-center">
-            <span className="text-xs text-[var(--gt-text-faint)] tracking-[0.12em] uppercase mr-8 mb-4 md:mb-0 shrink-0">PROPOSED SITES</span>
-            <div className="flex flex-col md:flex-row gap-4 md:gap-6">
-              <div className="flex items-center gap-2">
-                <span className="w-[10px] h-[10px] rotate-45" style={{ backgroundColor: '#6A6460' }} />
-                <span className="text-xs text-[var(--gt-text)] font-bold">EARLY WARNING</span>
-              </div>
-              <div className="flex items-center gap-2">
-                <span className="w-[10px] h-[10px] rotate-45" style={{ backgroundColor: '#8A7A50' }} />
-                <span className="text-xs text-[var(--gt-text)] font-bold">RUMORED</span>
-              </div>
-              <div className="flex items-center gap-2">
-                <span className="w-[10px] h-[10px] rotate-45" style={{ backgroundColor: '#C4A862' }} />
-                <span className="text-xs text-[var(--gt-text)] font-bold">ANNOUNCED</span>
-              </div>
-              <div className="flex items-center gap-2">
-                <span className="w-[10px] h-[10px] rotate-45" style={{ backgroundColor: '#C4722A' }} />
-                <span className="text-xs text-[var(--gt-text)] font-bold">UNDER REVIEW</span>
-              </div>
-              <div className="flex items-center gap-2">
-                <span className="w-[10px] h-[10px] rotate-45" style={{ backgroundColor: '#C4522A' }} />
-                <span className="text-xs text-[var(--gt-text)] font-bold">APPROVED</span>
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
 
       {/* Slide-out Panel (Preview) */}
       {(selectedRegion || selectedSite) && (
@@ -248,39 +161,126 @@ export const GroundTruth = () => {
       )}
 
       {/* Featured Brief */}
-      <section className="bg-[var(--gt-surface-warm)] py-24 relative overflow-hidden gt-grain-section">
-        <div className="max-w-7xl mx-auto px-6 grid md:grid-cols-2 gap-16 items-center relative z-10">
-          <div className="space-y-6">
-            <span className="text-[10px] font-bold uppercase tracking-[0.3em] text-[var(--gt-accent)]">FEATURED GROUND TRUTH BRIEF</span>
-            <blockquote className="text-4xl font-serif italic text-[var(--gt-text)] leading-tight" style={{ fontFamily: 'var(--gt-font-display)' }}>
-              "The land cleared. The incentives signed. Then the grid said no."
-            </blockquote>
-            <div className="space-y-4 text-[var(--gt-text-muted)] text-sm leading-relaxed">
-              <p>Across the U.S. Midwest, a wave of multi-billion dollar AI campus proposals advanced through land acquisition, state incentive packages, and early site works — only to stall when they met the physical limits of regional power grids, water systems, and environmental review processes.</p>
-              <p>The Midwest AI Campuses scenario represents a stylized but evidence-grounded pattern: capital moves faster than infrastructure, and communities bear the cost of the gap.</p>
-            </div>
-            <span className="status-badge status-badge-critical">
-              MIDWEST AI CORRIDOR · STATUS: CRITICAL
-            </span>
-            <div className="pt-4">
-              <a href="/ground-truth/midwest-ai-corridor" className="btn-primary inline-block w-full text-center">
-                READ THE FULL IMPACT BRIEF →
-              </a>
-            </div>
+      <FeaturedBrief visualization={<BasinStressMap />} />
+
+      {/* Precedent Strip */}
+      <section className="bg-[var(--gt-bg)] py-24 border-y border-[var(--gt-border)]">
+        <div className="max-w-7xl mx-auto px-6">
+          <span className="text-[10px] font-bold uppercase tracking-[0.3em] text-[var(--gt-text-faint)] block mb-4">PRECEDENT LIBRARY</span>
+          <h2 className="text-3xl font-bold tracking-tight text-[var(--gt-text)] mb-12" style={{ fontFamily: 'var(--gt-font-display)' }}>What other communities won — and gave up</h2>
+          
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-6 mb-8">
+            <Link to="/ground-truth/precedent/loudoun" className="block bg-[var(--gt-surface)] p-6 border border-[var(--gt-border)] hover:border-[var(--gt-text-muted)] transition-colors group">
+              <h3 className="text-sm font-bold text-[var(--gt-text)] uppercase tracking-wider mb-2">Loudoun County, VA</h3>
+              <p className="text-sm text-[var(--gt-text-muted)] mb-4">Water carve-out and disclosure mandate</p>
+              <span className="text-[10px] text-[var(--gt-accent)] font-bold uppercase tracking-wider group-hover:underline">View precedent →</span>
+            </Link>
+            
+            <Link to="/ground-truth/precedent/quincy" className="block bg-[var(--gt-surface)] p-6 border border-[var(--gt-border)] hover:border-[var(--gt-text-muted)] transition-colors group">
+              <h3 className="text-sm font-bold text-[var(--gt-text)] uppercase tracking-wider mb-2">Quincy, WA</h3>
+              <p className="text-sm text-[var(--gt-text-muted)] mb-4">Noise ordinance and generator runtime caps</p>
+              <span className="text-[10px] text-[var(--gt-accent)] font-bold uppercase tracking-wider group-hover:underline">View precedent →</span>
+            </Link>
+            
+            <Link to="/ground-truth/precedent/mount-pleasant" className="block bg-[var(--gt-surface)] p-6 border border-[var(--gt-border)] hover:border-[var(--gt-text-muted)] transition-colors group">
+              <h3 className="text-sm font-bold text-[var(--gt-text)] uppercase tracking-wider mb-2">Mount Pleasant, WI</h3>
+              <p className="text-sm text-[var(--gt-text-muted)] mb-4">Tax abatement clawback and FTE verification</p>
+              <span className="text-[10px] text-[var(--gt-accent)] font-bold uppercase tracking-wider group-hover:underline">View precedent →</span>
+            </Link>
           </div>
-          <div className="bg-[var(--gt-surface-2)] p-8 border border-[var(--gt-accent-muted)] h-[400px]">
-            <ConstraintRadarChart projectId="midwest-ai-campuses-blocked" />
-          </div>
+          
+          <Link to="/ground-truth/precedents" className="text-sm text-[var(--gt-text)] hover:text-[var(--gt-accent)] border-b border-transparent hover:border-[var(--gt-accent)] transition-colors uppercase tracking-wider font-bold">
+            Browse all precedents →
+          </Link>
         </div>
       </section>
 
-      {/* Bottom CTA */}
-      <section className="ground-truth-page py-24 px-6 border-t border-[var(--gt-divider)]">
-        <div className="max-w-xl mx-auto text-center space-y-8">
-          <h2 className="text-3xl font-bold tracking-tight text-[var(--gt-text)]" style={{ fontFamily: 'var(--gt-font-display)' }}>Stay Informed About Your Community</h2>
-          <p className="text-[var(--gt-text-muted)]">We'll notify you when data center activity is identified in your area. No spam. Unsubscribe anytime.</p>
-          <div className="flex justify-center">
-            <GroundTruthSubscribeForm source="ground-truth" tag="region-alert" />
+      {/* Product Preview */}
+      <section className="bg-[var(--gt-surface-warm)] py-24">
+        <div className="max-w-4xl mx-auto px-6">
+          <div className="text-center mb-12">
+            <span className="text-[10px] font-bold uppercase tracking-[0.3em] text-[var(--gt-accent)] block mb-4">PRODUCT PREVIEW</span>
+            <h2 className="text-3xl font-bold tracking-tight text-[var(--gt-text)]" style={{ fontFamily: 'var(--gt-font-display)' }}>What's in a Pre-Negotiation Brief</h2>
+          </div>
+          
+          <div className="bg-[var(--gt-surface)] border border-[var(--gt-border)] p-8 shadow-2xl relative overflow-hidden">
+            <div className="absolute top-0 left-0 w-full h-2 bg-[var(--gt-accent)]" />
+            <div className="space-y-6">
+              <div className="flex items-start gap-4 pb-4 border-b border-[var(--gt-border)]">
+                <div className="w-6 h-6 rounded flex items-center justify-center bg-[var(--gt-surface-2)] text-[var(--gt-text-faint)] text-xs font-bold leading-none shrink-0">1</div>
+                <div>
+                  <h4 className="text-sm font-bold text-[var(--gt-text)] uppercase tracking-wider">Constraint Snapshot</h4>
+                  <p className="text-sm text-[var(--gt-text-muted)] mt-1">Water basin stress, grid queue depth, and ratepayer exposure for the requesting county.</p>
+                </div>
+              </div>
+              <div className="flex items-start gap-4 pb-4 border-b border-[var(--gt-border)]">
+                <div className="w-6 h-6 rounded flex items-center justify-center bg-[var(--gt-surface-2)] text-[var(--gt-text-faint)] text-xs font-bold leading-none shrink-0">2</div>
+                <div>
+                  <h4 className="text-sm font-bold text-[var(--gt-text)] uppercase tracking-wider">Comparable Deals</h4>
+                  <p className="text-sm text-[var(--gt-text-muted)] mt-1">Three to five closest precedent CBAs, detailing what was successfully won and what was conceded.</p>
+                </div>
+              </div>
+              <div className="flex items-start gap-4 pb-4 border-b border-[var(--gt-border)]">
+                <div className="w-6 h-6 rounded flex items-center justify-center bg-[var(--gt-surface-2)] text-[var(--gt-text-faint)] text-xs font-bold leading-none shrink-0">3</div>
+                <div>
+                  <h4 className="text-sm font-bold text-[var(--gt-text)] uppercase tracking-wider">Recommended CBA Floor</h4>
+                  <p className="text-sm text-[var(--gt-text-muted)] mt-1">Itemized baseline demands by category: water usage, power, taxes, jobs, noise, and clawback triggers.</p>
+                </div>
+              </div>
+              <div className="flex items-start gap-4 pb-4 border-b border-[var(--gt-border)]">
+                <div className="w-6 h-6 rounded flex items-center justify-center bg-[var(--gt-surface-2)] text-[var(--gt-text-faint)] text-xs font-bold leading-none shrink-0">4</div>
+                <div>
+                  <h4 className="text-sm font-bold text-[var(--gt-text)] uppercase tracking-wider">Operator Counterparty Profile</h4>
+                  <p className="text-sm text-[var(--gt-text-muted)] mt-1">A focused history of the operator's track record and past negotiation behaviors at analogous sites.</p>
+                </div>
+              </div>
+              <div className="flex items-start gap-4">
+                <div className="w-6 h-6 rounded flex items-center justify-center bg-[var(--gt-surface-2)] text-[var(--gt-text-faint)] text-xs font-bold leading-none shrink-0">5</div>
+                <div>
+                  <h4 className="text-sm font-bold text-[var(--gt-text)] uppercase tracking-wider">Red Flags</h4>
+                  <p className="text-sm text-[var(--gt-text-muted)] mt-1">Identification of state preemption traps, specific NDA language to reject, and environmental justice (EJ) considerations.</p>
+                </div>
+              </div>
+            </div>
+          </div>
+          
+          <p className="text-center text-sm text-[var(--gt-text-muted)] mt-8 italic">
+            Delivered within 5 business days of request. Free for municipal officials. Contact for press, research, and resident inquiries.
+          </p>
+        </div>
+      </section>
+
+      {/* 3-Audience CTA */}
+      <section className="bg-[var(--gt-bg)] py-24 px-6 border-t border-[var(--gt-divider)]">
+        <div className="max-w-7xl mx-auto grid grid-cols-1 md:grid-cols-3 gap-8">
+          {/* Card 1 */}
+          <div className="bg-[var(--gt-surface)] p-8 border border-[var(--gt-border)] flex flex-col h-full relative" style={{ boxShadow: 'inset 0 0 0 1px var(--gt-accent-muted)' }}>
+            <span className="text-[10px] font-bold uppercase tracking-[0.3em] text-[var(--gt-accent)] mb-4">FOR MUNICIPAL OFFICIALS</span>
+            <h3 className="text-xl font-bold tracking-tight text-[var(--gt-text)] mb-4" style={{ fontFamily: 'var(--gt-font-display)' }}>Request a Pre-Negotiation Brief</h3>
+            <p className="text-sm text-[var(--gt-text-muted)] mb-8 flex-grow leading-relaxed">County staff, commissioners, planning directors: get a custom brief on the proposed facility in your jurisdiction. Free. Confidential.</p>
+            <Link to="/ground-truth/request-brief" className="btn-primary w-full text-center shrink-0">
+              REQUEST BRIEF →
+            </Link>
+          </div>
+          
+          {/* Card 2 */}
+          <div className="bg-[var(--gt-surface)] p-8 border border-[var(--gt-border)] flex flex-col h-full pt-10">
+            <span className="text-[10px] font-bold uppercase tracking-[0.3em] text-[var(--gt-text-faint)] mb-4">FOR RESIDENTS</span>
+            <h3 className="text-xl font-bold tracking-tight text-[var(--gt-text)] mb-4" style={{ fontFamily: 'var(--gt-font-display)' }}>Watch Your County</h3>
+            <p className="text-sm text-[var(--gt-text-muted)] mb-6 leading-relaxed">We'll notify you when data center activity is identified in your area. No spam. Unsubscribe anytime.</p>
+            <div className="mt-auto shrink-0 form-wrapper">
+              <GroundTruthSubscribeForm source="ground-truth" tag="region-alert" />
+            </div>
+          </div>
+          
+          {/* Card 3 */}
+          <div className="bg-[var(--gt-surface)] p-8 border border-[var(--gt-border)] flex flex-col h-full pt-10">
+             <span className="text-[10px] font-bold uppercase tracking-[0.3em] text-[var(--gt-text-faint)] mb-4">FOR JOURNALISTS & RESEARCHERS</span>
+             <h3 className="text-xl font-bold tracking-tight text-[var(--gt-text)] mb-4" style={{ fontFamily: 'var(--gt-font-display)' }}>Press, Data & Expert Sources</h3>
+             <p className="text-sm text-[var(--gt-text-muted)] mb-8 flex-grow leading-relaxed">Bulk dataset access, embargoed contact, expert sources for AI infrastructure stories.</p>
+             <Link to="/contact?subject=press" className="inline-block border border-[var(--gt-border)] text-center py-3 px-6 text-[11px] font-bold uppercase tracking-widest text-[var(--gt-text)] hover:border-[var(--gt-accent)] hover:text-[var(--gt-accent)] transition-colors shrink-0">
+               CONTACT TPL RESEARCH →
+             </Link>
           </div>
         </div>
       </section>

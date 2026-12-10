@@ -29,9 +29,10 @@ service cloud.firestore {
     function isAdmin() {
       return isAuthenticated() &&
         (get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin' ||
-          (request.auth.token.email == "mangelsenj@gmail.com" && request.auth.token.email_verified == true) ||
-          (request.auth.token.email == "research@aiphysicallayer.com" && request.auth.token.email_verified == true) ||
-          (request.auth.token.email == "isabella.britson20@gmail.com" && request.auth.token.email_verified == true));
+          // Admins list kept in Firestore: create admins/{lowercase email} for each admin
+          // (e.g. admins/admin@example.com). No personal email addresses are hard-coded here.
+          (request.auth.token.email_verified == true &&
+            exists(/databases/$(database)/documents/admins/$(request.auth.token.email.lower()))));
     }
 
     function isValidEmail(email) {
@@ -76,6 +77,12 @@ service cloud.firestore {
 
     match /test/connection {
       allow read: if true;
+    }
+
+    match /admins/{adminEmail} {
+      // Only existing admins can manage the admin list (bootstrap the first one in the console).
+      allow read: if isAdmin();
+      allow write: if isAdmin();
     }
 
     match /site_errors/{errorId} {

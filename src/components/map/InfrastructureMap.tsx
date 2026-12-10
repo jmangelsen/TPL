@@ -1,21 +1,26 @@
 import React, { useState, useEffect, useRef } from 'react';
-import mapboxgl from 'mapbox-gl';
-import 'mapbox-gl/dist/mapbox-gl.css';
+import * as maplibregl from 'maplibre-gl';
+import 'maplibre-gl/dist/maplibre-gl.css';
+import type { ExpressionSpecification, GeoJSONFeature, LayerSpecification, SourceSpecification } from 'maplibre-gl';
+import { BASEMAP_STYLE } from '../../lib/basemap';
 import { loadMapData, type MapData } from '../../lib/mapData';
 import { FilterPanel } from './FilterPanel';
 import { InfoCard, type InspectedFeature, type InspectedKind } from './InfoCard';
 import { buildSearchIndex } from '../../lib/searchIndex';
+import { TX_BAND_DEFS, PLANT_COLOR_EXPR, plantRadius, restyleBasemap } from '../../lib/gridTheme';
 import { SearchBar } from './SearchBar';
+import { WATER_SOURCES, WATER_LAYERS, WATER_LAYER_IDS } from '../../lib/waterLayerConfig';
+import { buildPlantCard, buildSubstationCard, buildTransmissionCard, buildDataCenterCard, inspectWater } from '../../lib/cardModels';
+import { useGridRouting } from './useGridRouting';
 
-// Ensure mapbox token is available
-const MAPBOX_TOKEN = (import.meta.env as any).VITE_MAPBOX_TOKEN;
-mapboxgl.accessToken = MAPBOX_TOKEN;
+const mapboxgl = maplibregl;
 
 export type LayerVisibility = {
   plants: boolean;
   transmission: boolean;
   substations: boolean;
   dataCenters: boolean;
+  water: boolean;
 };
 
 export type TechFilter = Record<string, boolean>;
@@ -27,24 +32,23 @@ export const InfrastructureMap = () => {
   const [mapLoaded, setMapLoaded] = useState(false);
   const [mapData, setMapData] = useState<MapData | null>(null);
 
-  const [techVisibility, setTechVisibility] = useState<Record<string, boolean>>({ Solar: true, Wind: true, Nuclear: true, 'Natural Gas': true, Hydro: true, Coal: true, Storage: true, Other: true });
-  const [txBands, setTxBands] = useState<Record<string, boolean>>({
-    '345plus': true,
-    '230-344': true,
-    '115-229': true,
-    '60-114': true
-  });
+  const [techVisibility, setTechVisibility] = useState<Record<string, boolean>>({ Solar: true, Wind: true, Nuclear: true, 'Natural Gas': true, Hydro: true, Coal: true, Storage: true, Oil: true, Geothermal: true, Biomass: true, Other: true });
+  const [txBands, setTxBands] = useState<Record<string, boolean>>(Object.fromEntries(TX_BAND_DEFS.map(b => [b.id, true])));
   const [plantsVisible, setPlantsVisible] = useState(true);
   const [transmissionVisible, setTransmissionVisible] = useState(true);
   const [dcsVisible, setDcsVisible] = useState(true);
   const [substationsVisible, setSubstationsVisible] = useState(true);
+  const [waterVisible, setWaterVisible] = useState(true);
   const bubbleScale = 0.65;
   const [inspected, setInspected] = useState<InspectedFeature | null>(null);
   const [selection, setSelection] = useState<{
     type: 'transmission' | 'substation';
     props: any;
+    lngLat?: [number, number];
   } | null>(null);
+  const waterReq = useRef(0);
   const [layersAdded, setLayersAdded] = useState(false);
+  const [mapError, setMapError] = useState<string | null>(null);
   const [mapSize, setMapSize] = useState({ width: 0, height: 0 });
 
   const setupHandlers = (map: mapboxgl.Map, layerId: string, kind: InspectedKind) => {
@@ -57,12 +61,6 @@ export const InfrastructureMap = () => {
     map.on('mouseleave', layerId, () => {
       map.getCanvas().style.cursor = '';
       setInspected((prev) => (prev?.pinned ? prev : null));
-    });
-    map.on('click', layerId, (e) => {
-      const f = e.features?.[0];
-      if (!f) return;
-      setSelection({ type: kind === 'transmission' ? 'transmission' : 'substation', props: f.properties });
-      setInspected(buildInspectedFromFeature(kind, f, map, true, e.lngLat));
     });
   };
 
@@ -87,7 +85,7 @@ export const InfrastructureMap = () => {
 
   function buildInspectedFromFeature(
     kind: InspectedKind,
-    f: mapboxgl.MapboxGeoJSONFeature,
+    f: GeoJSONFeature,
     map: mapboxgl.Map,
     pinned = false,
     clickLngLat?: mapboxgl.LngLat
@@ -102,155 +100,22 @@ export const InfrastructureMap = () => {
     }
 
     const projected = map.project(lngLat);
-
+    const base = { lngLat, screenPoint: { x: projected.x, y: projected.y }, pinned };
     if (kind === 'plant') {
-      const p = props as any;
-      const metrics = [
-        { label: 'City', value: p.City || 'N/A' },
-        { label: 'County', value: p.County || 'N/A' },
-        { label: 'Energy Sources', value: p.Energy_sources || 'N/A' },
-        { label: 'Maximum Output', value: p.Maximum_output_MW ? `${p.Maximum_output_MW} MW` : 'N/A' },
-      ];
-
-      // Energy Source Breakdown
-      const sources = [
-        { label: 'Battery Capacity', key: 'Bat_MW' },
-        { label: 'Biomass Capacity', key: 'Bio_MW' },
-        { label: 'Coal Capacity', key: 'Coal_MW' },
-        { label: 'Other Energy Capacity', key: 'Oth_MW' },
-        { label: 'Geothermal Capacity', key: 'Geo_MW' },
-        { label: 'Hydro Capacity', key: 'Hydro_MW' },
-        { label: 'Natural Gas Capacity', key: 'Ng_MW' },
-        { label: 'Nuclear Capacity', key: 'Nuc_MW' },
-        { label: 'Petroleum Capacity', key: 'Pet_MW' },
-        { label: 'Pumped Storage Capacity', key: 'Ps_MW' },
-        { label: 'Solar Capacity', key: 'Sol_MW' },
-        { label: 'Wind Capacity', key: 'Wnd_MW' },
-      ];
-
-      sources.forEach(s => {
-        const val = Number(p[s.key]);
-        if (val >= 0.01) {
-          metrics.push({ label: s.label, value: `${val.toFixed(2)} MW` });
-        }
-      });
-
-      // Plant Details
-      metrics.push(
-        { label: 'Primary Energy Source', value: (p.Primsource && p.Primsource !== 'N/A') ? p.Primsource : (p.plantType || 'N/A') },
-        { label: 'Street Address', value: p.Street || 'N/A' },
-        { label: 'Nameplate Capacity', value: p.Nameplate || 'N/A' },
-        { label: 'Utility Operator', value: p.Utility || p.Util_name || 'N/A' },
-        { label: 'ZIP Code', value: p.Zip || 'N/A' }
-      );
-
-      const filteredMetrics = metrics.filter(m => {
-        const v = String(m.value || '').trim().toUpperCase();
-        return v !== '' && v !== 'N/A' && v !== 'NULL' && v !== 'UNDEFINED' && v !== 'NOT AVAILABLE';
-      });
-
-      return {
-        kind,
-        id: String(p.id),
-        title: p.Plant_Name || p.name || 'Power plant',
-        subtitle: p.plantType || '',
-        metrics: filteredMetrics,
-        lngLat,
-        screenPoint: { x: projected.x, y: projected.y },
-        pinned,
-        properties: p
-      };
+      // OGW-style "nearby plants" list: other plants drawn within ~28 px of this one
+      let nearby: any[] = [];
+      try {
+        const pt = map.project(lngLat);
+        nearby = map.queryRenderedFeatures([[pt.x - 28, pt.y - 28], [pt.x + 28, pt.y + 28]], { layers: ['plants-fill'] })
+          .map(q => q.properties).filter((q, i, arr) => arr.findIndex(o => o.id === q.id) === i)
+          .sort((x: any, y: any) => (Number(y.capacityMW) || 0) - (Number(x.capacityMW) || 0));
+      } catch { /* layer missing */ }
+      return buildPlantCard(props, base, nearby);
     }
-    if (kind === 'dataCenter') {
-      return {
-        kind,
-        id: String(props.id),
-        title: props.name || 'Data center',
-        subtitle: props.type || '',
-        metrics: [
-          { label: 'Draw', value: props.powerDrawMW ? `${props.powerDrawMW} MW` : '' },
-          { label: 'Status', value: props.status || '' },
-        ].filter(m => {
-          const v = String(m.value || '').trim().toUpperCase();
-          return v !== '' && v !== 'UNKNOWN' && v !== 'N/A' && v !== 'NOT AVAILABLE';
-        }),
-        lngLat,
-        screenPoint: { x: projected.x, y: projected.y },
-        pinned,
-        properties: props
-      };
-    }
-    if (kind === 'substation') {
-      const sProps = props as any; // Cast as we updated the interface but properties coming from GeoJSON
-      return {
-        kind,
-        id: String(sProps.NAME), // Use name as ID if unique ID not available or keep generic
-        title: sProps.NAME || 'Substation',
-        subtitle: sProps.COUNTY ? `${sProps.COUNTY}, ${sProps.STATE}` : (sProps.STATE || ''),
-        metrics: [
-          { label: 'City', value: sProps.CITY || 'N/A' },
-          { label: 'County', value: sProps.COUNTY || 'N/A' },
-          { label: 'ZIP', value: sProps.ZIP || 'N/A' },
-          { label: 'Status', value: sProps.STATUS || 'N/A' },
-          { label: 'State', value: sProps.STATE || 'N/A' },
-          { label: 'Description', value: sProps.NAICS_DESC || 'N/A' },
-          { label: 'Max Voltage', value: sProps.MAX_VOLT ? `${sProps.MAX_VOLT} kV` : 'N/A' },
-        ].filter(m => {
-          const v = String(m.value || '').trim().toUpperCase();
-          return v !== '' && v !== 'N/A' && v !== 'NULL' && v !== 'UNDEFINED' && v !== 'NOT AVAILABLE';
-        }),
-        lngLat,
-        screenPoint: { x: projected.x, y: projected.y },
-        pinned,
-        properties: sProps
-      };
-    }
-    if (kind === 'transmission') {
-      const txRedact = (val: any) => {
-        if (val === null || val === undefined) return null;
-        const str = String(val).trim();
-        if (!str || str === 'NOT AVAILABLE' || str === '-999999' || str === '-999999.0') return null;
-        return str;
-      };
-
-      const txRows = [
-        { label: 'Line Type', value: txRedact(props.TYPE) },
-        { label: 'NAICS Description', value: txRedact(props.NAICS_DESC) },
-        { label: 'Operational Status', value: txRedact(props.STATUS) },
-        { label: 'Substation 1', value: txRedact(props.SUB_1) },
-        { label: 'Substation 2', value: txRedact(props.SUB_2) },
-        { label: 'Transmission Line Owner', value: txRedact(props.OWNER) },
-        { 
-          label: 'Voltage (Kilovolts)', 
-          value: (props.VOLTAGE && Number(props.VOLTAGE) > 0) 
-            ? `${Number(props.VOLTAGE).toFixed(1)} kV` 
-            : null,
-          emphasize: true
-        },
-        { label: 'Voltage Class', value: txRedact(props.VOLT_CLASS) }
-      ].filter(row => row.value !== null);
-
-      return {
-        kind,
-        id: String(props.id),
-        title: props.owner || 'Transmission Line',
-        subtitle: props.type || '',
-        metrics: txRows,
-        lngLat,
-        screenPoint: { x: projected.x, y: projected.y },
-        pinned,
-        properties: props
-      };
-    }
-    return {
-      kind,
-      id: String(props.id),
-      title: props.name || 'Asset',
-      metrics: [],
-      lngLat,
-      screenPoint: { x: projected.x, y: projected.y },
-      pinned,
-    };
+    if (kind === 'dataCenter') return buildDataCenterCard(props, base);
+    if (kind === 'substation') return buildSubstationCard(props, base);
+    if (kind === 'transmission') return buildTransmissionCard(props, base);
+    return { kind, id: String(props.id), title: props.name || 'Asset', metrics: [], ...base };
   }
 
   const technologyColors: Record<string, string> = {
@@ -264,48 +129,7 @@ export const InfrastructureMap = () => {
     Other: '#9CA3AF',
   };
 
-  const buildPlantRadiusExpression = () => [
-    'interpolate',
-    ['linear'],
-    ['zoom'],
-    3,
-    [
-      'interpolate',
-      ['linear'],
-      ['sqrt', ['coalesce', ['to-number', ['get', 'capacityMW']], 1]],
-      0, 4,
-      10, 6,
-      100, 12,
-      500, 20,
-      1000, 28,
-      5000, 45
-    ],
-    6,
-    [
-      'interpolate',
-      ['linear'],
-      ['sqrt', ['coalesce', ['to-number', ['get', 'capacityMW']], 1]],
-      0, 6,
-      10, 10,
-      100, 18,
-      500, 32,
-      1000, 44,
-      5000, 70
-    ],
-    9,
-    [
-      'interpolate',
-      ['linear'],
-      ['sqrt', ['coalesce', ['to-number', ['get', 'capacityMW']], 1]],
-      0, 10,
-      10, 16,
-      100, 28,
-      500, 48,
-      1000, 64,
-      5000, 100
-    ]
-  ];
-
+  const buildPlantRadiusExpression = () => plantRadius(0);
   const DC_BASE_RADIUS = [
     'interpolate', ['linear'], ['sqrt', ['coalesce', ['get', 'powerDrawMW'], 50]],
     0, 3,
@@ -344,16 +168,9 @@ export const InfrastructureMap = () => {
     technologyColors['Other']
   ];
 
-  const dcColorExpr = [
-    'match', ['get', 'type'],
-    'Hyperscale', '#FFD166',
-    'Colo', '#6BE0FF',
-    'Edge', '#FF6BCB',
-    'IX', '#97A7FF',
-    '#FFFFFF'
-  ];
+  const dcColorExpr: any = '#7DF3FF';
 
-const txColorExpr = (): mapboxgl.Expression => [
+const txColorExpr = (): ExpressionSpecification => [
   'case',
   ['>=', ['coalesce', ['to-number', ['get', 'VOLTAGE']], 0], 345], '#FFFFFF',
   ['>=', ['coalesce', ['to-number', ['get', 'VOLTAGE']], 0], 230], '#A78BFA',
@@ -367,12 +184,22 @@ const txColorExpr = (): mapboxgl.Expression => [
 
     const map = new mapboxgl.Map({
       container: mapContainer.current,
-      style: 'mapbox://styles/mapbox/dark-v11',
+      style: BASEMAP_STYLE,
       center: [-98.5795, 39.8283],
       zoom: 4,
     });
 
+    map.on('error', (event: any) => {
+      // Ocean/empty tiles of the static power tileset don't exist; the dev server answers with HTML. Not fatal.
+      if (event?.sourceId === 'tpl-power-tiles' || String(event?.error?.message || '').includes('/tiles/power/')) return;
+      const message = event.error?.message || 'Basemap failed to load';
+      setMapError(message);
+    });
+
     map.on('load', () => {
+      restyleBasemap(map);
+      map.resize();
+      setMapError(null);
       setMapLoaded(true);
 
       console.log('known-good-line source?', !!map.getSource('known-good-line'));
@@ -381,22 +208,31 @@ const txColorExpr = (): mapboxgl.Expression => [
 
 
 
+      // One click handler, priority plants > data centers > substations > lines > water (4 px tolerance for thin lines)
       map.on('click', (e) => {
-        const layersToQuery = [
-          'plants-fill',
-          'data-centers-fill',
-          'substations-fill'
-        ].filter(layerId => !!map.getLayer(layerId));
-
-        if (layersToQuery.length === 0) return;
-
-        const features = map.queryRenderedFeatures(e.point, {
-          layers: layersToQuery
-        });
-        if (!features.length) {
-          setInspected(null);
-          setSelection(null);
+        const order: [string[], InspectedKind][] = [
+          [['plants-fill'], 'plant'], [['data-centers-fill'], 'dataCenter'], [['substations-fill'], 'substation'],
+          [TX_BAND_DEFS.map(b => `tx-${b.id}`), 'transmission'], [['water-lakes-fill', 'water-rivers-hit'], 'water'],
+        ];
+        const pad = 4;
+        const box: [[number, number], [number, number]] = [[e.point.x - pad, e.point.y - pad], [e.point.x + pad, e.point.y + pad]];
+        for (const [ids, kind] of order) {
+          const layers = ids.filter(id => map.getLayer(id) && map.getLayoutProperty(id, 'visibility') !== 'none');
+          if (!layers.length) continue;
+          const fs = map.queryRenderedFeatures(box, { layers });
+          if (!fs.length) continue;
+          const f = fs[0];
+          if (kind === 'water') { setSelection(null); inspectWater(map, f, e.lngLat, setInspected, waterReq); return; }
+          waterReq.current++;
+          setSelection(kind === 'transmission' || kind === 'substation'
+            ? { type: kind, props: f.properties, lngLat: f.geometry.type === 'Point' ? (f.geometry as any).coordinates : [e.lngLat.lng, e.lngLat.lat] }
+            : null);
+          setInspected(buildInspectedFromFeature(kind, f, map, true, e.lngLat));
+          return;
         }
+        waterReq.current++;
+        setInspected(null);
+        setSelection(null);
       });
     });
 
@@ -421,27 +257,20 @@ const txColorExpr = (): mapboxgl.Expression => [
     if (map.getLayer('plants-fill')) {
       map.setLayoutProperty('plants-fill', 'visibility', plantsVisible ? 'visible' : 'none');
       map.setFilter('plants-fill', techFilter);
+      if (map.getLayer('plants-halo')) {
+        map.setLayoutProperty('plants-halo', 'visibility', plantsVisible ? 'visible' : 'none');
+        map.setFilter('plants-halo', techFilter);
+      }
     }
 
     // 2. Transmission Visibility & Filtering
-    const txLayers = [
-      'tx-345plus',
-      'tx-230-344',
-      'tx-115-229'
-    ];
+    const txLayers = TX_BAND_DEFS.flatMap(b => [`tx-${b.id}`, `tx-glow-${b.id}`]);
 
     txLayers.forEach(id => {
       if (map.getLayer(id)) {
         let isBandVisible = false;
-        if (id === 'tx-345plus') {
-          isBandVisible = txBands['345plus'];
-        } else if (id === 'tx-230-344') {
-          isBandVisible = txBands['230-344'];
-        } else if (id === 'tx-115-229') {
-          isBandVisible = txBands['115-229'];
-        } else if (id === 'tx-60-114') {
-          isBandVisible = txBands['60-114'];
-        }
+        const bandKey = id.replace(/^tx-(glow-)?/, '');
+        isBandVisible = !!txBands[bandKey];
         map.setLayoutProperty(id, 'visibility', (transmissionVisible && isBandVisible) ? 'visible' : 'none');
       }
     });
@@ -460,7 +289,15 @@ const txColorExpr = (): mapboxgl.Expression => [
     if (map.getLayer('data-centers-fill')) map.setLayoutProperty('data-centers-fill', 'visibility', dcVis);
     if (map.getLayer('data-centers-halo')) map.setLayoutProperty('data-centers-halo', 'visibility', dcVis);
 
-  }, [plantsVisible, transmissionVisible, techVisibility, txBands, dcsVisible, substationsVisible, mapLoaded, mapData, layersAdded]);
+    // 5. Water Visibility
+    const waterVis = waterVisible ? 'visible' : 'none';
+    [...WATER_LAYER_IDS, 'water-rivers-hit'].forEach(id => {
+      if (map.getLayer(id)) {
+        map.setLayoutProperty(id, 'visibility', waterVis);
+      }
+    });
+
+  }, [plantsVisible, transmissionVisible, techVisibility, txBands, dcsVisible, substationsVisible, waterVisible, mapLoaded, mapData, layersAdded]);
 
   useEffect(() => {
     const map = mapRef.current;
@@ -470,15 +307,13 @@ const txColorExpr = (): mapboxgl.Expression => [
     const hasSubHighlight = !!map.getLayer('substations-highlighted');
     if (!hasTxHighlight || !hasSubHighlight) return;
     
-    const txBaseLayers = ['tx-60-114', 'tx-115-229', 'tx-230-344', 'tx-345plus'];
+    const txBaseLayers = TX_BAND_DEFS.flatMap(b => [`tx-${b.id}`, `tx-glow-${b.id}`]);
     const subBaseLayers = ['substations-fill', 'substations-glow'];
     
     // Original opacity values (must match your addLayer definitions)
     const originalOpacity: Record<string, any> = {
-      'tx-60-114':  ['interpolate', ['linear'], ['zoom'], 3, 0.3, 6, 0.5, 9, 0.7],
-      'tx-115-229': ['interpolate', ['linear'], ['zoom'], 3, 0.4, 6, 0.6, 9, 0.8],
-      'tx-230-344': 0.75,
-      'tx-345plus': 0.9,
+      ...Object.fromEntries(TX_BAND_DEFS.map(b => [`tx-${b.id}`, b.id === '69-99' ? 0.6 : (b.id === '100-229' || b.id === '230-344') ? 0.8 : 0.95])),
+      ...Object.fromEntries(TX_BAND_DEFS.map(b => [`tx-glow-${b.id}`, b.glow])),
       'substations-fill': 1,
       'substations-glow': 0.2
     };
@@ -599,10 +434,8 @@ const txColorExpr = (): mapboxgl.Expression => [
     // Order from BOTTOM to TOP (later entries render on top of earlier ones)
     const orderedLayers = [
       // Transmission lines — drawn first (behind everything)
-      'tx-60-114',
-      'tx-115-229',
-      'tx-230-344',
-      'tx-345plus',
+      ...[...TX_BAND_DEFS].reverse().map(b => `tx-glow-${b.id}`),
+      ...[...TX_BAND_DEFS].reverse().map(b => `tx-${b.id}`),
       'tx-voltage-labels',        // Labels above lines
       // Substations — drawn on top of transmission
       'substations-glow',
@@ -611,6 +444,7 @@ const txColorExpr = (): mapboxgl.Expression => [
       'data-centers-halo',
       'data-centers-fill',
       // Power plants — drawn on top of everything (most important visual)
+      'plants-halo',
       'plants-fill',
       'tx-highlighted-glow',       // NEW — glow halo underneath
       'tx-highlighted',             // core line on top of glow
@@ -640,116 +474,74 @@ const txColorExpr = (): mapboxgl.Expression => [
       }
     };
 
-    if (mapData.plants) upsertSource('power-plants', mapData.plants);
     if (mapData.dataCenters) upsertSource('data-centers', mapData.dataCenters);
-    if (mapData.substations) upsertSource('substations', mapData.substations);
-    if (mapData.transmission) upsertSource('tpl-transmission', mapData.transmission);
+    // Transmission lines + substations come from static vector tiles (public/tiles/power,
+    // built from HIFLD by scripts/build-power-tiles.mjs): full national network, light on phones.
+    if (!map.getSource('tpl-power-tiles')) {
+      map.addSource('tpl-power-tiles', {
+        type: 'vector',
+        tiles: [`${window.location.origin}/tiles/power/{z}/{x}/{y}.pbf`],
+        minzoom: 0,
+        maxzoom: 9,
+        attribution: 'Grid data: HIFLD (U.S. DHS)'
+      } as SourceSpecification);
+    }
 
-    // ----- POWER PLANT LAYERS -----
-    if (map.getSource('power-plants')) {
-      const techColorExpr = [
-        'match', ['get', 'plantType'],
-        'Solar', technologyColors['Solar'],
-        'Wind', technologyColors['Wind'],
-        'Nuclear', technologyColors['Nuclear'],
-        'Natural Gas', technologyColors['Natural Gas'],
-        'Hydro', technologyColors['Hydro'],
-        'Coal', technologyColors['Coal'],
-        'Storage', technologyColors['Storage'],
-        technologyColors['Other']
-      ];
+    Object.entries(WATER_SOURCES).forEach(([id, source]) => {
+      if (!map.getSource(id)) {
+        map.addSource(id, source as SourceSpecification);
+      }
+    });
 
-      // fill
+    WATER_LAYERS.forEach(layer => {
+      if (!map.getLayer(layer.id)) {
+        let beforeId = undefined;
+        if (map.getLayer('plants-fill')) beforeId = 'plants-fill';
+        else if (map.getLayer('data-centers-fill')) beforeId = 'data-centers-fill';
+        map.addLayer(layer as LayerSpecification, beforeId);
+      }
+    });
+    // Invisible wide stroke so thin rivers are clickable
+    if (map.getSource('water-rivers') && !map.getLayer('water-rivers-hit')) {
+      map.addLayer({ id: 'water-rivers-hit', type: 'line', source: 'water-rivers', paint: { 'line-color': '#000', 'line-opacity': 0, 'line-width': 10 } } as any);
+    }
+
+    // ----- POWER PLANT LAYERS (vector tiles; halo under core, sized by MW, colored by fuel) -----
+    if (map.getSource('tpl-power-tiles')) {
+      if (!map.getLayer('plants-halo')) {
+        map.addLayer({
+          id: 'plants-halo',
+          type: 'circle',
+          source: 'tpl-power-tiles',
+          'source-layer': 'plants',
+          minzoom: 2,
+          paint: {
+            'circle-radius': plantRadius(4),
+            'circle-color': PLANT_COLOR_EXPR,
+            'circle-opacity': 0.3,
+            'circle-blur': 1
+          }
+        } as any);
+      }
       if (!map.getLayer('plants-fill')) {
         map.addLayer({
           id: 'plants-fill',
           type: 'circle',
-          source: 'power-plants',
-          minzoom: 3,
+          source: 'tpl-power-tiles',
+          'source-layer': 'plants',
+          minzoom: 2,
           paint: {
-            'circle-radius': [
-              'interpolate',
-              ['linear'],
-              ['zoom'],
-              3,
-              ['interpolate', ['linear'], ['sqrt', ['coalesce', ['to-number', ['get', 'capacityMW']], 1]],
-                0, 2,
-                10, 3,
-                100, 6,
-                500, 12,
-                1000, 18,
-                5000, 30
-              ],
-              6,
-              ['interpolate', ['linear'], ['sqrt', ['coalesce', ['to-number', ['get', 'capacityMW']], 1]],
-                0, 3,
-                10, 5,
-                100, 10,
-                500, 18,
-                1000, 28,
-                5000, 45
-              ],
-              9,
-              ['interpolate', ['linear'], ['sqrt', ['coalesce', ['to-number', ['get', 'capacityMW']], 1]],
-                0, 5,
-                10, 8,
-                100, 15,
-                500, 28,
-                1000, 42,
-                5000, 68
-              ]
-            ],
-            'circle-opacity': [
-              'interpolate',
-              ['linear'],
-              ['zoom'],
-              3,
-              [
-                'interpolate',
-                ['linear'],
-                ['sqrt', ['coalesce', ['to-number', ['get', 'capacityMW']], 1]],
-                0, 0.15,
-                10, 0.25,
-                100, 0.45,
-                500, 0.7,
-                1000, 0.85,
-                5000, 0.95
-              ],
-              7,
-              [
-                'interpolate',
-                ['linear'],
-                ['sqrt', ['coalesce', ['to-number', ['get', 'capacityMW']], 1]],
-                0, 0.5,
-                10, 0.6,
-                100, 0.75,
-                500, 0.9,
-                1000, 0.95,
-                5000, 1.0
-              ],
-              10,
-              1.0
-            ],
-            'circle-color': [
-              'match',
-              ['get', 'plantType'],
-              'Solar', '#F59E0B',
-              'Wind', '#06B6D4',
-              'Nuclear', '#10B981',
-              'Natural Gas', '#8B5CF6',
-              'Hydro', '#0EA5E9',
-              'Coal', '#6B7280',
-              'Storage', '#EC4899',
-              '#9CA3AF'
-            ],
-            'circle-stroke-width': 1,
-            'circle-stroke-color': '#000000'
+            'circle-radius': plantRadius(0),
+            'circle-color': PLANT_COLOR_EXPR,
+            'circle-opacity': ['interpolate', ['linear'], ['zoom'], 3, 0.72, 7, 0.9],
+            'circle-stroke-width': 0.5,
+            'circle-stroke-color': 'rgba(255,255,255,0.35)'
           }
-        });
+        } as any);
         setupHandlers(map, 'plants-fill', 'plant');
       }
     } else {
-      console.warn('Power‑plants source missing – skipping plant layers');
+      console.warn('Power tiles source missing – skipping plant layers');
     }
 
     // ----- DATA CENTER LAYERS -----
@@ -806,67 +598,58 @@ const txColorExpr = (): mapboxgl.Expression => [
       console.warn('Data‑centers source missing – skipping DC layers');
     }
 
-    // ----- SUBSTATIONS SOURCE -----
-    upsertSource('substations', mapData.substations);
 
     // ----- SUBSTATION LAYERS (after source is confirmed) -----
-    if (map.getSource('substations')) {
-      // Glow layer
+    if (map.getSource('tpl-power-tiles')) {
+      // Substation nodes: small glowing points sized by max voltage (kV)
+      const subKv: any = ['coalesce', ['to-number', ['get', 'VOLTAGE']], 0];
+      const subSize = (a: number[]): any => ['interpolate', ['linear'], subKv, 69, a[0], 230, a[1], 500, a[2], 765, a[3]];
       if (!map.getLayer('substations-glow')) {
         map.addLayer({
           id: "substations-glow",
           type: "circle",
-          source: "substations",
-          minzoom: 7,  // Glow only at higher zoom
-          filter: [">=", ["to-number", ["get", "MAX_VOLT"]], 230],  // Only high-voltage glow
+          source: "tpl-power-tiles",
+          "source-layer": "substations",
+          minzoom: 5,
+          filter: [">=", subKv, 138],
           paint: {
             "circle-radius": [
               "interpolate", ["linear"], ["zoom"],
-              7, ["*", ["/", ["to-number", ["get", "MAX_VOLT"]], 100], 1.2],
-              12, ["*", ["/", ["to-number", ["get", "MAX_VOLT"]], 100], 3.5]
+              5, subSize([2, 3, 6, 9]),
+              8, subSize([3, 5, 9, 14]),
+              12, subSize([8, 13, 22, 32])
             ],
             "circle-color": "#FFFFFF",
-            "circle-opacity": 0.2,
-            "circle-blur": 1.2
+            "circle-opacity": 0.22,
+            "circle-blur": 1
           }
-        });
+        } as any);
       }
 
-      // Main layer
       if (!map.getLayer('substations-fill')) {
         map.addLayer({
           id: "substations-fill",
           type: "circle",
-          source: "substations",
-          minzoom: 6,
-          filter: [">=", ["to-number", ["get", "MAX_VOLT"]], 69],
+          source: "tpl-power-tiles",
+          "source-layer": "substations",
+          minzoom: 5,
+          filter: [">=", subKv, 69],
           paint: {
             "circle-radius": [
               "interpolate", ["linear"], ["zoom"],
-              6, [
-                "interpolate", ["linear"], ["to-number", ["get", "MAX_VOLT"]],
-                69, 1,
-                230, 2.5,
-                500, 5,
-                765, 8
-              ],
-              12, [
-                "interpolate", ["linear"], ["to-number", ["get", "MAX_VOLT"]],
-                69, 3,
-                230, 6,
-                500, 12,
-                765, 20
-              ]
+              5, subSize([0.6, 1.0, 1.8, 3]),
+              8, subSize([1, 1.8, 3, 5]),
+              12, subSize([2.5, 5, 9, 14])
             ],
             "circle-color": "#FFFFFF",
             "circle-opacity": [
-              "interpolate", ["linear"], ["to-number", ["get", "MAX_VOLT"]],
-              69, 0.4,
-              230, 0.7,
+              "interpolate", ["linear"], subKv,
+              69, 0.45,
+              230, 0.75,
               500, 1.0
             ]
           }
-        });
+        } as any);
         setupHandlers(map, 'substations-fill', 'substation');
       }
     } else {
@@ -874,107 +657,81 @@ const txColorExpr = (): mapboxgl.Expression => [
     }
 
     // Transmission lines (OpenGridWorks style)
-    if (map.getSource('tpl-transmission')) {
-      // TIER 0: Sub-transmission — 60-115 kV (drawn first, lowest priority)
-      if (!map.getLayer("tx-60-114")) {
-        map.addLayer({
-          id: "tx-60-114",
-          type: "line",
-          source: "tpl-transmission",
-          filter: [
-            "all",
-            [">=", ["coalesce", ["to-number", ["get", "VOLTAGE"]], 0], 60],
-            ["<", ["coalesce", ["to-number", ["get", "VOLTAGE"]], 0], 115]
-          ],
-          paint: {
-            "line-color": "#94A3B8",  // Matches 60-114 kV
-            "line-width": [
-              "interpolate", ["linear"], ["zoom"],
-              3, 0.2, 6, 0.4, 9, 0.7, 12, 1.0
-            ],
-            "line-opacity": [
-              "interpolate", ["linear"], ["zoom"],
-              3, 0.3, 6, 0.5, 9, 0.7
-            ]
-          }
-        });
-        setupHandlers(map, 'tx-60-114', 'transmission');
-      }
-
-      // TIER 1: Local transmission — 115-229 kV
-      if (!map.getLayer("tx-115-229")) {
-        map.addLayer({
-          id: "tx-115-229",
-          type: "line",
-          source: "tpl-transmission",
-          filter: [
-            "all",
-            [">=", ["coalesce", ["to-number", ["get", "VOLTAGE"]], 0], 115],
-            ["<", ["coalesce", ["to-number", ["get", "VOLTAGE"]], 0], 230]
-          ],
-          paint: {
-            "line-color": "#6366F1",  // Matches 115-229 kV (indigo)
-            "line-width": [
-              "interpolate", ["linear"], ["zoom"],
-              3, 0.3, 6, 0.6, 9, 1.0, 12, 1.5
-            ],
-            "line-opacity": [
-              "interpolate", ["linear"], ["zoom"],
-              3, 0.4, 6, 0.6, 9, 0.8
-            ]
-          }
-        });
-        setupHandlers(map, 'tx-115-229', 'transmission');
-      }
-
-      // TIER 2: Regional backbone — 230-344 kV
-      if (!map.getLayer("tx-230-344")) {
-        map.addLayer({
-          id: "tx-230-344",
-          type: "line",
-          source: "tpl-transmission",
-          filter: [
-            "all",
-            [">=", ["coalesce", ["to-number", ["get", "VOLTAGE"]], 0], 230],
-            ["<", ["coalesce", ["to-number", ["get", "VOLTAGE"]], 0], 345]
-          ],
-          paint: {
-            "line-color": "#8B5CF6",  // Matches 230-344 kV (purple)
-            "line-width": [
-              "interpolate", ["linear"], ["zoom"],
-              3, 0.6, 6, 1.2, 9, 2.0, 12, 3.0
-            ],
-            "line-opacity": 0.75
-          }
-        });
-        setupHandlers(map, 'tx-230-344', 'transmission');
-      }
-
-      // TIER 3: Extra high voltage backbone — 345 kV+ (drawn last, on top)
-      if (!map.getLayer("tx-345plus")) {
-        map.addLayer({
-          id: "tx-345plus",
-          type: "line",
-          source: "tpl-transmission",
-          filter: [">=", ["coalesce", ["to-number", ["get", "VOLTAGE"]], 0], 345],
-          paint: {
-            "line-color": "#3B82F6",  // Matches 345 kV+ (blue)
-            "line-width": [
-              "interpolate", ["linear"], ["zoom"],
-              3, 1.0, 6, 2.0, 9, 3.2, 12, 5.0
-            ],
-            "line-opacity": 0.9
-          }
-        });
-        setupHandlers(map, 'tx-345plus', 'transmission');
-      }
+    if (map.getSource('tpl-power-tiles')) {
+      // Glowing, voltage-scaled transmission lines (OpenInfraMap / GridStatus look).
+      // Each voltage band = a wide blurred low-opacity glow layer under a crisp core line, same hue.
+      // Width is data-driven by VOLTAGE (kV) and zoom: thin <115 kV ... thickest at 765 kV.
+      const kvNum: any = ['coalesce', ['to-number', ['get', 'VOLTAGE']], 0];
+      const widthAt = (k: number[]): any => [
+        'interpolate', ['linear'], kvNum,
+        69, k[0], 115, k[1], 230, k[2], 345, k[3], 500, k[4], 765, k[5]
+      ];
+      const txCoreWidth: any = [
+        'interpolate', ['linear'], ['zoom'],
+        3,  widthAt([0.35, 0.55, 0.85, 1.25, 1.7, 2.2]),
+        6,  widthAt([0.55, 0.85, 1.25, 1.8, 2.4, 3.0]),
+        9,  widthAt([0.7, 1.0, 1.5, 2.2, 3.0, 4.0]),
+        12, widthAt([1.0, 1.5, 2.2, 3.2, 4.4, 6.0])
+      ];
+      const txGlowWidth: any = [
+        'interpolate', ['linear'], ['zoom'],
+        3,  widthAt([1.2, 1.8, 2.6, 3.8, 5.2, 7.0]),
+        6,  widthAt([2.0, 2.8, 4.0, 6.0, 8.0, 10.5]),
+        9,  widthAt([2.8, 4.0, 6.0, 9.0, 12, 16]),
+        12, widthAt([4.0, 6.0, 9.0, 13, 18, 24])
+      ];
+      const txGlowBlur: any = ['interpolate', ['linear'], ['zoom'], 3, 3, 6, 4, 9, 6, 12, 8];
+      const txBandDefs = TX_BAND_DEFS.map(b => ({
+        id: b.id,
+        color: b.color,
+        glowOpacity: b.glow,
+        coreOpacity: b.id === '69-99' ? 0.6 : (b.id === '100-229' || b.id === '230-344') ? 0.8 : 0.95,
+        filter: b.max > 90000 ? ['>=', kvNum, b.min] : ['all', ['>=', kvNum, b.min], ['<', kvNum, b.max]]
+      }));
+      txBandDefs.forEach(b => {
+        const glowId = `tx-glow-${b.id}`;
+        const coreId = `tx-${b.id}`;
+        if (!map.getLayer(glowId)) {
+          map.addLayer({
+            id: glowId,
+            type: 'line',
+            source: 'tpl-power-tiles',
+            'source-layer': 'transmission',
+            filter: b.filter,
+            layout: { 'line-cap': 'round', 'line-join': 'round' },
+            paint: {
+              'line-color': b.color,
+              'line-width': txGlowWidth,
+              'line-blur': txGlowBlur,
+              'line-opacity': b.glowOpacity
+            }
+          } as any);
+        }
+        if (!map.getLayer(coreId)) {
+          map.addLayer({
+            id: coreId,
+            type: 'line',
+            source: 'tpl-power-tiles',
+            'source-layer': 'transmission',
+            filter: b.filter,
+            layout: { 'line-cap': 'round', 'line-join': 'round' },
+            paint: {
+              'line-color': b.color,
+              'line-width': txCoreWidth,
+              'line-opacity': b.coreOpacity
+            }
+          } as any);
+          setupHandlers(map, coreId, 'transmission');
+        }
+      });
 
       // Transmission labels
       if (!map.getLayer('tx-voltage-labels')) {
         map.addLayer({
           id: 'tx-voltage-labels',
           type: 'symbol',
-          source: 'tpl-transmission',
+          source: 'tpl-power-tiles',
+          'source-layer': 'transmission',
           minzoom: 8,  // Only show when zoomed in enough to read
           // Skip placeholder / missing voltages
           filter: [
@@ -991,7 +748,7 @@ const txColorExpr = (): mapboxgl.Expression => [
               ['to-string', ['round', ['to-number', ['get', 'VOLTAGE']]]],
               ' kV'
             ],
-            'text-font': ['Open Sans Semibold', 'Arial Unicode MS Bold'],
+            'text-font': ['Noto Sans Regular'],  // OpenFreeMap glyphs (Open Sans 404s there)
             'text-size': [
               'interpolate', ['linear'], ['zoom'],
               8, 9,
@@ -1035,7 +792,8 @@ const txColorExpr = (): mapboxgl.Expression => [
         map.addLayer({
           id: 'tx-highlighted-glow',
           type: 'line',
-          source: 'tpl-transmission',
+          source: 'tpl-power-tiles',
+          'source-layer': 'transmission',
           filter: ['==', ['get', 'OBJECTID'], null],   // matches nothing initially
           layout: {
             'line-cap': 'round',
@@ -1061,7 +819,8 @@ const txColorExpr = (): mapboxgl.Expression => [
         map.addLayer({
           id: 'tx-highlighted',
           type: 'line',
-          source: 'tpl-transmission',
+          source: 'tpl-power-tiles',
+          'source-layer': 'transmission',
           filter: ['==', ['get', 'OBJECTID'], null],
           layout: {
             'line-cap': 'round',
@@ -1086,7 +845,8 @@ const txColorExpr = (): mapboxgl.Expression => [
         map.addLayer({
           id: 'substations-highlighted',
           type: 'circle',
-          source: 'substations',
+          source: 'tpl-power-tiles',
+          'source-layer': 'substations',
           filter: ['==', ['get', 'NAME'], '__never__'],  // matches nothing initially
           paint: {
             'circle-radius': [
@@ -1115,7 +875,7 @@ const txColorExpr = (): mapboxgl.Expression => [
 
     // plant halo
     if (map.getLayer('plants-halo')) {
-      map.setPaintProperty('plants-halo', 'circle-radius', buildPlantRadiusExpression() as any);
+      map.setPaintProperty('plants-halo', 'circle-radius', plantRadius(4) as any);
     }
     // plant fill
     if (map.getLayer('plants-fill')) {
@@ -1164,9 +924,16 @@ const txColorExpr = (): mapboxgl.Expression => [
     };
   }, [inspected]);
 
+  const routing = useGridRouting(mapRef, selection, mapLoaded && layersAdded);
+
   return (
     <div style={{ position: 'fixed', inset: 0 }}>
       <div ref={mapContainer} style={{ width: '100%', height: '100%' }} />
+      {mapError && (
+        <div style={{ position: 'absolute', left: 72, bottom: 24, zIndex: 60, maxWidth: 420, padding: '10px 12px', background: '#1a1212', color: '#f3d2d2', border: '1px solid #5c2a2a', borderRadius: 8, fontSize: 13 }}>
+          Map unavailable: {mapError}
+        </div>
+      )}
       <SearchBar
         onSelect={(result) => {
           const map = mapRef.current;
@@ -1188,7 +955,8 @@ const txColorExpr = (): mapboxgl.Expression => [
           if (result.type !== 'plant') {
             setSelection({
               type: result.type as 'transmission' | 'substation',
-              props: result.props
+              props: result.props,
+              lngLat: result.center as [number, number]
             });
           }
            
@@ -1196,7 +964,7 @@ const txColorExpr = (): mapboxgl.Expression => [
           const mockedFeature = {
             properties: result.props,
             geometry: { type: 'Point', coordinates: result.center },
-          } as any as mapboxgl.MapboxGeoJSONFeature;
+          } as any as GeoJSONFeature;
 
           setInspected(buildInspectedFromFeature(result.type as any, mockedFeature, map, true));
         }}
@@ -1206,13 +974,15 @@ const txColorExpr = (): mapboxgl.Expression => [
           plants: plantsVisible,
           transmission: transmissionVisible,
           substations: substationsVisible,
-          dataCenters: dcsVisible
+          dataCenters: dcsVisible,
+          water: waterVisible
         }}
         onToggleLayer={(key) => {
           if (key === 'plants') setPlantsVisible(!plantsVisible);
           if (key === 'substations') setSubstationsVisible(!substationsVisible);
           if (key === 'dataCenters') setDcsVisible(!dcsVisible);
           if (key === 'transmission') setTransmissionVisible(!transmissionVisible);
+          if (key === 'water') setWaterVisible(!waterVisible);
         }}
         techFilter={techVisibility}
         onToggleTech={(tech) => setTechVisibility(prev => ({ ...prev, [tech]: !prev[tech] }))}
@@ -1225,10 +995,13 @@ const txColorExpr = (): mapboxgl.Expression => [
           mapWidth={mapSize.width}
           mapHeight={mapSize.height}
           onClose={() => {
+            waterReq.current++;
             setInspected(null);
             setSelection(null);
           }}
-        />
+        >
+          {inspected.pinned && (inspected.kind === 'transmission' || inspected.kind === 'substation') ? routing.panel : null}
+        </InfoCard>
       )}
     </div>
   );
