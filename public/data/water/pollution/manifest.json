@@ -1,0 +1,107 @@
+{
+  "generated_at": "2026-12-10T06:14:38.533Z",
+  "not_realtime": true,
+  "disclaimer": "Snapshot of public EPA and USGS records. Not a live feed, not a health determination, and not a legal or compliance finding. Impairment share is the share of ATTAINS assessment-unit records indexed to HUC12s in the watershed that are flagged impaired. It is not a catchment-area percent. Unassessed watersheds are shown as no data, not as clean.",
+  "draft_index": {
+    "label": "TPL draft index, weights pending review",
+    "formula": "0.5*impairment_share + 0.25*measured_exceedance_share + 0.25*violation_facility_share",
+    "weights": {
+      "impairment": 0.5,
+      "measuredExceedance": 0.25,
+      "violationFacilities": 0.25
+    },
+    "weights_status": "placeholder pending review",
+    "min_wqp_samples": 5,
+    "note": "The index is omitted when any component is missing. Missing is not stored as zero."
+  },
+  "screens": {
+    "nitrate": {
+      "characteristic": "Nitrate",
+      "threshold_mg_l_as_n": 10,
+      "citation": "EPA national primary drinking-water regulation, 40 CFR 141.62 (nitrate MCL, mg/L as N). Used as a sample screen, including on ambient water, not as a drinking-water compliance result.",
+      "unit_note": "USGS parameter codes 00620 and 71851 (nitrate as NO3) are converted to as-N. Results with no parameter code are compared as published milligrams per litre and can mis-count nitrate stored as NO3."
+    },
+    "ecoli": {
+      "characteristic": "Escherichia coli",
+      "threshold_per_100ml": 126,
+      "citation": "EPA 2012 Recreational Water Quality Criteria geometric-mean value, 126 cfu or MPN per 100 mL (EPA 820-F-12-058). Applied to single samples as a screen, not as a beach advisory."
+    },
+    "phosphorus": "Not included. There is no single national numeric phosphorus criterion to cite."
+  },
+  "sources": [
+    {
+      "id": "attains",
+      "name": "EPA ATTAINS Assessment (HUC12 crosswalk and causes)",
+      "url": "https://gispub.epa.gov/arcgis/rest/services/OW/ATTAINS_Assessment/MapServer",
+      "license": "US government work, public domain. Credit US EPA ATTAINS.",
+      "retrieved_at": "2026-12-10T06:14:38.533Z",
+      "vintage": "2026-08-31",
+      "reporting_cycles": [
+        2020,
+        2021,
+        2022,
+        2023,
+        2024,
+        2025,
+        2026
+      ],
+      "notes": "Each organization is stored once, on its latest cycle in the service (cycles in this extract are listed). Cause groups count distinct impaired assessment units. An assessment unit that crosses HUC12s is counted in each HUC8 it touches.",
+      "rows": 495175,
+      "cause_rows": 250872
+    },
+    {
+      "id": "echo",
+      "name": "EPA ECHO ICIS-NPDES outfalls layer",
+      "url": "https://echo.epa.gov/files/echodownloads/npdes_outfalls_layer.zip",
+      "license": "US government work, public domain. Credit US EPA ECHO / ICIS-NPDES.",
+      "retrieved_at": "2026-12-10T06:14:38.533Z",
+      "vintage": "Sun, 06 Dec 2026 10:56:29 GMT",
+      "notes": "One point per permit with status Effective, Admin Continued, or Expired and a current-violation flag, a non-blank significant-noncompliance status, or CWA status Violation Identified / Significant/Category I Noncompliance. Terminated permits are omitted. HUC8 is assigned by point-in-polygon on generalized WBD boundaries (about 1 km).",
+      "active_permits": 324473,
+      "violating_permits": 39262,
+      "raw_rows": 869457,
+      "active_permits_outside_huc8": 2370
+    },
+    {
+      "id": "wbd",
+      "name": "USGS Watershed Boundary Dataset, 8-digit hydrologic units",
+      "url": "https://hydro.nationalmap.gov/arcgis/rest/services/wbd/MapServer/4",
+      "license": "US government work, public domain. Credit USGS The National Map, Watershed Boundary Dataset.",
+      "retrieved_at": "2026-12-10T06:14:38.533Z",
+      "vintage": "2026-12-10",
+      "notes": "Polygons requested at about 0.01 degree generalization (maxAllowableOffset=0.01, geometryPrecision=3) so the file stays small enough to ship. Not a survey boundary."
+    },
+    {
+      "id": "wqp",
+      "name": "Water Quality Portal (USGS, EPA, National Water Quality Monitoring Council)",
+      "url": "https://www.waterqualitydata.us/",
+      "license": "US government work, public domain. Credit the Water Quality Portal and the organizations that submitted the samples.",
+      "retrieved_at": "2026-12-10T06:14:38.533Z",
+      "vintage": "Activity start date on or after 2023-12-10. Portal copy retrieved 2026-12-10.",
+      "notes": "Nitrate and Escherichia coli only, activity start on or after 2023-12-10. The narrow-result download has no sample-media column, so wells, sewage facilities, and storm sewers are dropped using the station type (streams, lakes, reservoirs, estuaries, beaches, canals, springs stay in). Non-numeric and non-concentration units are dropped. This is not a continuous feed.",
+      "status": "ok",
+      "window_start": "2023-12-10",
+      "stations_with_huc8": 24755,
+      "station": 6493,
+      "value": 42532,
+      "noHuc": 67,
+      "keptNit": 49959,
+      "keptEco": 220032
+    }
+  ],
+  "counts": {
+    "huc8": 2456,
+    "huc8_with_impairment_share": 2041,
+    "huc8_with_draft_index": 928,
+    "echo_violation_points": 39262,
+    "huc8_with_wqp": 1042
+  },
+  "bytes": {
+    "huc8.geojson": 5386268,
+    "echo-violations.geojson": 14625721,
+    "huc12.json": 1293732
+  },
+  "hows_my_waterway": "https://mywaterway.epa.gov/community/{huc}/overview",
+  "echo_permit_search": "https://echo.epa.gov/facilities/facility-search/results?p_pid={permit}",
+  "refresh": "npm run build:water-pollution"
+}
