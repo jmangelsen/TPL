@@ -13,7 +13,7 @@ import { TplMark } from './TplMark';
  */
 export type InspectedKind = 'plant' | 'dataCenter' | 'substation' | 'transmission' | 'water' | 'watershed' | 'outage' | 'alert' | 'wildfire' | 'psps' | 'drought' | 'balancingAuthority';
 
-export interface CardRow { label: string; value: string | null | undefined; hint?: string }
+export interface CardRow { label: string; value: string | null | undefined; hint?: string; muteUnknown?: boolean }
 export interface CardListItem { name: string; value?: string; dot?: string; sub?: string; onClick?: () => void }
 export interface CardSection { title: string; rows?: CardRow[]; items?: CardListItem[]; more?: number; note?: string }
 
@@ -43,6 +43,23 @@ const KIND_LABEL: Record<InspectedKind, string> = {
 };
 export const DASH = '—';
 const show = (v: any) => (v === null || v === undefined || String(v).trim() === '' ? DASH : String(v));
+
+function RowValue({ row }: { row: CardRow }) {
+  const text = show(row.value);
+  const missing = text === DASH || text === 'Unknown';
+  const style = { whiteSpace: 'pre-line' as const };
+  if (!row.muteUnknown || missing) {
+    return <span className={'tpl-ogw-value' + (missing ? ' is-missing' : '')} style={style}>{text}</span>;
+  }
+  const parts = text.split(/(Unknown)/g);
+  return (
+    <span className="tpl-ogw-value" style={style}>
+      {parts.map((part, i) => part === 'Unknown'
+        ? <span key={i} className="is-missing" style={{ color: '#475569' }}>{part}</span>
+        : <span key={i}>{part}</span>)}
+    </span>
+  );
+}
 
 export function InfoCard({ inspected, mapWidth, mapHeight, onClose, children }: InfoCardProps) {
   const CARD_W = 300, OFFSET = 18;
@@ -221,9 +238,9 @@ export function InfoCard({ inspected, mapWidth, mapHeight, onClose, children }: 
           {rows.length > 0 && (
             <div className="tpl-ogw-rows">
               {rows.map((r, i) => (
-                <div className="tpl-ogw-row" key={r.label + i} title={r.hint || ''}>
+                <div className="tpl-ogw-row" key={r.label + i} title={r.hint || ''} style={String(r.value || '').includes('\n') ? { alignItems: 'flex-start' } : undefined}>
                   <span className="tpl-ogw-label">{r.label}</span>
-                  <span className={'tpl-ogw-value' + (show(r.value) === DASH ? ' is-missing' : '')}>{show(r.value)}</span>
+                  <RowValue row={r} />
                 </div>
               ))}
             </div>
@@ -241,9 +258,9 @@ export function InfoCard({ inspected, mapWidth, mapHeight, onClose, children }: 
           <div className="tpl-ogw-section" key={s.title}>
             <div className="tpl-ogw-section-title">{s.title}</div>
             {s.rows?.map((r, i) => (
-              <div className="tpl-ogw-row" key={r.label + i} title={r.hint || ''}>
+              <div className="tpl-ogw-row" key={r.label + i} title={r.hint || ''} style={String(r.value || '').includes('\n') ? { alignItems: 'flex-start' } : undefined}>
                 <span className="tpl-ogw-label">{r.label}</span>
-                <span className={'tpl-ogw-value' + (show(r.value) === DASH ? ' is-missing' : '')}>{show(r.value)}</span>
+                <RowValue row={r} />
               </div>
             ))}
             {s.items?.map((it, i) => (

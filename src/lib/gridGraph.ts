@@ -15,6 +15,7 @@ export interface GridGraph {
   plantsById: Map<number, GraphPlant>;
   subNode: Record<string, number>;
   params: any;
+  built: string | null;
 }
 /** First-hop lines incident to a set of nodes, and substations on those nodes or the far end of those lines. */
 export interface LocalGridTie { lineOids: number[]; substationIds: number[]; nodes: number[] }
@@ -57,7 +58,7 @@ export function loadGridGraph(): Promise<GridGraph> {
       plantsById.set(gp.id, gp);
       for (const n of gp.nodes) { const l = plantsByNode.get(n); if (l) l.push(gp); else plantsByNode.set(n, [gp]); }
     }
-    return { nodeLon, nodeLat, adjStart, adjNode, adjEdge, edgeOid, edgeKm, edgeKv, oidToEdge, plantsByNode, plantsById, subNode: raw.subs, params: raw.params };
+    return { nodeLon, nodeLat, adjStart, adjNode, adjEdge, edgeOid, edgeKm, edgeKv, oidToEdge, plantsByNode, plantsById, subNode: raw.subs, params: raw.params, built: typeof raw.built === 'string' ? raw.built : null };
   });
   graphPromise.catch(() => { graphPromise = null; });
   return graphPromise;
