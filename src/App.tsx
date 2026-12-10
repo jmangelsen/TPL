@@ -43,6 +43,7 @@ import { ReportRequests } from './pages/admin/ReportRequests';
 import { IntelligenceArchive } from './components/IntelligenceArchive';
 import { ConstraintMonitor } from './components/ConstraintMonitor';
 import { MonitorMethodology } from './pages/MonitorMethodology';
+import { Methodology } from './pages/Methodology';
 import { MonitorReport } from './pages/MonitorReport';
 import { auth, db, signInWithGoogle } from './firebase';
 import { doc, getDoc } from 'firebase/firestore';
@@ -942,6 +943,8 @@ export default function App() {
                 <Route path="/constraint-map/phoenix/:categorySlug" element={<Navigate to="/markets/phoenix" replace />} />
                 <Route path="/constraint-map/texas/:categorySlug" element={<Navigate to="/markets/texas" replace />} />
                 <Route path="/about" element={<About />} />
+                <Route path="/methodology" element={<Methodology />} />
+                <Route path="/ground-truth/methodology" element={<Navigate to="/methodology" replace />} />
                 <Route path="/contact" element={<Contact />} />
                 <Route path="/subscribe" element={<SubscribePage />} />
                 <Route path="/get-access" element={<GetAccess />} />
@@ -1048,7 +1051,7 @@ export default function App() {
                     Sitemap
                   </Link>
                   <Link 
-                    to="/ground-truth/methodology"
+                    to="/methodology"
                     className="transition-colors cursor-pointer hover:text-white"
                   >
                     Methodology
