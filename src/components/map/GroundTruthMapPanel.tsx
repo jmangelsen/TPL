@@ -77,8 +77,37 @@ function ToggleRow({ label, dot, stroke, active, onClick, sublabel }: any) {
   );
 }
 
+type FacilityCounts = { loaded: number; operational: number; underCba: number };
+
+/** Counts from the same GeoJSON the map draws. Missing file hides the strip. */
+function useFacilityCounts(): FacilityCounts | null {
+  const [counts, setCounts] = useState<FacilityCounts | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    fetch('/data/ground-truth-facilities.geojson')
+      .then((r) => (r.ok ? r.json() : Promise.reject(new Error(String(r.status)))))
+      .then((data) => {
+        if (cancelled) return;
+        const features = Array.isArray(data?.features) ? data.features : [];
+        let operational = 0;
+        let underCba = 0;
+        for (const feature of features) {
+          const props = feature?.properties ?? {};
+          if (props.status === 'operational') operational += 1;
+          const cba = typeof props.cba_status === 'string' ? props.cba_status : 'none';
+          if (cba && cba !== 'none') underCba += 1;
+        }
+        setCounts({ loaded: features.length, operational, underCba });
+      })
+      .catch(() => { if (!cancelled) setCounts(null); });
+    return () => { cancelled = true; };
+  }, []);
+  return counts;
+}
+
 export function GroundTruthMapPanel({ layers, setLayers, filters, setFilters }: PanelProps) {
   const phone = usePhonePanel();
+  const counts = useFacilityCounts();
   const [collapsed, setCollapsed] = useState(isPhonePanel);
   const [openSecs, setOpenSecs] = useState({ filters: false, dc: true, impact: true, cba: true, context: false });
   const toggle = (key: keyof typeof openSecs) => setOpenSecs(prev => ({ ...prev, [key]: !prev[key] }));
@@ -103,14 +132,15 @@ export function GroundTruthMapPanel({ layers, setLayers, filters, setFilters }: 
         </div>
         <button className="tpl-fp-close" onClick={close}><X size={14} /></button>
       </div>
-      <div className="tpl-fp-stats">
-        {/* Hardcoded stats per spec */}
-        <div className="tpl-fp-stat"><span className="tpl-fp-stat-value text-white">95</span><span className="tpl-fp-stat-label">DATA CENTERS</span></div>
-        <div className="tpl-fp-stat-divider" />
-        <div className="tpl-fp-stat"><span className="tpl-fp-stat-value text-white">95</span><span className="tpl-fp-stat-label">PROPOSED</span></div>
-        <div className="tpl-fp-stat-divider" />
-        <div className="tpl-fp-stat"><span className="tpl-fp-stat-value text-[var(--gt-text-muted)]">0</span><span className="tpl-fp-stat-label">UNDER CBA</span></div>
-      </div>
+      {counts && (
+        <div className="tpl-fp-stats">
+          <div className="tpl-fp-stat"><span className="tpl-fp-stat-value text-white">{counts.loaded}</span><span className="tpl-fp-stat-label">LOADED</span></div>
+          <div className="tpl-fp-stat-divider" />
+          <div className="tpl-fp-stat"><span className="tpl-fp-stat-value text-white">{counts.operational}</span><span className="tpl-fp-stat-label">OPERATIONAL</span></div>
+          <div className="tpl-fp-stat-divider" />
+          <div className="tpl-fp-stat"><span className={'tpl-fp-stat-value ' + (counts.underCba ? 'text-white' : 'text-[var(--gt-text-muted)]')}>{counts.underCba}</span><span className="tpl-fp-stat-label">WITH A CBA</span></div>
+        </div>
+      )}
       
       <div className="tpl-fp-scroll">
         <Section title="Filters" icon={<SlidersHorizontal size={13} />} expanded={openSecs.filters} onToggle={() => toggle('filters')}>
