@@ -63,12 +63,16 @@ service cloud.firestore {
         && (items.size() < 8 || isShortText(items[7], 160));
     }
 
+    // Clients send new Date().toISOString(). serverTimestamp() arrives equal to request.time.
+    function isStoredTime(value) {
+      return (isShortText(value, 40) && isValidDateString(value)) || value == request.time;
+    }
+
     function isValidWaitlist(data) {
       return data.keys().hasAll(['email', 'createdAt', 'source'])
         && data.keys().hasOnly(['email', 'createdAt', 'source'])
         && isBoundedEmail(data.email)
-        && isShortText(data.createdAt, 40)
-        && isValidDateString(data.createdAt)
+        && isStoredTime(data.createdAt)
         && isShortText(data.source, 80);
     }
 
@@ -81,35 +85,41 @@ service cloud.firestore {
           'notes', 'consent', 'source', 'createdAt'
         ])
         && isBoundedEmail(data.email)
-        && isShortText(data.createdAt, 40)
-        && isValidDateString(data.createdAt)
+        && isStoredTime(data.createdAt)
         && isShortText(data.source, 80)
-        && isShortText(data.name, 200)
-        && isShortText(data.company, 200)
-        && isShortText(data.role, 200)
-        && isShortText(data.region, 200)
-        && isShortText(data.orgType, 120)
-        && isShortText(data.orgTypeOther, 200)
-        && isShortText(data.seats, 40)
-        && isShortList(data.interests)
-        && isShortText(data.interestOther, 200)
-        && isShortText(data.useCase, 4000)
-        && isShortList(data.accessTypes)
-        && isShortText(data.tools, 400)
-        && isShortText(data.timeline, 80)
-        && isShortText(data.consultationWindow, 200)
-        && isShortText(data.urgency, 80)
-        && isShortText(data.budget, 80)
-        && isShortText(data.decisionProcess, 400)
-        && isShortText(data.notes, 4000)
-        && data.consent is bool;
+        && (!('name' in data) || isShortText(data.name, 200))
+        && (!('company' in data) || isShortText(data.company, 200))
+        && (!('role' in data) || isShortText(data.role, 200))
+        && (!('region' in data) || isShortText(data.region, 200))
+        && (!('orgType' in data) || isShortText(data.orgType, 120))
+        && (!('orgTypeOther' in data) || isShortText(data.orgTypeOther, 200))
+        && (!('seats' in data) || isShortText(data.seats, 40))
+        && (!('interests' in data) || isShortList(data.interests))
+        && (!('interestOther' in data) || isShortText(data.interestOther, 200))
+        && (!('useCase' in data) || isShortText(data.useCase, 4000))
+        && (!('accessTypes' in data) || isShortList(data.accessTypes))
+        && (!('tools' in data) || isShortText(data.tools, 400))
+        && (!('timeline' in data) || isShortText(data.timeline, 80))
+        && (!('consultationWindow' in data) || isShortText(data.consultationWindow, 200))
+        && (!('urgency' in data) || isShortText(data.urgency, 80))
+        && (!('budget' in data) || isShortText(data.budget, 80))
+        && (!('decisionProcess' in data) || isShortText(data.decisionProcess, 400))
+        && (!('notes' in data) || isShortText(data.notes, 4000))
+        && (!('consent' in data) || data.consent is bool);
     }
 
+    // /api/subscribe writes subscribers. Pricing posts source and tag; other forms may add a name, county, or consent.
     function isValidSubscriber(data) {
-      return data.keys().hasAll(['email', 'date']) &&
-             data.keys().hasOnly(['email', 'date']) &&
-             isValidEmail(data.email) &&
-             isValidDateString(data.date);
+      return data.keys().hasAll(['email', 'date'])
+        && data.keys().hasOnly(['email', 'date', 'source', 'tag', 'region', 'firstName', 'county', 'promotional_consent'])
+        && isValidEmail(data.email)
+        && isStoredTime(data.date)
+        && (!('source' in data) || isShortText(data.source, 80))
+        && (!('tag' in data) || isShortText(data.tag, 80))
+        && (!('region' in data) || isShortText(data.region, 120))
+        && (!('firstName' in data) || isShortText(data.firstName, 120))
+        && (!('county' in data) || isShortText(data.county, 120))
+        && (!('promotional_consent' in data) || data.promotional_consent is bool);
     }
 
     function isValidReportRequest(data) {
