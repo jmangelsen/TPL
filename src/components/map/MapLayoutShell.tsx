@@ -5,12 +5,14 @@
  */
 
 import React from 'react';
+import { Seo } from '../Seo';
 import { LeftNavRail } from './LeftNavRail';
 import { InfrastructureMap } from './InfrastructureMap';
 
 export function MapLayoutShell({ children }: { children?: React.ReactNode }) {
   return (
     <div className="tpl-map-shell">
+      <Seo />
       <LeftNavRail />
       <div className="tpl-map-shell-canvas relative">
         {children || <InfrastructureMap />}
