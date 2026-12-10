@@ -49,6 +49,8 @@ export function reportToRow(report: SiteReport): Record<string, string | number>
     nearestPlantMi: plant?.miles ?? '',
     nearestDataCenter: dc?.name ?? '',
     nearestDataCenterMi: dc?.miles ?? '',
+    nearestDataCenterPower: dc?.profilePower ?? '',
+    nearestDataCenterStatus: dc?.profileStatus ?? '',
     dataAsOf: report.dataAsOf.built ?? '',
     generatedAt: report.generatedAt,
     disclaimer: report.screen.disclaimer,

@@ -4,6 +4,7 @@ import { signOut } from 'firebase/auth';
 import { auth } from '../../firebase';
 import { loadMapData, type MapData } from '../../lib/mapData';
 import { loadDataAsOf, type DataAsOf } from '../../lib/testfit/asOf';
+import { dcProfileSnippet } from '../../lib/testfit/dcContext';
 import { exportReportsCsv, exportReportsJson, exportSavedCsv, exportSavedJson } from '../../lib/testfit/exportReport';
 import { nudge, zoomForFootprint, type LonLat } from '../../lib/testfit/footprint';
 import type { DcRow, PlantRow, RawFeature } from '../../lib/testfit/nearest';
@@ -51,13 +52,18 @@ function dcRows(data: MapData): DcRow[] {
     const coords = feature.geometry?.coordinates;
     if (!coords) return [];
     const props = feature.properties;
+    const profile = dcProfileSnippet((props || {}) as unknown as Record<string, unknown>);
     return [{
       lng: coords[0],
       lat: coords[1],
-      name: props?.name || 'Data center',
+      name: profile.title || props?.name || 'Data center',
       type: props?.type || 'Unknown',
       status: props?.status || 'Unknown',
       powerDrawMw: props?.powerDrawMW == null ? null : Number(props.powerDrawMW),
+      profilePower: profile.power,
+      profileStatus: profile.status,
+      profileSources: profile.sources,
+      profileNote: profile.note,
     }];
   });
 }

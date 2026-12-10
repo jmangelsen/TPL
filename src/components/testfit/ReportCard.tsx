@@ -20,6 +20,19 @@ function miles(n: number | undefined): string {
   return `${n.toFixed(1)} mi`;
 }
 
+function dcDetail(dc: SiteReport['dataCenters'][number]): string {
+  if (!dc.profilePower) {
+    const mw = dc.powerDrawMw != null ? ` · ${formatMw(dc.powerDrawMw)} MW` : '';
+    return `${dc.type}${mw}`;
+  }
+  const cite = dc.profileSources
+    && dc.profileSources !== 'Unknown'
+    && !/^(public|src)\//.test(dc.profileSources)
+    ? ` · ${dc.profileSources}`
+    : '';
+  return `Power: ${dc.profilePower} · ${dc.profileStatus || 'Unknown'}${cite}`;
+}
+
 export function ReportCard({ report, busy, saveMessage, onNudge, onRotate, onSave, onExportJson, onExportCsv }: Props) {
   const [rulesOpen, setRulesOpen] = useState(false);
   if (!report) {
@@ -123,12 +136,14 @@ export function ReportCard({ report, busy, saveMessage, onNudge, onRotate, onSav
       </ul>
 
       <h3>Nearby data centers</h3>
-      <p className="tf-hint">TPL sample file, not a census of operating campuses.</p>
+      <p className="tf-hint">
+        {report.dataCenters[0]?.profileNote || 'Data-center profile.'} Unsourced facts stay Unknown. Not a census and not a live feed.
+      </p>
       <ul>
         {report.dataCenters.map((dc) => (
           <li key={`${dc.name}-${dc.miles}`}>
             <strong>{dc.name}</strong>
-            <span>{miles(dc.miles)} · {dc.type}{dc.powerDrawMw != null ? ` · ${formatMw(dc.powerDrawMw)} MW` : ''}</span>
+            <span>{miles(dc.miles)} · {dcDetail(dc)}</span>
           </li>
         ))}
       </ul>

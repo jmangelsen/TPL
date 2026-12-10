@@ -47,6 +47,11 @@ export interface NearbyDc {
   type: string;
   status: string;
   powerDrawMw: number | null;
+  /** From buildDataCenterProfile. Unsourced facts are the word Unknown. */
+  profilePower: string | null;
+  profileStatus: string | null;
+  profileSources: string | null;
+  profileNote: string | null;
 }
 
 const MILES_PER_METER = 1 / 1609.344;
@@ -283,6 +288,10 @@ export interface DcRow {
   type: string;
   status: string;
   powerDrawMw: number | null;
+  profilePower?: string | null;
+  profileStatus?: string | null;
+  profileSources?: string | null;
+  profileNote?: string | null;
 }
 
 export function nearestPlants(origin: LonLat, plants: PlantRow[], limit = 3): NearbyPlant[] {
@@ -305,6 +314,10 @@ export function nearestDataCenters(origin: LonLat, rows: DcRow[], limit = 3): Ne
       type: row.type,
       status: row.status,
       powerDrawMw: row.powerDrawMw,
+      profilePower: row.profilePower ?? null,
+      profileStatus: row.profileStatus ?? null,
+      profileSources: row.profileSources ?? null,
+      profileNote: row.profileNote ?? null,
     }))
     .sort((a, b) => a.miles - b.miles)
     .slice(0, limit);
