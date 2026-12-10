@@ -2,12 +2,21 @@ import React, { useEffect, useRef, useState } from 'react';
 import { loadGridGraph, traceRoutes, nodesForLine, nodeForSubstation, edgeIndex, routeGeoJSON, fmtMW, type GridGraph, type RouteResult, type RoutePath } from '../../lib/gridGraph';
 import { fuelColor } from '../../lib/cardModels';
 import { routeFitPadding, loadPlacement, isPhoneWidth, useCardPlacement } from '../../lib/cardDock';
+import './backFeature.css';
 
 export const ROUTE_COLORS = { largest: '#FFC531', start: '#FF4FD8' };
 export type RouteSelection = { type: 'transmission' | 'substation'; props: any; lngLat?: [number, number] } | null;
 type RouteState = { status: 'idle' | 'loading' | 'ok' | 'error'; result?: RouteResult; msg?: string; ms?: number };
 
 const ROUTE_LAYERS = ['route-chord-largest', 'route-chord-start', 'route-tx-largest-glow', 'route-tx-largest', 'route-tx-start-glow', 'route-tx-start', 'route-plants-ring', 'route-plants-label'];
+
+type SavedView = {
+  center: [number, number];
+  zoom: number;
+  bearing: number;
+  pitch: number;
+  label: string;
+};
 
 /**
  * Click-to-route: when a transmission line or substation is selected, trace (approximate) grid paths to
@@ -19,6 +28,8 @@ export function useGridRouting(mapRef: React.MutableRefObject<any>, selection: R
   const [radius, setRadius] = useState(300);
   const [route, setRoute] = useState<RouteState>({ status: 'idle' });
   const graphRef = useRef<GridGraph | null>(null);
+  const savedView = useRef<SavedView | null>(null);
+  const [showBack, setShowBack] = useState(false);
   const [placement] = useCardPlacement();
   // Bumped when the card is docked / moved, so the route re-fits clear of the card.
   const [dockTick, setDockTick] = useState(0);
@@ -27,6 +38,25 @@ export function useGridRouting(mapRef: React.MutableRefObject<any>, selection: R
     window.addEventListener('tpl-card-dock-change', h);
     return () => window.removeEventListener('tpl-card-dock-change', h);
   }, []);
+
+  // Capture the camera on the clicked feature before the async path fit zooms out.
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!selection || !map) {
+      savedView.current = null;
+      setShowBack(false);
+      return;
+    }
+    const center = map.getCenter();
+    savedView.current = {
+      center: selection.lngLat ?? [center.lng, center.lat],
+      zoom: map.getZoom(),
+      bearing: map.getBearing(),
+      pitch: map.getPitch(),
+      label: selection.type === 'transmission' ? 'line' : 'substation',
+    };
+    setShowBack(false);
+  }, [selection, ready, mapRef]);
 
   useEffect(() => {
     if (!selection) { setRoute({ status: 'idle' }); return; }
@@ -100,11 +130,29 @@ export function useGridRouting(mapRef: React.MutableRefObject<any>, selection: R
       if (pts.some(p => { const q = map.project(p as any); return q.x < pad.left || q.y < pad.top || q.x > W - pad.right || q.y > H - pad.bottom; })) {
         const xs = pts.map(p => p[0]), ys = pts.map(p => p[1]);
         map.fitBounds([[Math.min(...xs), Math.min(...ys)], [Math.max(...xs), Math.max(...ys)]], { padding: pad, maxZoom: map.getZoom(), duration: 900 });
+        if (savedView.current) setShowBack(true);
       }
     }
   }, [route, ready, dockTick, placement.dock, placement.x, placement.y, placement.sheetH]);
 
-  const flyTo = (p: RoutePath) => mapRef.current?.flyTo({ center: [p.plant.lon, p.plant.lat], zoom: Math.max(mapRef.current.getZoom(), 8), duration: 900 });
+  const flyTo = (p: RoutePath) => {
+    mapRef.current?.flyTo({ center: [p.plant.lon, p.plant.lat], zoom: Math.max(mapRef.current.getZoom(), 8), duration: 900 });
+    if (savedView.current) setShowBack(true);
+  };
+
+  const backToFeature = () => {
+    const saved = savedView.current;
+    const map = mapRef.current;
+    if (!saved || !map) return;
+    map.flyTo({ center: saved.center, zoom: saved.zoom, bearing: saved.bearing, pitch: saved.pitch, duration: 900 });
+    setShowBack(false);
+  };
+
+  const backControl = showBack && savedView.current ? (
+    <button type="button" className="tpl-back-feature" onClick={backToFeature}>
+      Back to {savedView.current.label}
+    </button>
+  ) : null;
 
   const panel = selection ? (
     <div className="tpl-ogw-route">
@@ -136,5 +184,5 @@ export function useGridRouting(mapRef: React.MutableRefObject<any>, selection: R
     </div>
   ) : null;
 
-  return { route, radius, setRadius, panel };
+  return { route, radius, setRadius, panel, backControl };
 }
