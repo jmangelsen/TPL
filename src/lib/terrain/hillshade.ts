@@ -1,0 +1,89 @@
+import type { Map } from 'maplibre-gl';
+import { TX_BAND_DEFS } from '../gridTheme';
+import { WATER_LAYER_IDS } from '../waterLayerConfig';
+import { ensureTerrainSource, TERRAIN_SOURCE_ID } from './dem';
+
+export const HILLSHADE_LAYER_ID = 'tpl-hillshade';
+const STORAGE_KEY = 'tpl.map.hillshade';
+
+/** Bottom-most overlay first, so hillshade is inserted underneath the grid. */
+const OVERLAY_ANCHORS = [
+  ...WATER_LAYER_IDS,
+  'water-rivers-hit',
+  'outage-affected-glow',
+  'outage-affected-core',
+  'outage-reported-glow',
+  'outage-reported-core',
+  ...[...TX_BAND_DEFS].reverse().flatMap((band) => [`tx-glow-${band.id}`, `tx-${band.id}`]),
+  'tx-voltage-labels',
+  'substations-glow',
+  'substations-fill',
+  'data-centers-halo',
+  'data-centers-fill',
+  'plants-halo',
+  'plants-fill',
+];
+
+export function readHillshade(): boolean {
+  try {
+    return localStorage.getItem(STORAGE_KEY) === 'on';
+  } catch {
+    return false;
+  }
+}
+
+export function writeHillshade(on: boolean): void {
+  try {
+    localStorage.setItem(STORAGE_KEY, on ? 'on' : 'off');
+  } catch {
+    /* private mode */
+  }
+}
+
+/**
+ * Layer to insert hillshade before. If a satellite raster is already in the
+ * style (`tpl-usgs-imagery`), hillshade sits directly above it and still
+ * under the grid. Otherwise it sits under the first overlay.
+ */
+function beforeId(map: Map): string | undefined {
+  const layers = map.getStyle()?.layers ?? [];
+  const imagery = layers.findIndex((layer) => layer.id === 'tpl-usgs-imagery');
+  if (imagery >= 0) {
+    for (let i = imagery + 1; i < layers.length; i++) {
+      if (layers[i].id !== HILLSHADE_LAYER_ID) return layers[i].id;
+    }
+  }
+  for (const id of OVERLAY_ANCHORS) {
+    if (map.getLayer(id)) return id;
+  }
+  return undefined;
+}
+
+export function syncHillshade(map: Map, on: boolean): void {
+  if (!on && !map.getSource(TERRAIN_SOURCE_ID)) return;
+  ensureTerrainSource(map);
+  const before = beforeId(map);
+  if (!map.getLayer(HILLSHADE_LAYER_ID)) {
+    map.addLayer(
+      {
+        id: HILLSHADE_LAYER_ID,
+        type: 'hillshade',
+        source: TERRAIN_SOURCE_ID,
+        layout: { visibility: on ? 'visible' : 'none' },
+        paint: {
+          'hillshade-method': 'combined',
+          'hillshade-exaggeration': 0.7,
+          'hillshade-illumination-direction': 315,
+          'hillshade-illumination-altitude': 40,
+          'hillshade-shadow-color': '#02040a',
+          'hillshade-highlight-color': '#e7eef6',
+          'hillshade-accent-color': '#9aa8b8',
+        },
+      },
+      before,
+    );
+    return;
+  }
+  map.setLayoutProperty(HILLSHADE_LAYER_ID, 'visibility', on ? 'visible' : 'none');
+  if (before) map.moveLayer(HILLSHADE_LAYER_ID, before);
+}

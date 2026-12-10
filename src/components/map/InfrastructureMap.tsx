@@ -18,6 +18,9 @@ import { useLiveMapLayers } from './live/useLiveMapLayers';
 import { loadGridGraph, tiesForPlant } from '../../lib/gridGraph';
 import { OutageBanner } from './outage-banner/OutageBanner';
 import { openOutageLinePopup, OUTAGE_LINE_LAYER_IDS, registerOutageLineLayers } from './outage-banner/outageLineLayers';
+import { TerrainReadout, TerrainToggle } from './terrain/TerrainControl';
+import { TERRAIN_SOURCE_ID } from '../../lib/terrain/dem';
+import { readHillshade, syncHillshade, writeHillshade } from '../../lib/terrain/hillshade';
 
 const mapboxgl = maplibregl;
 
@@ -54,6 +57,7 @@ export const InfrastructureMap = () => {
   >(null);
   const waterReq = useRef(0);
   const [layersAdded, setLayersAdded] = useState(false);
+  const [hillshade, setHillshade] = useState(readHillshade);
   const [mapError, setMapError] = useState<string | null>(null);
   const [mapSize, setMapSize] = useState({ width: 0, height: 0 });
 
@@ -184,7 +188,7 @@ const txColorExpr = (): ExpressionSpecification => [
 
     map.on('error', (event: any) => {
       // Ocean/empty tiles of the static power tileset don't exist; the dev server answers with HTML. Not fatal.
-      if (event?.sourceId === 'tpl-power-tiles' || String(event?.error?.message || '').includes('/tiles/power/')) return;
+      if (event?.sourceId === 'tpl-power-tiles' || event?.sourceId === TERRAIN_SOURCE_ID || String(event?.error?.message || '').includes('/tiles/power/')) return;
       const message = event.error?.message || 'Basemap failed to load';
       setMapError(message);
     });
@@ -957,6 +961,13 @@ const txColorExpr = (): ExpressionSpecification => [
 
   useEffect(() => {
     const map = mapRef.current;
+    if (!map || !layersAdded) return;
+    writeHillshade(hillshade);
+    syncHillshade(map, hillshade);
+  }, [hillshade, layersAdded]);
+
+  useEffect(() => {
+    const map = mapRef.current;
     if (!map || !mapLoaded) return;
 
     // plant halo
@@ -1023,6 +1034,8 @@ const txColorExpr = (): ExpressionSpecification => [
         </div>
       )}
       <OutageBanner mapRef={mapRef} mapReady={mapLoaded && layersAdded} />
+      <TerrainToggle on={hillshade} onChange={setHillshade} />
+      <TerrainReadout mapRef={mapRef} enabled={hillshade && mapLoaded} />
       <FilterPanel
         onSearchSelect={(result) => {
           const map = mapRef.current;
