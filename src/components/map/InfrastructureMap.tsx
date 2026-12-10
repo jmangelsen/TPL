@@ -13,6 +13,7 @@ import { buildPlantCard, buildSubstationCard, buildTransmissionCard, buildDataCe
 import { useGridRouting } from './useGridRouting';
 import { tryInspectLive } from './live/inspectLive';
 import { useLiveMapLayers } from './live/useLiveMapLayers';
+import { loadGridGraph, tiesForPlant } from '../../lib/gridGraph';
 
 const mapboxgl = maplibregl;
 
@@ -42,11 +43,11 @@ export const InfrastructureMap = () => {
   const [waterVisible, setWaterVisible] = useState(true);
   const bubbleScale = 0.65;
   const [inspected, setInspected] = useState<InspectedFeature | null>(null);
-  const [selection, setSelection] = useState<{
-    type: 'transmission' | 'substation';
-    props: any;
-    lngLat?: [number, number];
-  } | null>(null);
+  const [selection, setSelection] = useState<
+    | { type: 'transmission' | 'substation'; props: any; lngLat?: [number, number] }
+    | { type: 'plant'; props: any; lngLat?: [number, number] }
+    | null
+  >(null);
   const waterReq = useRef(0);
   const [layersAdded, setLayersAdded] = useState(false);
   const [mapError, setMapError] = useState<string | null>(null);
@@ -211,8 +212,9 @@ const txColorExpr = (): ExpressionSpecification => [
           if (!fs.length) continue;
           const f = fs[0];
           waterReq.current++;
-          setSelection(kind === 'transmission' || kind === 'substation'
-            ? { type: kind, props: f.properties, lngLat: f.geometry.type === 'Point' ? (f.geometry as any).coordinates : [e.lngLat.lng, e.lngLat.lat] }
+          const lngLat: [number, number] = f.geometry.type === 'Point' ? (f.geometry as any).coordinates : [e.lngLat.lng, e.lngLat.lat];
+          setSelection(kind === 'transmission' || kind === 'substation' || kind === 'plant'
+            ? { type: kind, props: f.properties, lngLat }
             : null);
           setInspected(buildInspectedFromFeature(kind, f, map, true, e.lngLat));
           return;
@@ -415,6 +417,21 @@ const txColorExpr = (): ExpressionSpecification => [
         ['==', ['get', 'SUB_1'], subName],
         ['==', ['get', 'SUB_2'], subName]
       ]);
+    } else if (selection.type === 'plant') {
+      let cancelled = false;
+      const plantId = Number(selection.props?.id);
+      const lngLat = selection.lngLat;
+      loadGridGraph().then(g => {
+        if (cancelled || !map.getLayer('tx-highlighted')) return;
+        const tie = tiesForPlant(g, plantId, lngLat);
+        applyTxHighlightFilter(tie.lineOids.length
+          ? ['in', ['get', 'OBJECTID'], ['literal', tie.lineOids]]
+          : ['==', ['get', 'OBJECTID'], null]);
+        map.setFilter('substations-highlighted', tie.substationIds.length
+          ? ['in', ['to-number', ['get', 'OBJECTID']], ['literal', tie.substationIds]]
+          : ['==', ['get', 'NAME'], '__never__']);
+      }).catch(() => { /* graph missing: base layers stay dimmed, nothing extra is drawn */ });
+      return () => { cancelled = true; };
     }
   }, [selection]);
 
@@ -964,7 +981,9 @@ const txColorExpr = (): ExpressionSpecification => [
     };
   }, [inspected]);
 
-  const routing = useGridRouting(mapRef, selection, mapLoaded && layersAdded);
+  let routeSelection: { type: 'transmission' | 'substation'; props: any; lngLat?: [number, number] } | null = null;
+  if (selection?.type === 'transmission' || selection?.type === 'substation') routeSelection = selection;
+  const routing = useGridRouting(mapRef, routeSelection, mapLoaded && layersAdded);
   const livePanel = useLiveMapLayers(mapRef, mapLoaded);
 
   return (
@@ -988,9 +1007,9 @@ const txColorExpr = (): ExpressionSpecification => [
             essential: true
           });
 
-          if (result.type !== 'plant') {
+          if (result.type === 'plant' || result.type === 'transmission' || result.type === 'substation') {
             setSelection({
-              type: result.type as 'transmission' | 'substation',
+              type: result.type,
               props: result.props,
               lngLat: result.center as [number, number]
             });

@@ -12,9 +12,12 @@ export interface GridGraph {
   edgeOid: Int32Array; edgeKm: Float32Array; edgeKv: Int16Array;
   oidToEdge: Map<number, number>;
   plantsByNode: Map<number, GraphPlant[]>;
+  plantsById: Map<number, GraphPlant>;
   subNode: Record<string, number>;
   params: any;
 }
+/** First-hop lines incident to a set of nodes, and substations on those nodes or the far end of those lines. */
+export interface LocalGridTie { lineOids: number[]; substationIds: number[]; nodes: number[] }
 export interface RoutePath { plant: GraphPlant; km: number; lineOids: number[]; nodePath: number[]; hops: number }
 export interface RouteResult { start: RoutePath | null; largest: RoutePath | null; radiusKm: number; plantsReached: number; reachedMW: number }
 
@@ -48,11 +51,13 @@ export function loadGridGraph(): Promise<GridGraph> {
       adjNode[fill[eb[e]]] = ea[e]; adjEdge[fill[eb[e]]++] = e;
     }
     const plantsByNode = new Map<number, GraphPlant[]>();
+    const plantsById = new Map<number, GraphPlant>();
     for (const p of raw.plants) {
       const gp: GraphPlant = { id: p[0], name: p[1], mw: p[2], type: p[3], nodes: p[4], lon: p[5], lat: p[6], attachKm: p[7] };
+      plantsById.set(gp.id, gp);
       for (const n of gp.nodes) { const l = plantsByNode.get(n); if (l) l.push(gp); else plantsByNode.set(n, [gp]); }
     }
-    return { nodeLon, nodeLat, adjStart, adjNode, adjEdge, edgeOid, edgeKm, edgeKv, oidToEdge, plantsByNode, subNode: raw.subs, params: raw.params };
+    return { nodeLon, nodeLat, adjStart, adjNode, adjEdge, edgeOid, edgeKm, edgeKv, oidToEdge, plantsByNode, plantsById, subNode: raw.subs, params: raw.params };
   });
   graphPromise.catch(() => { graphPromise = null; });
   return graphPromise;
@@ -87,6 +92,69 @@ export function nodeForSubstation(g: GridGraph, oid: any, lngLat?: [number, numb
   if (!lngLat) return null;
   return nearestNode(g, lngLat, 1.0);
 }
+const subsByNodeCache = new WeakMap<GridGraph, Map<number, number[]>>();
+function substationsByNode(g: GridGraph): Map<number, number[]> {
+  let index = subsByNodeCache.get(g);
+  if (index) return index;
+  index = new Map();
+  for (const [oid, node] of Object.entries(g.subNode)) {
+    const id = Number(oid);
+    if (!Number.isFinite(id)) continue;
+    const list = index.get(node);
+    if (list) list.push(id); else index.set(node, [id]);
+  }
+  subsByNodeCache.set(g, index);
+  return index;
+}
+
+/**
+ * Lines that leave `nodes`, one hop only, plus substations on the attachment nodes and on the
+ * far end of those lines. Reusable as the neighborhood step of a later path walk; this does not search.
+ */
+export function tiesAtNodes(g: GridGraph, nodes: number[]): LocalGridTie {
+  const lineOids: number[] = [];
+  const seenEdge = new Set<number>();
+  const nodeSet = new Set<number>();
+  const nN = g.nodeLon.length;
+  for (const n of nodes) {
+    if (n < 0 || n >= nN) continue;
+    nodeSet.add(n);
+    for (let k = g.adjStart[n]; k < g.adjStart[n + 1]; k++) {
+      const e = g.adjEdge[k];
+      if (seenEdge.has(e)) continue;
+      seenEdge.add(e);
+      lineOids.push(g.edgeOid[e]);
+      const far = g.adjNode[k];
+      if (far >= 0 && far < nN) nodeSet.add(far);
+    }
+  }
+  const byNode = substationsByNode(g);
+  const substationIds: number[] = [];
+  const seenSub = new Set<number>();
+  for (const n of nodeSet) {
+    const ids = byNode.get(n);
+    if (!ids) continue;
+    for (const id of ids) {
+      if (seenSub.has(id)) continue;
+      seenSub.add(id);
+      substationIds.push(id);
+    }
+  }
+  return { lineOids, substationIds, nodes: [...nodeSet] };
+}
+
+/** First-hop lines and substations attached to a plant, by EIA/HIFLD plant id. */
+export function tiesForPlant(g: GridGraph, plantId: number, lngLat?: [number, number]): LocalGridTie {
+  const plant = g.plantsById.get(plantId);
+  let nodes = (plant?.nodes || []).filter(n => n >= 0);
+  if (!nodes.length && lngLat) {
+    const maxKm = (Number(g.params?.plant_m) || 3000) / 1000;
+    const n = nearestNode(g, lngLat, maxKm);
+    if (n !== null) nodes = [n];
+  }
+  return tiesAtNodes(g, nodes);
+}
+
 export function nearestNode(g: GridGraph, [lon, lat]: [number, number], maxKm: number): number | null {
   let best = -1, bd = Infinity;
   const kx = 111.32 * Math.cos(lat * Math.PI / 180);
