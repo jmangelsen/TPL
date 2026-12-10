@@ -43,6 +43,68 @@ service cloud.firestore {
       return dateStr is string && dateStr.matches("^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}.*Z?$");
     }
 
+    function isBoundedEmail(email) {
+      return isValidEmail(email) && email.size() < 254;
+    }
+
+    function isShortText(value, max) {
+      return value is string && value.size() < max;
+    }
+
+    function isShortList(items) {
+      return items is list && items.size() <= 8
+        && (items.size() < 1 || isShortText(items[0], 160))
+        && (items.size() < 2 || isShortText(items[1], 160))
+        && (items.size() < 3 || isShortText(items[2], 160))
+        && (items.size() < 4 || isShortText(items[3], 160))
+        && (items.size() < 5 || isShortText(items[4], 160))
+        && (items.size() < 6 || isShortText(items[5], 160))
+        && (items.size() < 7 || isShortText(items[6], 160))
+        && (items.size() < 8 || isShortText(items[7], 160));
+    }
+
+    function isValidWaitlist(data) {
+      return data.keys().hasAll(['email', 'createdAt', 'source'])
+        && data.keys().hasOnly(['email', 'createdAt', 'source'])
+        && isBoundedEmail(data.email)
+        && isShortText(data.createdAt, 40)
+        && isValidDateString(data.createdAt)
+        && isShortText(data.source, 80);
+    }
+
+    function isValidLead(data) {
+      return data.keys().hasAll(['email', 'createdAt', 'source'])
+        && data.keys().hasOnly([
+          'name', 'email', 'company', 'role', 'region', 'orgType', 'orgTypeOther',
+          'seats', 'interests', 'interestOther', 'useCase', 'accessTypes', 'tools',
+          'timeline', 'consultationWindow', 'urgency', 'budget', 'decisionProcess',
+          'notes', 'consent', 'source', 'createdAt'
+        ])
+        && isBoundedEmail(data.email)
+        && isShortText(data.createdAt, 40)
+        && isValidDateString(data.createdAt)
+        && isShortText(data.source, 80)
+        && isShortText(data.name, 200)
+        && isShortText(data.company, 200)
+        && isShortText(data.role, 200)
+        && isShortText(data.region, 200)
+        && isShortText(data.orgType, 120)
+        && isShortText(data.orgTypeOther, 200)
+        && isShortText(data.seats, 40)
+        && isShortList(data.interests)
+        && isShortText(data.interestOther, 200)
+        && isShortText(data.useCase, 4000)
+        && isShortList(data.accessTypes)
+        && isShortText(data.tools, 400)
+        && isShortText(data.timeline, 80)
+        && isShortText(data.consultationWindow, 200)
+        && isShortText(data.urgency, 80)
+        && isShortText(data.budget, 80)
+        && isShortText(data.decisionProcess, 400)
+        && isShortText(data.notes, 4000)
+        && data.consent is bool;
+    }
+
     function isValidSubscriber(data) {
       return data.keys().hasAll(['email', 'date']) &&
              data.keys().hasOnly(['email', 'date']) &&
@@ -100,6 +162,16 @@ service cloud.firestore {
     match /report_requests/{requestId} {
       // Anyone can request a report, but only admins can read them
       allow create: if isValidReportRequest(request.resource.data);
+      allow read, update, delete: if isAdmin();
+    }
+
+    match /waitlist/{entryId} {
+      allow create: if isValidWaitlist(request.resource.data);
+      allow read, update, delete: if isAdmin();
+    }
+
+    match /leads/{leadId} {
+      allow create: if isValidLead(request.resource.data);
       allow read, update, delete: if isAdmin();
     }
 
