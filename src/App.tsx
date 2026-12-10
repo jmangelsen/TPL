@@ -36,6 +36,7 @@ import { OperatorReports } from './components/OperatorReports';
 import { SubscribePage } from './pages/SubscribePage';
 import { SubscribeForm } from './components/SubscribeForm';
 import { ErrorBoundary } from './components/ErrorBoundary';
+import { Seo } from './components/Seo';
 import { AdminDashboard } from './components/AdminDashboard';
 import { AdminMapProjects } from './pages/admin/MapProjects';
 import { ReportRequests } from './pages/admin/ReportRequests';
@@ -919,6 +920,7 @@ export default function App() {
         <Route path="/ground-truth/water-stress" element={<WaterStressMap />} />
         <Route path="*" element={
           <div className="min-h-screen selection:bg-tpl-accent selection:text-white">
+            <Seo />
             <Navbar 
               isAdmin={effectiveIsAdmin}
               user={user}
@@ -930,9 +932,9 @@ export default function App() {
                 <Route path="/" element={<Home />} />
                 <Route path="/article" element={<FlagshipArticle user={user} isSubscribed={isSubscribed} />} />
                 <Route path="/reports" element={<OperatorReports />} />
-                <Route path="/monitor" element={<ConstraintMonitor user={user} isSubscribed={isSubscribed} />} />
-                <Route path="/monitor/methodology" element={<MonitorMethodology />} />
-                <Route path="/monitor/report" element={<MonitorReport user={user} isSubscribed={isSubscribed} />} />
+                <Route path="/monitor" element={effectiveIsAdmin ? <ConstraintMonitor user={user} isSubscribed={isSubscribed} /> : <Navigate to="/" replace />} />
+                <Route path="/monitor/methodology" element={effectiveIsAdmin ? <MonitorMethodology /> : <Navigate to="/" replace />} />
+                <Route path="/monitor/report" element={effectiveIsAdmin ? <MonitorReport user={user} isSubscribed={isSubscribed} /> : <Navigate to="/" replace />} />
                 <Route path="/buildout-tracker" element={<BuildoutTrackerHub />} />
                 <Route path="/evidence/:sectorSlug" element={<EvidenceSectorPage />} />
                 <Route path="/market-tracker" element={effectiveIsAdmin ? <MarketTrackerHub /> : <Navigate to="/" replace />} />
@@ -980,7 +982,7 @@ export default function App() {
                 <Route path="/signup" element={<Signup />} />
                 <Route path="/login" element={<Login />} />
                 <Route path="/intelligence" element={<IntelligenceArchive />} />
-                <Route path="/sitemap" element={<Sitemap user={user} isAdmin={effectiveIsAdmin} isSubscribed={isSubscribed} />} />
+                <Route path="/sitemap" element={effectiveIsAdmin ? <Sitemap user={user} isAdmin={effectiveIsAdmin} isSubscribed={isSubscribed} /> : <Navigate to="/" replace />} />
                 <Route path="/admin" element={isAdmin ? <AdminDashboard /> : <Home />} />
                 <Route path="/admin/navigator" element={isAdmin ? <Navigator /> : <Home />} />
                 <Route path="/admin/map-projects" element={isAdmin ? <AdminMapProjects /> : <Home />} />
