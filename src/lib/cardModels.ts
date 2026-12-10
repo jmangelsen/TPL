@@ -7,6 +7,7 @@
 import type { InspectedFeature, CardRow, CardListItem, CardSection } from '../components/map/InfoCard';
 import { TX_BAND_DEFS, PLANT_TECH_COLORS } from './gridTheme';
 import { fmtMW } from './gridGraph';
+import { dataCenterCard } from './dcProfile';
 
 const clean = (v: any): string | null => {
   if (v === null || v === undefined) return null;
@@ -105,27 +106,7 @@ export function buildPlantCard(p: any, base: Base, nearby: any[] = []): Inspecte
 }
 
 export function buildDataCenterCard(p: any, base: Base): InspectedFeature {
-  const mw = Number(p.capacity_mw ?? p.powerDrawMW) || 0;
-  const status = clean(p.status);
-  const srcs: { label: string; href?: string }[] = [];
-  try {
-    const s = typeof p.sources === 'string' ? JSON.parse(p.sources) : p.sources;
-    if (Array.isArray(s)) s.slice(0, 2).forEach((x: any) => srcs.push({ label: x.label || 'Source', href: x.url && x.url !== '#' ? x.url : undefined }));
-  } catch { /* ignore */ }
-  if (!srcs.length) srcs.push({ label: 'TPL research' });
-  return {
-    kind: 'dataCenter', id: String(p.slug || p.id || p.name), title: p.name || 'Data center', metrics: [], ...base, properties: p,
-    accent: '#7DF3FF', headline: mw ? fmtMW(mw) : undefined,
-    tag: { label: p.type || (p.ai_focused === true || p.ai_focused === 'true' ? 'AI campus' : 'Data center'), color: '#7DF3FF' },
-    rows: [
-      { label: 'Operator', value: clean(p.operator) },
-      { label: 'Status', value: status ? status.replace(/_/g, ' ') : null },
-      { label: 'Location', value: [clean(p.city), clean(p.state)].filter(Boolean).join(', ') || null },
-      { label: 'Investment', value: p.investment_usd ? `$${(Number(p.investment_usd) / 1e9).toFixed(1)}B` : null },
-      { label: 'Community deal', value: clean(p.cba_status) ? String(p.cba_status).replace(/_/g, ' ') : null },
-    ],
-    badges: srcs, explainer: EXPLAIN.dataCenter,
-  };
+  return dataCenterCard(p || {}, base);
 }
 
 export interface WaterEnrich {

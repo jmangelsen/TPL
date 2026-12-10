@@ -8,6 +8,7 @@ import React from 'react';
 import { Seo } from '../Seo';
 import { LeftNavRail } from './LeftNavRail';
 import { InfrastructureMap } from './InfrastructureMap';
+import './tplChrome.css';
 
 export function MapLayoutShell({ children }: { children?: React.ReactNode }) {
   return (

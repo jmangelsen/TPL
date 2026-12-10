@@ -12,12 +12,15 @@ import { clearAddressPin, dropAddressPin } from './search/addressPin';
 import { TX_BAND_DEFS, PLANT_COLOR_EXPR, plantRadius, restyleBasemap } from '../../lib/gridTheme';
 import { WATER_SOURCES, WATER_LAYERS, WATER_LAYER_IDS } from '../../lib/waterLayerConfig';
 import { buildPlantCard, buildSubstationCard, buildTransmissionCard, buildDataCenterCard, inspectWater } from '../../lib/cardModels';
+import { enrichDataCenterCard } from '../../lib/dcProfile';
 import { useGridRouting } from './useGridRouting';
 import { tryInspectLive } from './live/inspectLive';
 import { useLiveMapLayers } from './live/useLiveMapLayers';
 import { loadGridGraph, tiesForPlant } from '../../lib/gridGraph';
 import { OutageBanner } from './outage-banner/OutageBanner';
 import { openOutageLinePopup, OUTAGE_LINE_LAYER_IDS, registerOutageLineLayers } from './outage-banner/outageLineLayers';
+import { BasemapToggle } from './basemap/BasemapToggle';
+import { readBasemap, syncImagery, USGS_IMAGERY_SOURCE, writeBasemap, type BasemapMode } from './basemap/imagery';
 import { TerrainReadout, TerrainToggle } from './terrain/TerrainControl';
 import { TERRAIN_SOURCE_ID } from '../../lib/terrain/dem';
 import { readHillshade, syncHillshade, writeHillshade } from '../../lib/terrain/hillshade';
@@ -56,7 +59,9 @@ export const InfrastructureMap = () => {
     | null
   >(null);
   const waterReq = useRef(0);
+  const dcReq = useRef(0);
   const [layersAdded, setLayersAdded] = useState(false);
+  const [basemap, setBasemap] = useState<BasemapMode>(readBasemap);
   const [hillshade, setHillshade] = useState(readHillshade);
   const [mapError, setMapError] = useState<string | null>(null);
   const [mapSize, setMapSize] = useState({ width: 0, height: 0 });
@@ -188,7 +193,7 @@ const txColorExpr = (): ExpressionSpecification => [
 
     map.on('error', (event: any) => {
       // Ocean/empty tiles of the static power tileset don't exist; the dev server answers with HTML. Not fatal.
-      if (event?.sourceId === 'tpl-power-tiles' || event?.sourceId === TERRAIN_SOURCE_ID || String(event?.error?.message || '').includes('/tiles/power/')) return;
+      if (event?.sourceId === 'tpl-power-tiles' || event?.sourceId === USGS_IMAGERY_SOURCE || event?.sourceId === TERRAIN_SOURCE_ID || String(event?.error?.message || '').includes('/tiles/power/')) return;
       const message = event.error?.message || 'Basemap failed to load';
       setMapError(message);
     });
@@ -205,12 +210,14 @@ const txColorExpr = (): ExpressionSpecification => [
 
 
 
-      // Plants, data centers, and substations first. A live feature wins a click that
-      // also hits the plant-attached line highlight (#9/#10). The outage-banner line
-      // tooltip is next, then ordinary transmission lines, then any other live feature, then water.
+      // Plants, data centers, and substations first. Diamonds use a wider pad so a tap lands on the pin.
+      // A live feature wins a click that also hits the plant-attached line highlight.
+      // The outage-banner line tooltip is next, then ordinary transmission lines, then any other live feature, then water.
       map.on('click', (e) => {
-        const order: [string[], InspectedKind][] = [
-          [['plants-fill', 'plants-labels'], 'plant'], [['data-centers-fill'], 'dataCenter'], [['substations-fill'], 'substation'],
+        const order: [string[], InspectedKind, number][] = [
+          [['plants-fill', 'plants-labels'], 'plant', 4],
+          [['data-centers-fill', 'data-centers-halo'], 'dataCenter', 18],
+          [['substations-fill'], 'substation', 4],
         ];
         const pad = 4;
         const box: [[number, number], [number, number]] = [[e.point.x - pad, e.point.y - pad], [e.point.x + pad, e.point.y + pad]];
@@ -220,12 +227,27 @@ const txColorExpr = (): ExpressionSpecification => [
           setSelection(kind === 'transmission' || kind === 'substation' || kind === 'plant'
             ? { type: kind, props: f.properties, lngLat }
             : null);
-          setInspected(buildInspectedFromFeature(kind, f, map, true, e.lngLat));
+          const card = buildInspectedFromFeature(kind, f, map, true, e.lngLat);
+          setInspected(card);
+          if (kind === 'dataCenter') {
+            const token = ++dcReq.current;
+            enrichDataCenterCard(f.properties || {}, { lngLat: card.lngLat, screenPoint: card.screenPoint, pinned: true }).then(next => {
+              if (token !== dcReq.current) return;
+              setInspected(prev => prev && prev.pinned && prev.kind === 'dataCenter' && prev.id === next.id
+                ? { ...next, screenPoint: prev.screenPoint }
+                : prev);
+            });
+          } else {
+            dcReq.current++;
+          }
         };
-        for (const [ids, kind] of order) {
+        for (const [ids, kind, hitPad] of order) {
           const layers = ids.filter(id => map.getLayer(id) && map.getLayoutProperty(id, 'visibility') !== 'none');
           if (!layers.length) continue;
-          const fs = map.queryRenderedFeatures(box, { layers });
+          const hitBox: [[number, number], [number, number]] = hitPad === pad
+            ? box
+            : [[e.point.x - hitPad, e.point.y - hitPad], [e.point.x + hitPad, e.point.y + hitPad]];
+          const fs = map.queryRenderedFeatures(hitBox, { layers });
           if (!fs.length) continue;
           take(kind, fs[0]);
           return;
@@ -235,12 +257,16 @@ const txColorExpr = (): ExpressionSpecification => [
           const liveOverHighlight = tryInspectLive(map, e);
           if (liveOverHighlight) {
             waterReq.current++;
+            dcReq.current++;
             setSelection(null);
             setInspected(liveOverHighlight);
             return;
           }
         }
-        if (openOutageLinePopup(map, e)) return;
+        if (openOutageLinePopup(map, e)) {
+          dcReq.current++;
+          return;
+        }
         const txIds = TX_BAND_DEFS.map(b => `tx-${b.id}`).filter(id => map.getLayer(id) && map.getLayoutProperty(id, 'visibility') !== 'none');
         if (txIds.length) {
           const txHits = map.queryRenderedFeatures(box, { layers: txIds });
@@ -252,20 +278,25 @@ const txColorExpr = (): ExpressionSpecification => [
         const liveHit = tryInspectLive(map, e);
         if (liveHit) {
           waterReq.current++;
+          dcReq.current++;
           setSelection(null);
           setInspected(liveHit);
           return;
         }
+        const waterPad = 4;
+        const waterBox: [[number, number], [number, number]] = [[e.point.x - waterPad, e.point.y - waterPad], [e.point.x + waterPad, e.point.y + waterPad]];
         const waterIds = ['water-lakes-fill', 'water-rivers-hit'].filter(id => map.getLayer(id) && map.getLayoutProperty(id, 'visibility') !== 'none');
         if (waterIds.length) {
-          const waterHits = map.queryRenderedFeatures(box, { layers: waterIds });
+          const waterHits = map.queryRenderedFeatures(waterBox, { layers: waterIds });
           if (waterHits.length) {
+            dcReq.current++;
             setSelection(null);
             inspectWater(map, waterHits[0], e.lngLat, setInspected, waterReq);
             return;
           }
         }
         waterReq.current++;
+        dcReq.current++;
         setInspected(null);
         setSelection(null);
       });
@@ -962,9 +993,16 @@ const txColorExpr = (): ExpressionSpecification => [
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !layersAdded) return;
+    writeBasemap(basemap);
+    syncImagery(map, basemap === 'satellite');
+  }, [basemap, layersAdded]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !layersAdded) return;
     writeHillshade(hillshade);
     syncHillshade(map, hillshade);
-  }, [hillshade, layersAdded]);
+  }, [hillshade, basemap, layersAdded]);
 
   useEffect(() => {
     const map = mapRef.current;
@@ -1034,6 +1072,7 @@ const txColorExpr = (): ExpressionSpecification => [
         </div>
       )}
       <OutageBanner mapRef={mapRef} mapReady={mapLoaded && layersAdded} />
+      <BasemapToggle mode={basemap} onChange={setBasemap} />
       <TerrainToggle on={hillshade} onChange={setHillshade} />
       <TerrainReadout mapRef={mapRef} enabled={hillshade && mapLoaded} />
       <FilterPanel

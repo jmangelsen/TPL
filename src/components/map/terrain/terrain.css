@@ -1,7 +1,8 @@
 .tpl-terrain-toggle {
   position: absolute;
   top: 12px;
-  right: 12px;
+  /* Sit left of the Map / Satellite pill, which owns the top-right corner. */
+  right: 156px;
   z-index: 40;
   display: flex;
   pointer-events: auto;
@@ -52,8 +53,11 @@
 @media (max-width: 767px) {
   .tpl-terrain-toggle,
   .tpl-map-root:has(.tpl-outage-banner) .tpl-terrain-toggle {
-    top: 12px;
+    top: 52px;
     right: 10px;
+  }
+  .tpl-map-root:has(.tpl-outage-banner) .tpl-terrain-toggle {
+    top: 112px;
   }
   .tpl-terrain-toggle button {
     height: 28px;
@@ -62,11 +66,14 @@
   }
   .tpl-terrain-readout,
   .tpl-map-root:has(.tpl-legend-sidebar.is-collapsed) .tpl-terrain-readout {
-    top: 48px;
+    top: 88px;
     right: 10px;
     bottom: auto;
     left: auto;
     width: max-content;
     max-width: calc(100% - 24px);
+  }
+  .tpl-map-root:has(.tpl-outage-banner) .tpl-terrain-readout {
+    top: 148px;
   }
 }
