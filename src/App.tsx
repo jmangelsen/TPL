@@ -31,7 +31,6 @@ import {
 import { TopoTile } from './components/ui/TopoTile';
 import { Routes, Route, Link, useNavigate, useLocation, Navigate } from 'react-router-dom';
 import { Glossary } from './components/Glossary';
-import { LandingPage } from './components/LandingPage';
 import { FlagshipArticle } from './components/FlagshipArticle';
 import { OperatorReports } from './components/OperatorReports';
 import { SubscribePage } from './pages/SubscribePage';
@@ -44,6 +43,11 @@ import { IntelligenceArchive } from './components/IntelligenceArchive';
 import { ConstraintMonitor } from './components/ConstraintMonitor';
 import { MonitorMethodology } from './pages/MonitorMethodology';
 import { Methodology } from './pages/Methodology';
+import { Funding } from './pages/Funding';
+import { Corrections } from './pages/Corrections';
+import { Pricing } from './pages/Pricing';
+import { Privacy } from './pages/Privacy';
+import { Terms } from './pages/Terms';
 import { MonitorReport } from './pages/MonitorReport';
 import { auth, db, signInWithGoogle } from './firebase';
 import { doc, getDoc } from 'firebase/firestore';
@@ -90,7 +94,6 @@ import { LaborOutlook } from './pages/outlook/LaborOutlook';
 import { ConstraintDetail } from './pages/constraints/ConstraintDetail';
 import { ConstraintMonitorChild } from './pages/constraints/ConstraintMonitorChild';
 
-import { LiveIntelligencePanel } from './components/LiveIntelligencePanel';
 import { Sitemap } from './pages/Sitemap';
 
 const Navbar = ({ isAdmin, user }: { isAdmin: boolean, user: any }) => {
@@ -130,26 +133,12 @@ const Navbar = ({ isAdmin, user }: { isAdmin: boolean, user: any }) => {
   };
 
   const navLinks = [
-    { name: 'Research', path: '/article' },
     { name: 'Map', path: '/map' },
-    { 
-      name: 'The Ground Truth', 
-      dropdown: [
-        { name: 'Overview', path: '/ground-truth' },
-        { name: 'Interactive Map', path: '/ground-truth/map' },
-        { name: 'Water Stress', path: '/ground-truth/water-stress' },
-        { name: 'Request Brief', path: '/ground-truth/request-brief' },
-      ]
-    },
-    { 
-      name: 'Operators', 
-      dropdown: [
-        { name: 'Constraint Atlas', path: '/constraint-atlas' },
-        { name: 'Monitor', path: '/monitor' },
-        { name: 'Reports', path: '/reports' },
-      ]
-    },
-    { name: 'Info', path: '/about' },
+    { name: 'Water', path: '/ground-truth/water-stress' },
+    { name: 'Research', path: '/article' },
+    { name: 'Methodology', path: '/methodology' },
+    { name: 'Pricing', path: '/pricing' },
+    { name: 'About', path: '/about' },
   ];
 
   const isDarkNavPage = true;
@@ -175,7 +164,7 @@ const Navbar = ({ isAdmin, user }: { isAdmin: boolean, user: any }) => {
         </Link>
 
         {/* Center Navigation: Desktop */}
-        <div className="hidden md:flex items-center gap-14">
+        <div className="hidden md:flex flex-wrap items-center justify-center gap-x-5 gap-y-1">
           {navLinks.map((link) => {
             const isActive = link.dropdown 
               ? (link.name === 'The Ground Truth' 
@@ -257,7 +246,7 @@ const Navbar = ({ isAdmin, user }: { isAdmin: boolean, user: any }) => {
               <Link 
                 key={link.name}
                 to={link.path}
-                className={`text-[11px] font-bold uppercase tracking-[0.3em] transition-all duration-300 relative group ${
+                className={`inline-flex items-center min-h-11 text-[11px] font-bold uppercase tracking-[0.18em] transition-all duration-300 relative group ${
                   currentPath === link.path 
                     ? 'text-white' 
                     : 'text-white/70 hover:text-white'
@@ -409,7 +398,7 @@ const Navbar = ({ isAdmin, user }: { isAdmin: boolean, user: any }) => {
                   key={link.name}
                   to={link.path}
                   onClick={() => setIsOpen(false)} 
-                  className={`text-sm font-bold uppercase tracking-[0.2em] py-2 border-b border-white/10 ${
+                  className={`inline-flex items-center min-h-11 text-sm font-bold uppercase tracking-[0.2em] border-b border-white/10 ${
                     currentPath === link.path ? 'text-white' : 'text-white/70'
                   }`}
                 >
@@ -471,30 +460,57 @@ const Navbar = ({ isAdmin, user }: { isAdmin: boolean, user: any }) => {
 };
 
 const Home = () => {
-  const navigate = useNavigate();
   return (
     <>
-      <LandingPage />
-      
-      <LiveIntelligencePanel embedReady={false} />
-      
-      {/* MAP TEASER */}
-      <section className="py-16 md:py-24 px-6 bg-[#0F0C08] border-b border-tpl-ink/10">
-        <div className="max-w-7xl mx-auto grid grid-cols-1 md:grid-cols-2 gap-12 items-center">
-          <div className="aspect-[16/10] bg-tpl-ink border border-tpl-ink/20 flex items-center justify-center relative overflow-hidden">
-            <div className="absolute inset-0 opacity-20">
-              <div className="w-full h-full" style={{ backgroundImage: 'radial-gradient(circle, #C49A52 1px, transparent 1px)', backgroundSize: '40px 40px' }} />
-            </div>
-            <span className="text-tpl-steel text-[10px] uppercase tracking-widest">Map Preview</span>
-          </div>
-          <div className="space-y-6">
-            <span className="text-[10px] font-bold uppercase tracking-[0.3em] text-[var(--gt-accent)]">INFRASTRUCTURE MAP</span>
-            <h2 className="text-3xl md:text-4xl font-bold tracking-tight text-white">The grid, the data centers, and the gaps between them.</h2>
-            <p className="text-white/70 leading-relaxed">Every transmission line, substation, power plant, and proposed AI campus — mapped against TPL's constraint intelligence. Built on public grid data from EIA and HIFLD.</p>
-            <Link to="/map" className="inline-block px-8 py-4 bg-white text-black font-bold uppercase tracking-widest text-xs hover:bg-white/90 transition-colors">
-              OPEN MAP →
+      <section className="bg-[#0f1a24] text-white px-6 pt-10 pb-16 md:pt-16 md:pb-24">
+        <div className="max-w-6xl mx-auto grid grid-cols-1 lg:grid-cols-2 gap-10 items-center">
+          <div>
+            <h1 className="text-4xl sm:text-5xl md:text-6xl font-bold tracking-tight leading-[1.05] mb-5">
+              See the grid before the site is chosen.
+            </h1>
+            <p className="text-lg md:text-xl text-slate-200 leading-relaxed mb-8 max-w-xl">
+              The physical constraints behind every data center: power, water, land
+            </p>
+            <Link
+              to="/map"
+              className="inline-flex items-center justify-center min-h-11 px-6 bg-white text-black text-sm font-bold hover:bg-slate-100"
+            >
+              Explore the grid map
             </Link>
           </div>
+          <Link to="/map" className="block focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-white" aria-label="Explore the grid map">
+            <div className="aspect-[16/10] bg-[#0b1218] border border-white/15 relative overflow-hidden">
+              <svg viewBox="0 0 640 400" className="w-full h-full" role="img" aria-label="Preview of the dark grid map with plants, lines, and substations">
+                <rect width="640" height="400" fill="#0b1218" />
+                <g fill="none" stroke="#243140" strokeWidth="1">
+                  <path d="M40 80 H600 M40 160 H600 M40 240 H600 M40 320 H600" />
+                  <path d="M80 30 V370 M200 30 V370 M320 30 V370 M440 30 V370 M560 30 V370" />
+                </g>
+                <g fill="none" stroke="#6ea8c9" strokeWidth="1.6" opacity="0.9">
+                  <path d="M90 250 C160 220, 210 180, 280 190 S390 230, 470 170 S560 140, 590 120" />
+                  <path d="M120 300 C200 280, 260 260, 330 270 S430 300, 520 250" />
+                  <path d="M150 140 C220 150, 250 190, 300 200 S390 150, 450 160" />
+                </g>
+                <g fill="#d6a84a">
+                  <circle cx="180" cy="210" r="4" />
+                  <circle cx="250" cy="188" r="3.5" />
+                  <circle cx="310" cy="230" r="4" />
+                  <circle cx="390" cy="176" r="3.5" />
+                  <circle cx="470" cy="168" r="4" />
+                  <circle cx="220" cy="280" r="3" />
+                  <circle cx="360" cy="268" r="3.5" />
+                  <circle cx="510" cy="240" r="3" />
+                </g>
+                <g fill="#7eb6d6">
+                  <circle cx="200" cy="200" r="2" />
+                  <circle cx="280" cy="196" r="2" />
+                  <circle cx="340" cy="250" r="2" />
+                  <circle cx="430" cy="200" r="2" />
+                  <circle cx="540" cy="150" r="2" />
+                </g>
+              </svg>
+            </div>
+          </Link>
         </div>
       </section>
       
@@ -511,7 +527,7 @@ const Home = () => {
               total={9}
               icon={Droplets}
               title="Hydrological Load"
-              description="Analyzing the 5 million gallon daily evaporation rate of hyperscale cooling loops."
+              description="How cooling demand draws on local water systems."
             />
             <TopoTile 
               index={1}
@@ -758,9 +774,9 @@ const Contact = () => (
         Need enterprise access or data integrations? Contact us to discuss an organization-wide plan.
       </p>
       <div className="mt-8 flex items-center justify-center gap-6 text-tpl-steel">
-        <a href="mailto:Research@aiphysicallayer.com" className="flex items-center gap-2 text-sm hover:text-tpl-ink transition-colors">
+        <a href="mailto:Research@aiphysicallayer.net" className="inline-flex items-center justify-center gap-2 min-h-11 text-sm hover:text-tpl-ink transition-colors">
           <Mail size={16} />
-          Research@aiphysicallayer.com
+          Research@aiphysicallayer.net
         </a>
       </div>
     </div>
@@ -944,6 +960,11 @@ export default function App() {
                 <Route path="/constraint-map/texas/:categorySlug" element={<Navigate to="/markets/texas" replace />} />
                 <Route path="/about" element={<About />} />
                 <Route path="/methodology" element={<Methodology />} />
+                <Route path="/pricing" element={<Pricing />} />
+                <Route path="/corrections" element={<Corrections />} />
+                <Route path="/funding" element={<Funding />} />
+                <Route path="/privacy" element={<Privacy />} />
+                <Route path="/terms" element={<Terms />} />
                 <Route path="/ground-truth/methodology" element={<Navigate to="/methodology" replace />} />
                 <Route path="/contact" element={<Contact />} />
                 <Route path="/subscribe" element={<SubscribePage />} />
@@ -1007,72 +1028,21 @@ export default function App() {
                   </div>
                 </div>
                 
-                <div className="flex flex-wrap justify-center gap-8 text-xs font-bold uppercase tracking-widest text-white/70">
-                  <Link 
-                    to="/about"
-                    className="transition-colors cursor-pointer hover:text-white"
-                  >
-                    About
-                  </Link>
-                  <Link 
-                    to="/article"
-                    className="transition-colors cursor-pointer hover:text-white"
-                  >
-                    Articles
-                  </Link>
-                  <Link 
-                    to="/reports"
-                    className="transition-colors cursor-pointer hover:text-white"
-                  >
-                    Reports
-                  </Link>
-                  <Link 
-                    to="/constraint-atlas"
-                    className="transition-colors cursor-pointer hover:text-white"
-                  >
-                    Constraint Atlas
-                  </Link>
-                  <button 
-                    onClick={() => setIsGlossaryOpen(true)} 
-                    className="transition-colors cursor-pointer hover:text-white"
-                  >
-                    Glossary
-                  </button>
-                  <Link 
-                    to="/contact"
-                    className="transition-colors cursor-pointer flex items-center gap-2 hover:text-white"
-                  >
-                    Contact
-                  </Link>
-                  <Link 
-                    to="/sitemap"
-                    className="transition-colors cursor-pointer hover:text-white"
-                  >
-                    Sitemap
-                  </Link>
-                  <Link 
-                    to="/methodology"
-                    className="transition-colors cursor-pointer hover:text-white"
-                  >
-                    Methodology
-                  </Link>
-                  <Link 
-                    to="/corrections"
-                    className="transition-colors cursor-pointer hover:text-white"
-                  >
-                    Corrections
-                  </Link>
-                  <Link 
-                    to="/funding"
-                    className="transition-colors cursor-pointer hover:text-white"
-                  >
-                    Funding
-                  </Link>
+                <div className="flex flex-wrap justify-center gap-x-6 gap-y-1 text-xs font-bold uppercase tracking-widest text-slate-200">
+                  {[
+                    ['/methodology', 'Methodology'],
+                    ['/corrections', 'Corrections'],
+                    ['/funding', 'Funding'],
+                    ['/contact', 'Contact'],
+                    ['/privacy', 'Privacy'],
+                    ['/terms', 'Terms'],
+                  ].map(([path, label]) => (
+                    <Link key={path} to={path} className="inline-flex items-center min-h-11 hover:text-white">
+                      {label}
+                    </Link>
+                  ))}
                   {isAdmin && location.pathname !== '/admin' ? (
-                    <Link 
-                      to="/admin"
-                      className="transition-colors cursor-pointer hover:text-white"
-                    >
+                    <Link to="/admin" className="inline-flex items-center min-h-11 hover:text-white">
                       Dashboard
                     </Link>
                   ) : null}
