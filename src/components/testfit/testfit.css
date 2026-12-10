@@ -113,7 +113,7 @@
 
 .tf-map { position: absolute; inset: 0; }
 .tf-map-canvas { position: absolute; inset: 0; }
-.tf-probe { position: fixed; left: -4000px; top: 0; width: 720px; height: 720px; pointer-events: none; }
+.tf-probe { position: fixed; left: -4000px; top: 0; width: 1280px; height: 1280px; pointer-events: none; }
 .tf-map-error {
   position: absolute;
   left: 16px;
