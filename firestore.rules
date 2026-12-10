@@ -71,6 +71,44 @@ service cloud.firestore {
              data.createdAt is string;
     }
 
+    function isValidTestFitSpec(spec) {
+      return spec is map &&
+             spec.keys().hasAll(['itMw', 'pue', 'acres', 'redundancy']) &&
+             spec.keys().hasOnly(['itMw', 'pue', 'acres', 'redundancy', 'airCooled', 'waterGalPerDay', 'label', 'presetId']) &&
+             spec.itMw is number && spec.itMw > 0 && spec.itMw <= 5000 &&
+             spec.pue is number && spec.pue >= 1 && spec.pue <= 3 &&
+             spec.acres is number && spec.acres > 0 && spec.acres <= 5000 &&
+             spec.redundancy in ['N', 'N+1', '2N'] &&
+             (!('airCooled' in spec) || spec.airCooled is bool) &&
+             (!('waterGalPerDay' in spec) || (spec.waterGalPerDay is number && spec.waterGalPerDay >= 0 && spec.waterGalPerDay <= 100000000)) &&
+             (!('label' in spec) || (spec.label is string && spec.label.size() > 0 && spec.label.size() < 120)) &&
+             (!('presetId' in spec) || (spec.presetId is string && spec.presetId.size() < 40));
+    }
+
+    // Schema for testfit_sites. The rules that call this are not deployed by this change.
+    function isValidTestFitSite(data) {
+      return data.keys().hasAll(['uid', 'email', 'createdAt', 'title', 'spec', 'center']) &&
+             data.keys().hasOnly(['uid', 'email', 'createdAt', 'title', 'spec', 'center', 'rotationDeg', 'report']) &&
+             data.uid is string &&
+             data.uid == request.auth.uid &&
+             request.auth.token.email is string &&
+             data.email is string &&
+             data.email.size() < 320 &&
+             data.email == request.auth.token.email.lower() &&
+             data.createdAt is string &&
+             isValidDateString(data.createdAt) &&
+             data.title is string &&
+             data.title.size() > 0 &&
+             data.title.size() < 200 &&
+             isValidTestFitSpec(data.spec) &&
+             data.center is list &&
+             data.center.size() == 2 &&
+             data.center[0] is number && data.center[0] >= -180 && data.center[0] <= 180 &&
+             data.center[1] is number && data.center[1] >= -90 && data.center[1] <= 90 &&
+             (!('rotationDeg' in data) || (data.rotationDeg is number && data.rotationDeg >= -360 && data.rotationDeg <= 360)) &&
+             (!('report' in data) || data.report is map);
+    }
+
     // ===============================================================
     // Rules
     // ===============================================================
@@ -138,6 +176,17 @@ service cloud.firestore {
       allow read: if true;
       // Only admins can modify sector spend
       allow write: if isAdmin();
+    }
+
+    // NOT DEPLOYED. These rules are in the repo for review only.
+    // Do not deploy them from this change.
+    // testfit_sites is admin-only and create-only: an admin may read or create a
+    // placement, and cannot update or delete it. The uid and email have to match
+    // the token. VITE_ADMIN_EMAILS is not a rule input.
+    match /testfit_sites/{siteId} {
+      allow read: if isAdmin();
+      allow create: if isAdmin() && isValidTestFitSite(request.resource.data);
+      allow update, delete: if false;
     }
   }
 }

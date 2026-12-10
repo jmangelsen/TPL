@@ -10,6 +10,7 @@ import admin from "firebase-admin";
 import { getFirestore as getAdminFirestore } from "firebase-admin/firestore";
 import cors from "cors";
 import { geocodeRouter } from "./server/geocode/router.ts";
+import { testFitRouter } from "./server/testfit/adminGate.ts";
 import crypto from "crypto";
 import firebaseConfig from "./firebase-applet-config.json" with { type: "json" };
 import { mountLiveFeeds } from "./server/live/index.ts";
@@ -150,6 +151,8 @@ export function createApiApp() {
 
   // API Routes
   app.use("/api/geocode", geocodeRouter());
+  // Future test-fit handlers live on this router. The Admin SDK check runs first.
+  app.use("/api/testfit", testFitRouter(firebaseConfig.firestoreDatabaseId));
 
   app.post("/api/subscribe", async (req, res) => {
     const { email } = req.body;
