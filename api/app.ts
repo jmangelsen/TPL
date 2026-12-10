@@ -3,6 +3,7 @@ import cors from "cors";
 import { initializeApp } from "firebase/app";
 import { collection, doc, getFirestore, setDoc } from "firebase/firestore";
 import firebaseConfig from "../firebase-applet-config.json" with { type: "json" };
+import { subscriberFields } from "../server/subscriberFields.ts";
 
 const firebaseApp = initializeApp(firebaseConfig);
 const db = getFirestore(firebaseApp, firebaseConfig.firestoreDatabaseId);
@@ -23,10 +24,7 @@ app.post("/api/subscribe", async (req, res) => {
   }
 
   try {
-    await setDoc(doc(db, "subscribers", email), {
-      email,
-      date: new Date().toISOString(),
-    });
+    await setDoc(doc(db, "subscribers", email), subscriberFields(req.body));
     res.status(200).json({ message: "Subscription successful" });
   } catch (error) {
     console.error("Error adding subscriber to Firestore:", error);

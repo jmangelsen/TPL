@@ -444,6 +444,7 @@ export const GroundTruthMap = () => {
         </div>
       )}
       <SearchBar onSelect={() => {}} />
+      {routing.backControl}
       <GroundTruthMapPanel layers={layers} setLayers={setLayers} filters={filters} setFilters={setFilters} />
       {selection && (
         <GroundTruthInfoPanel selection={selection} onClose={() => setSelection(null)} />

@@ -13,6 +13,7 @@ import { geocodeRouter } from "./server/geocode/router.ts";
 import crypto from "crypto";
 import firebaseConfig from "./firebase-applet-config.json" with { type: "json" };
 import { mountLiveFeeds } from "./server/live/index.ts";
+import { subscriberFields } from "./server/subscriberFields.ts";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -160,10 +161,7 @@ export function createApiApp() {
     try {
       // Use email as document ID to avoid needing to read (which is restricted)
       const subscriberDoc = doc(db, "subscribers", email);
-      await setDoc(subscriberDoc, { 
-        email, 
-        date: new Date().toISOString() 
-      });
+      await setDoc(subscriberDoc, subscriberFields(req.body));
       
       console.log(`New subscriber added to Firestore: ${email}`);
       res.status(200).json({ message: "Subscription successful" });

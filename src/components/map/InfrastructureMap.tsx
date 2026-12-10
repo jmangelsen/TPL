@@ -16,6 +16,8 @@ import { useGridRouting } from './useGridRouting';
 import { tryInspectLive } from './live/inspectLive';
 import { useLiveMapLayers } from './live/useLiveMapLayers';
 import { loadGridGraph, tiesForPlant } from '../../lib/gridGraph';
+import { OutageBanner } from './outage-banner/OutageBanner';
+import { openOutageLinePopup, OUTAGE_LINE_LAYER_IDS, registerOutageLineLayers } from './outage-banner/outageLineLayers';
 
 const mapboxgl = maplibregl;
 
@@ -199,27 +201,49 @@ const txColorExpr = (): ExpressionSpecification => [
 
 
 
-      // One click handler, priority plants > data centers > substations > lines > live feeds > water (4 px tolerance for thin lines)
+      // Plants, data centers, and substations first. A live feature wins a click that
+      // also hits the plant-attached line highlight (#9/#10). The outage-banner line
+      // tooltip is next, then ordinary transmission lines, then any other live feature, then water.
       map.on('click', (e) => {
         const order: [string[], InspectedKind][] = [
           [['plants-fill', 'plants-labels'], 'plant'], [['data-centers-fill'], 'dataCenter'], [['substations-fill'], 'substation'],
-          [TX_BAND_DEFS.map(b => `tx-${b.id}`), 'transmission'],
         ];
         const pad = 4;
         const box: [[number, number], [number, number]] = [[e.point.x - pad, e.point.y - pad], [e.point.x + pad, e.point.y + pad]];
-        for (const [ids, kind] of order) {
-          const layers = ids.filter(id => map.getLayer(id) && map.getLayoutProperty(id, 'visibility') !== 'none');
-          if (!layers.length) continue;
-          const fs = map.queryRenderedFeatures(box, { layers });
-          if (!fs.length) continue;
-          const f = fs[0];
+        const take = (kind: InspectedKind, f: GeoJSONFeature) => {
           waterReq.current++;
           const lngLat: [number, number] = f.geometry.type === 'Point' ? (f.geometry as any).coordinates : [e.lngLat.lng, e.lngLat.lat];
           setSelection(kind === 'transmission' || kind === 'substation' || kind === 'plant'
             ? { type: kind, props: f.properties, lngLat }
             : null);
           setInspected(buildInspectedFromFeature(kind, f, map, true, e.lngLat));
+        };
+        for (const [ids, kind] of order) {
+          const layers = ids.filter(id => map.getLayer(id) && map.getLayoutProperty(id, 'visibility') !== 'none');
+          if (!layers.length) continue;
+          const fs = map.queryRenderedFeatures(box, { layers });
+          if (!fs.length) continue;
+          take(kind, fs[0]);
           return;
+        }
+        const highlightIds = ['tx-highlighted', 'tx-highlighted-glow'].filter(id => map.getLayer(id) && map.getLayoutProperty(id, 'visibility') !== 'none');
+        if (highlightIds.length && map.queryRenderedFeatures(box, { layers: highlightIds }).length) {
+          const liveOverHighlight = tryInspectLive(map, e);
+          if (liveOverHighlight) {
+            waterReq.current++;
+            setSelection(null);
+            setInspected(liveOverHighlight);
+            return;
+          }
+        }
+        if (openOutageLinePopup(map, e)) return;
+        const txIds = TX_BAND_DEFS.map(b => `tx-${b.id}`).filter(id => map.getLayer(id) && map.getLayoutProperty(id, 'visibility') !== 'none');
+        if (txIds.length) {
+          const txHits = map.queryRenderedFeatures(box, { layers: txIds });
+          if (txHits.length) {
+            take('transmission', txHits[0]);
+            return;
+          }
         }
         const liveHit = tryInspectLive(map, e);
         if (liveHit) {
@@ -474,6 +498,7 @@ const txColorExpr = (): ExpressionSpecification => [
       'plants-fill',
       'tx-highlighted-glow',       // NEW — glow halo underneath
       'tx-highlighted',             // core line on top of glow
+      ...OUTAGE_LINE_LAYER_IDS,   // event lines above the normal transmission paint
       'substations-highlighted',  // NEW — topmost
       'plants-labels'
     ];
@@ -926,6 +951,7 @@ const txColorExpr = (): ExpressionSpecification => [
     if (mapData.plants && mapData.transmission && mapData.substations && mapData.dataCenters) {
       setLayersAdded(true);
     }
+    registerOutageLineLayers(map);
     enforceLayerOrder(map);
   }, [mapData, mapLoaded]);
 
@@ -989,13 +1015,14 @@ const txColorExpr = (): ExpressionSpecification => [
   const livePanel = useLiveMapLayers(mapRef, mapLoaded);
 
   return (
-    <div style={{ position: 'fixed', inset: 0 }}>
+    <div className="tpl-map-root" style={{ position: 'fixed', inset: 0 }}>
       <div ref={mapContainer} style={{ width: '100%', height: '100%' }} />
       {mapError && (
         <div style={{ position: 'absolute', right: 16, bottom: 16, zIndex: 60, maxWidth: 420, padding: '10px 12px', background: '#1a1212', color: '#f3d2d2', border: '1px solid #5c2a2a', borderRadius: 8, fontSize: 13 }}>
           Map unavailable: {mapError}
         </div>
       )}
+      <OutageBanner mapRef={mapRef} mapReady={mapLoaded && layersAdded} />
       <FilterPanel
         onSearchSelect={(result) => {
           const map = mapRef.current;
@@ -1060,6 +1087,7 @@ const txColorExpr = (): ExpressionSpecification => [
         onToggleTxBand={(band: string) => setTxBands(prev => ({ ...prev, [band]: !prev[band] }))}
       />
       {livePanel}
+      {routing.backControl}
       {inspected && (
         <InfoCard
           inspected={inspected}
