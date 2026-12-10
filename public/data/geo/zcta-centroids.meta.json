@@ -1,0 +1,7 @@
+{
+  "source": "U.S. Census Bureau 2024 Gazetteer Files, 2024_Gaz_zcta_national.zip",
+  "url": "https://www2.census.gov/geo/docs/maps-data/data/gazetteer/2024_Gazetteer/2024_Gaz_zcta_national.zip",
+  "license": "U.S. public domain",
+  "fields": "5-digit ZCTA GEOID -> [longitude, latitude] of the internal point (INTPTLONG, INTPTLAT)",
+  "count": 33791
+}

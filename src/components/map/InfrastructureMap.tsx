@@ -6,7 +6,9 @@ import { BASEMAP_STYLE, DC_DIAMOND_ID, ensureDiamondImage, installMissingStyleIm
 import { loadMapData, type MapData } from '../../lib/mapData';
 import { FilterPanel } from './FilterPanel';
 import { InfoCard, type InspectedFeature, type InspectedKind } from './InfoCard';
-import { loadNationalSearchIndex, type SearchResult } from '../../lib/searchIndex';
+import { loadNationalSearchIndex } from '../../lib/searchIndex';
+import { isAddressSuggestion } from '../../lib/geocode/types';
+import { clearAddressPin, dropAddressPin } from './search/addressPin';
 import { TX_BAND_DEFS, PLANT_COLOR_EXPR, plantRadius, restyleBasemap } from '../../lib/gridTheme';
 import { WATER_SOURCES, WATER_LAYERS, WATER_LAYER_IDS } from '../../lib/waterLayerConfig';
 import { buildPlantCard, buildSubstationCard, buildTransmissionCard, buildDataCenterCard, inspectWater } from '../../lib/cardModels';
@@ -15,6 +17,10 @@ import { useGridRouting } from './useGridRouting';
 import { tryInspectLive } from './live/inspectLive';
 import { useLiveMapLayers } from './live/useLiveMapLayers';
 import { loadGridGraph, tiesForPlant } from '../../lib/gridGraph';
+import { OutageBanner } from './outage-banner/OutageBanner';
+import { openOutageLinePopup, OUTAGE_LINE_LAYER_IDS, registerOutageLineLayers } from './outage-banner/outageLineLayers';
+import { BasemapToggle } from './basemap/BasemapToggle';
+import { readBasemap, syncImagery, USGS_IMAGERY_SOURCE, writeBasemap, type BasemapMode } from './basemap/imagery';
 
 const mapboxgl = maplibregl;
 
@@ -52,6 +58,7 @@ export const InfrastructureMap = () => {
   const waterReq = useRef(0);
   const dcReq = useRef(0);
   const [layersAdded, setLayersAdded] = useState(false);
+  const [basemap, setBasemap] = useState<BasemapMode>(readBasemap);
   const [mapError, setMapError] = useState<string | null>(null);
   const [mapSize, setMapSize] = useState({ width: 0, height: 0 });
 
@@ -182,7 +189,7 @@ const txColorExpr = (): ExpressionSpecification => [
 
     map.on('error', (event: any) => {
       // Ocean/empty tiles of the static power tileset don't exist; the dev server answers with HTML. Not fatal.
-      if (event?.sourceId === 'tpl-power-tiles' || String(event?.error?.message || '').includes('/tiles/power/')) return;
+      if (event?.sourceId === 'tpl-power-tiles' || event?.sourceId === USGS_IMAGERY_SOURCE || String(event?.error?.message || '').includes('/tiles/power/')) return;
       const message = event.error?.message || 'Basemap failed to load';
       setMapError(message);
     });
@@ -199,22 +206,18 @@ const txColorExpr = (): ExpressionSpecification => [
 
 
 
-      // Plants, data centers, substations, and lines win. Then live feeds, then water.
-      // Diamonds get a wider pad so a finger tap lands on the pin.
+      // Plants, data centers, and substations first. Diamonds use a wider pad so a tap lands on the pin.
+      // A live feature wins a click that also hits the plant-attached line highlight.
+      // The outage-banner line tooltip is next, then ordinary transmission lines, then any other live feature, then water.
       map.on('click', (e) => {
         const order: [string[], InspectedKind, number][] = [
           [['plants-fill', 'plants-labels'], 'plant', 4],
           [['data-centers-fill', 'data-centers-halo'], 'dataCenter', 18],
           [['substations-fill'], 'substation', 4],
-          [TX_BAND_DEFS.map(b => `tx-${b.id}`), 'transmission', 4],
         ];
-        for (const [ids, kind, pad] of order) {
-          const layers = ids.filter(id => map.getLayer(id) && map.getLayoutProperty(id, 'visibility') !== 'none');
-          if (!layers.length) continue;
-          const box: [[number, number], [number, number]] = [[e.point.x - pad, e.point.y - pad], [e.point.x + pad, e.point.y + pad]];
-          const fs = map.queryRenderedFeatures(box, { layers });
-          if (!fs.length) continue;
-          const f = fs[0];
+        const pad = 4;
+        const box: [[number, number], [number, number]] = [[e.point.x - pad, e.point.y - pad], [e.point.x + pad, e.point.y + pad]];
+        const take = (kind: InspectedKind, f: GeoJSONFeature) => {
           waterReq.current++;
           const lngLat: [number, number] = f.geometry.type === 'Point' ? (f.geometry as any).coordinates : [e.lngLat.lng, e.lngLat.lat];
           setSelection(kind === 'transmission' || kind === 'substation' || kind === 'plant'
@@ -230,8 +233,43 @@ const txColorExpr = (): ExpressionSpecification => [
                 ? { ...next, screenPoint: prev.screenPoint }
                 : prev);
             });
+          } else {
+            dcReq.current++;
           }
+        };
+        for (const [ids, kind, hitPad] of order) {
+          const layers = ids.filter(id => map.getLayer(id) && map.getLayoutProperty(id, 'visibility') !== 'none');
+          if (!layers.length) continue;
+          const hitBox: [[number, number], [number, number]] = hitPad === pad
+            ? box
+            : [[e.point.x - hitPad, e.point.y - hitPad], [e.point.x + hitPad, e.point.y + hitPad]];
+          const fs = map.queryRenderedFeatures(hitBox, { layers });
+          if (!fs.length) continue;
+          take(kind, fs[0]);
           return;
+        }
+        const highlightIds = ['tx-highlighted', 'tx-highlighted-glow'].filter(id => map.getLayer(id) && map.getLayoutProperty(id, 'visibility') !== 'none');
+        if (highlightIds.length && map.queryRenderedFeatures(box, { layers: highlightIds }).length) {
+          const liveOverHighlight = tryInspectLive(map, e);
+          if (liveOverHighlight) {
+            waterReq.current++;
+            dcReq.current++;
+            setSelection(null);
+            setInspected(liveOverHighlight);
+            return;
+          }
+        }
+        if (openOutageLinePopup(map, e)) {
+          dcReq.current++;
+          return;
+        }
+        const txIds = TX_BAND_DEFS.map(b => `tx-${b.id}`).filter(id => map.getLayer(id) && map.getLayoutProperty(id, 'visibility') !== 'none');
+        if (txIds.length) {
+          const txHits = map.queryRenderedFeatures(box, { layers: txIds });
+          if (txHits.length) {
+            take('transmission', txHits[0]);
+            return;
+          }
         }
         const liveHit = tryInspectLive(map, e);
         if (liveHit) {
@@ -491,6 +529,7 @@ const txColorExpr = (): ExpressionSpecification => [
       'plants-fill',
       'tx-highlighted-glow',       // NEW — glow halo underneath
       'tx-highlighted',             // core line on top of glow
+      ...OUTAGE_LINE_LAYER_IDS,   // event lines above the normal transmission paint
       'substations-highlighted',  // NEW — topmost
       'plants-labels'
     ];
@@ -943,8 +982,16 @@ const txColorExpr = (): ExpressionSpecification => [
     if (mapData.plants && mapData.transmission && mapData.substations && mapData.dataCenters) {
       setLayersAdded(true);
     }
+    registerOutageLineLayers(map);
     enforceLayerOrder(map);
   }, [mapData, mapLoaded]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !layersAdded) return;
+    writeBasemap(basemap);
+    syncImagery(map, basemap === 'satellite');
+  }, [basemap, layersAdded]);
 
   useEffect(() => {
     const map = mapRef.current;
@@ -1006,18 +1053,34 @@ const txColorExpr = (): ExpressionSpecification => [
   const livePanel = useLiveMapLayers(mapRef, mapLoaded);
 
   return (
-    <div style={{ position: 'fixed', inset: 0 }}>
+    <div className="tpl-map-root" style={{ position: 'fixed', inset: 0 }}>
       <div ref={mapContainer} style={{ width: '100%', height: '100%' }} />
       {mapError && (
         <div style={{ position: 'absolute', right: 16, bottom: 16, zIndex: 60, maxWidth: 420, padding: '10px 12px', background: '#1a1212', color: '#f3d2d2', border: '1px solid #5c2a2a', borderRadius: 8, fontSize: 13 }}>
           Map unavailable: {mapError}
         </div>
       )}
+      <OutageBanner mapRef={mapRef} mapReady={mapLoaded && layersAdded} />
+      <BasemapToggle mode={basemap} onChange={setBasemap} />
       <FilterPanel
-        onSearchSelect={(result: SearchResult) => {
+        onSearchSelect={(result) => {
           const map = mapRef.current;
           if (!map) return;
 
+          if (isAddressSuggestion(result)) {
+            setSelection(null);
+            setInspected(null);
+            map.flyTo({
+              center: result.center,
+              zoom: result.zoom,
+              duration: 1100,
+              essential: true,
+            });
+            dropAddressPin(map, result.center);
+            return;
+          }
+
+          clearAddressPin();
           const zoom = result.type === 'transmission' ? 10 : 11;
           map.flyTo({
             center: result.center,
@@ -1063,6 +1126,7 @@ const txColorExpr = (): ExpressionSpecification => [
         onToggleTxBand={(band: string) => setTxBands(prev => ({ ...prev, [band]: !prev[band] }))}
       />
       {livePanel}
+      {routing.backControl}
       {inspected && (
         <InfoCard
           inspected={inspected}

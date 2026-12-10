@@ -3,8 +3,9 @@ import { Layers, Zap, Server, ChevronDown, ChevronRight, PanelLeftClose, Droplet
 import { announceLegendSheet, isPhonePanel, PhoneSheetBackdrop, PhoneSheetBar, useCloseForCardSheet, useCloseForOtherSheet, usePhonePanel } from './phonePanel';
 import type { LayerVisibility, TechFilter, TxBandFilter } from './InfrastructureMap';
 import { PLANT_TECH_COLORS, TX_BAND_DEFS } from '../../lib/gridTheme';
-import { SearchBar } from './SearchBar';
-import type { SearchResult } from '../../lib/searchIndex';
+import { OutageLegendNote } from './outage-banner/OutageLegendNote';
+import { SearchBar, type MapSearchHit } from './SearchBar';
+import { TplMark } from './TplMark';
 import './legendSidebar.css';
 
 const TECH_ORDER = [
@@ -35,7 +36,7 @@ interface FilterPanelProps {
   onToggleTech: (tech: string) => void;
   txBands: TxBandFilter;
   onToggleTxBand: (band: keyof TxBandFilter) => void;
-  onSearchSelect?: (result: SearchResult) => void;
+  onSearchSelect?: (result: MapSearchHit) => void;
 }
 
 function Check({ on }: { on: boolean }) {
@@ -105,6 +106,7 @@ export function FilterPanel({ layerVis, onToggleLayer, techFilter, onToggleTech,
       {phone && <PhoneSheetBar onClose={close} />}
       <div className="tpl-legend-head">
         <div>
+          <TplMark />
           <div className="tpl-legend-kicker">Grid layers</div>
           <div className="tpl-legend-title">US infrastructure</div>
           <div className="tpl-legend-sub">EIA-860 · HIFLD</div>
@@ -177,6 +179,7 @@ export function FilterPanel({ layerVis, onToggleLayer, techFilter, onToggleTech,
             </div>
           ))}
         </section>
+        <OutageLegendNote />
       </div>
       <div className="tpl-legend-foot">EIA · HIFLD · Natural Earth</div>
     </aside>

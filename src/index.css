@@ -44,7 +44,10 @@
     @apply font-display tracking-tight;
   }
 
-  button, input, select, textarea {
+  button,
+  input:not([type="checkbox"]):not([type="radio"]),
+  select,
+  textarea {
     min-height: 44px;
   }
 
@@ -58,6 +61,11 @@
     outline: 2px solid currentColor;
     outline-offset: 3px;
   }
+}
+
+/* Map chrome is dense. Unlayered so it wins over the 44px rule above. */
+.tpl-map-shell :is(button, input, select, textarea, nav a) {
+  min-height: 0;
 }
 
 .tpl-site {
