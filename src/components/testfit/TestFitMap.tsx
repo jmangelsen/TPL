@@ -6,6 +6,7 @@ import { BASEMAP_STYLE, installMissingStyleImages } from '../../lib/basemap';
 import { restyleBasemap } from '../../lib/gridTheme';
 import type { MapData } from '../../lib/mapData';
 import { footprintFeature, type LonLat } from '../../lib/testfit/footprint';
+import type { MapCallout } from '../../lib/testfit/spec';
 import { addPublicGridLayers, addTestFitOverlayLayers, setTileHighlight } from '../../lib/testfit/gridLayers';
 import { LINE_SEARCH_MILES, type RawFeature } from '../../lib/testfit/nearest';
 import { probeCenters, viewportRadiusMiles } from '../../lib/testfit/probeWindow';
@@ -29,6 +30,7 @@ interface Props {
   acres: number;
   rotationDeg: number;
   highlight: MapHighlight | null;
+  callout?: MapCallout | null;
   armed: boolean;
   onPlace: (center: LonLat) => void;
   onMove: (center: LonLat) => void;
@@ -65,8 +67,40 @@ function highlightData(highlight: MapHighlight | null): FeatureCollection {
   return { type: 'FeatureCollection', features };
 }
 
+function fillCallout(el: HTMLElement, callout: MapCallout) {
+  el.replaceChildren();
+  el.className = `tf-callout${callout.blocked ? ' is-block' : ''}`;
+  el.dataset.testid = 'testfit-map-callout';
+  const kicker = document.createElement('p');
+  kicker.className = 'tf-kicker';
+  kicker.textContent = 'Rule of thumb';
+  const title = document.createElement('strong');
+  title.textContent = callout.title;
+  el.append(kicker, title);
+  if (callout.banner) {
+    const banner = document.createElement('p');
+    banner.className = 'tf-banner';
+    banner.textContent = callout.banner;
+    el.append(banner);
+  }
+  const list = document.createElement('ul');
+  callout.rows.forEach((row) => {
+    const item = document.createElement('li');
+    const label = document.createElement('span');
+    label.textContent = row.label;
+    const value = document.createElement('strong');
+    value.textContent = row.value;
+    item.append(label, value);
+    list.append(item);
+  });
+  const note = document.createElement('p');
+  note.className = 'tf-note';
+  note.textContent = callout.footnote;
+  el.append(list, note);
+}
+
 export function TestFitMap({
-  mapData, center, acres, rotationDeg, highlight, armed, onPlace, onMove, onMoveEnd, onReady,
+  mapData, center, acres, rotationDeg, highlight, callout, armed, onPlace, onMove, onMoveEnd, onReady,
 }: Props) {
   const containerRef = useRef<HTMLDivElement>(null);
   const probeRef = useRef<HTMLDivElement>(null);
@@ -75,6 +109,8 @@ export function TestFitMap({
   const [ready, setReady] = useState(false);
   const [mapError, setMapError] = useState<string | null>(null);
   const layersRef = useRef(false);
+  const markerRef = useRef<maplibregl.Marker | null>(null);
+  const calloutRef = useRef<HTMLDivElement | null>(null);
   const centerRef = useRef(center);
   const armedRef = useRef(armed);
   const onPlaceRef = useRef(onPlace);
@@ -254,6 +290,9 @@ export function TestFitMap({
     onReady(handle);
 
     return () => {
+      markerRef.current?.remove();
+      markerRef.current = null;
+      calloutRef.current = null;
       map.remove();
       probe.remove();
       mapRef.current = null;
@@ -276,6 +315,24 @@ export function TestFitMap({
     const source = map.getSource('testfit-footprint') as maplibregl.GeoJSONSource;
     source.setData(center ? footprintFeature(center, acres, rotationDeg) : EMPTY);
   }, [center, acres, rotationDeg, ready]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !ready) return;
+    if (!center || !callout) {
+      markerRef.current?.remove();
+      markerRef.current = null;
+      calloutRef.current = null;
+      return;
+    }
+    if (!markerRef.current || !calloutRef.current) {
+      const element = document.createElement('div');
+      calloutRef.current = element;
+      markerRef.current = new maplibregl.Marker({ element, anchor: 'bottom', offset: [0, -72] }).setLngLat(center).addTo(map);
+    }
+    markerRef.current.setLngLat(center);
+    fillCallout(calloutRef.current, callout);
+  }, [center, callout, ready]);
 
   useEffect(() => {
     const map = mapRef.current;

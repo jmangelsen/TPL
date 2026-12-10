@@ -1,30 +1,96 @@
-/** Screening water factor: 0.35 gal per IT kWh. A placeholder, not a measured WUE. */
-export const SCREENING_GAL_PER_KWH = 0.35;
+import {
+  RULE_OF_THUMB,
+  SCREENING_GAL_PER_KWH,
+  TEST_FIT_CONFIG,
+  type OutputDisplay,
+  type RedundancyCode,
+} from './assumptions';
+import {
+  formatOutput,
+  resolveScenario,
+  type CompatIssue,
+  type FitEstimate,
+  type ScenarioOutputs,
+  type ScenarioResult,
+  type ScenarioSelection,
+} from './engine';
 
-export type Redundancy = 'N' | 'N+1' | '2N';
+export { RULE_OF_THUMB, SCREENING_GAL_PER_KWH };
+export type { RedundancyCode as Redundancy };
 
+/** Resolved building the map, the report, and saved sites already understand. */
 export interface BuildingSpec {
   presetId: string;
   label: string;
+  adjusted: boolean;
   itMw: number;
   pue: number;
+  /** Land acres. The map square is this area. */
   acres: number;
   airCooled: boolean;
   waterGalPerDay: number;
-  redundancy: Redundancy;
+  redundancy: RedundancyCode;
+  archetypeId: string;
+  densityId: string;
+  coolingId: string;
+  gensetId: string;
+  voltageId: string;
+  phaseId: string;
+  climateId: string;
+  climateLabel: string;
+  choices: Record<string, string>;
+  outputs: ScenarioOutputs;
+  issues: CompatIssue[];
+  blocked: boolean;
+  disclaimer: string;
 }
 
-const PRESET_BASE: Omit<BuildingSpec, 'waterGalPerDay'>[] = [
-  { presetId: '20', label: '20 MW', itMw: 20, pue: 1.35, acres: 12, airCooled: false, redundancy: 'N+1' },
-  { presetId: '50', label: '50 MW', itMw: 50, pue: 1.3, acres: 30, airCooled: false, redundancy: 'N+1' },
-  { presetId: '100', label: '100 MW', itMw: 100, pue: 1.25, acres: 70, airCooled: false, redundancy: 'N+1' },
-  { presetId: '300', label: '300 MW hyperscale campus', itMw: 300, pue: 1.2, acres: 220, airCooled: false, redundancy: '2N' },
-];
+export interface MapCallout {
+  title: string;
+  rows: { label: string; value: string }[];
+  blocked: boolean;
+  footnote: string;
+  banner?: string;
+}
 
-export const PRESETS: BuildingSpec[] = PRESET_BASE.map((preset) => ({
-  ...preset,
-  waterGalPerDay: defaultWaterGalPerDay(preset.itMw, preset.airCooled),
-}));
+export function specFromResult(result: ScenarioResult): BuildingSpec {
+  const choice = (id: string) => result.selection.choices[id] ?? '';
+  return {
+    presetId: result.preset?.id ?? 'custom',
+    label: result.label,
+    adjusted: result.adjusted,
+    itMw: result.selection.itMw,
+    pue: result.outputs.pue,
+    acres: result.outputs.landAcres,
+    airCooled: result.airCooled,
+    waterGalPerDay: result.outputs.waterGalPerDay,
+    redundancy: result.redundancy,
+    archetypeId: result.preset?.id ?? '',
+    densityId: choice('density'),
+    coolingId: choice('cooling'),
+    gensetId: choice('genset'),
+    voltageId: choice('voltage'),
+    phaseId: choice('phases'),
+    climateId: result.climateId,
+    climateLabel: result.climateLabel,
+    choices: { ...result.selection.choices },
+    outputs: result.outputs,
+    issues: result.issues,
+    blocked: result.blocked,
+    disclaimer: result.disclaimer,
+  };
+}
+
+export function selectionFromSpec(spec: Partial<BuildingSpec> | null | undefined): ScenarioSelection | null {
+  if (!spec?.choices || !spec.archetypeId || spec.itMw == null) return null;
+  return {
+    id: null,
+    name: spec.label || spec.archetypeId,
+    presetId: spec.archetypeId,
+    itMw: spec.itMw,
+    choices: { ...spec.choices },
+  };
+}
 
 export function defaultWaterGalPerDay(itMw: number, airCooled: boolean): number {
   if (airCooled) return 0;
@@ -54,10 +120,54 @@ export function clampSpecNumber(value: number, min: number, max: number, fallbac
   return Math.min(max, Math.max(min, value));
 }
 
+export function displayRows(surface: 'panel' | 'map'): OutputDisplay[] {
+  return TEST_FIT_CONFIG.outputDisplay.filter((row) => row.surfaces.includes(surface));
+}
+
+export function formatSpecOutput(row: OutputDisplay, outputs: ScenarioOutputs): string {
+  return formatOutput(row, outputs);
+}
+
+export function mapCalloutFromSpec(
+  spec: BuildingSpec,
+  extra?: { line?: string | null; banner?: string | null },
+): MapCallout {
+  const rows = displayRows('map').map((row) => ({
+    label: row.label,
+    value: formatSpecOutput(row, spec.outputs),
+  }));
+  if (extra?.line) rows.push({ label: 'Adequate line', value: extra.line });
+  const block = spec.issues.find((issue) => issue.level === 'block');
+  return {
+    title: `${spec.label} · ${formatMw(spec.itMw)} MW IT`,
+    rows,
+    blocked: spec.blocked,
+    footnote: block ? block.message : spec.disclaimer || RULE_OF_THUMB,
+    banner: extra?.banner || undefined,
+  };
+}
+
+/** Header stand-in so an empty CSV still lists the current columns. */
+export function sampleSpec(): BuildingSpec {
+  return specFromResult(resolveScenario(
+    {
+      id: null,
+      name: '',
+      presetId: TEST_FIT_CONFIG.defaultPresetId,
+      itMw: 0,
+      choices: {},
+    },
+    { climateId: TEST_FIT_CONFIG.defaultClimateId },
+  ));
+}
+
 export const MAP_SHORTCUTS: { id: string; label: string; center: [number, number]; zoom: number }[] = [
+  { id: 'frontrange', label: 'Front Range', center: [-104.78, 39.78], zoom: 11 },
   { id: 'nova', label: 'N. Virginia', center: [-77.49, 39.04], zoom: 10 },
   { id: 'dallas', label: 'Dallas', center: [-96.8, 32.78], zoom: 10 },
   { id: 'phoenix', label: 'Phoenix', center: [-112.07, 33.45], zoom: 10 },
   { id: 'columbus', label: 'Columbus', center: [-83.0, 39.96], zoom: 10 },
   { id: 'atlanta', label: 'Atlanta', center: [-84.39, 33.75], zoom: 10 },
 ];
+
+export type { FitEstimate };

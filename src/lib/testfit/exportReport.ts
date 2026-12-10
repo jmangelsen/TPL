@@ -1,5 +1,6 @@
 import type { SavedSite } from './storage';
 import type { SiteReport } from './report';
+import { sampleSpec } from './spec';
 
 function download(filename: string, mime: string, body: string) {
   const blob = new Blob([body], { type: mime });
@@ -34,6 +35,23 @@ export function reportToRow(report: SiteReport): Record<string, string | number>
     redundancy: report.spec.redundancy,
     airCooled: report.spec.airCooled ? 'yes' : 'no',
     waterGalPerDay: report.spec.waterGalPerDay,
+    archetype: report.spec.archetypeId ?? '',
+    density: report.spec.densityId ?? '',
+    cooling: report.spec.coolingId ?? '',
+    phases: report.spec.outputs?.phases ?? '',
+    itMwPerPhase: report.spec.outputs?.itMwPerPhase ?? '',
+    wueGalPerKwh: report.spec.outputs?.wueGalPerKwh ?? '',
+    buildingSqft: report.spec.outputs?.buildingSqft ?? '',
+    landAcres: report.spec.outputs?.landAcres ?? report.spec.acres,
+    substationMva: report.spec.outputs?.substationMva ?? '',
+    substationKv: report.spec.outputs?.selectedKv ?? '',
+    adequateKv: report.spec.outputs?.adequateKv ?? '',
+    gensetCount: report.spec.outputs?.gensetCount ?? '',
+    gensetUnitMw: report.spec.outputs?.gensetUnitMw ?? '',
+    climate: report.spec.climateLabel ?? '',
+    blocked: report.spec.blocked ? 'yes' : 'no',
+    fitMaxGridMw: report.fit?.maxGridMw ?? '',
+    fitLimit: report.fit?.limitingFactor ?? '',
     nearestSubstation: sub?.name ?? '',
     nearestSubstationMi: sub?.miles ?? '',
     nearestSubstationKv: sub?.voltageKv ?? '',
@@ -68,7 +86,8 @@ export function exportReportsCsv(reports: SiteReport[], filename: string) {
   const headers = rows.length ? Object.keys(rows[0]) : Object.keys(reportToRow({
     generatedAt: '',
     dataAsOf: { built: null, label: '', note: '' },
-    spec: { presetId: '', label: '', itMw: 0, pue: 0, acres: 0, airCooled: false, waterGalPerDay: 0, redundancy: 'N' },
+    spec: sampleSpec(),
+    fit: null,
     center: [0, 0],
     rotationDeg: 0,
     gridMw: 0,
