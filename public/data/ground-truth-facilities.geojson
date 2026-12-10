@@ -1,0 +1,2195 @@
+{
+  "type": "FeatureCollection",
+  "features": [
+    {
+      "type": "Feature",
+      "properties": {
+        "name": "Oracle Data Center",
+        "operator": "Oracle",
+        "city": "Saline Township",
+        "state": "MI",
+        "status": "approved",
+        "impact_tier": "critical",
+        "cba_status": "none",
+        "capacity_mw": 800,
+        "investment_usd": 1500000000,
+        "claimed_jobs": 150,
+        "ai_focused": true,
+        "sources": [
+          {
+            "label": "Township Notice",
+            "url": "#"
+          }
+        ],
+        "slug": "oracle-saline-township"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -83.829,
+          42.1747
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "name": "SoftBank/AEP Campus",
+        "operator": "Other",
+        "city": "Pike County",
+        "state": "OH",
+        "status": "early_warning",
+        "impact_tier": "critical",
+        "cba_status": "none",
+        "capacity_mw": null,
+        "investment_usd": null,
+        "claimed_jobs": null,
+        "ai_focused": true,
+        "sources": [
+          {
+            "label": "Utility Filing",
+            "url": "#"
+          }
+        ],
+        "slug": "softbank-pike-county"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -83.0033,
+          39.0716
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "name": "Stargate Data Center",
+        "operator": "Microsoft",
+        "city": "Mount Pleasant",
+        "state": "WI",
+        "status": "approved",
+        "impact_tier": "critical",
+        "cba_status": "none",
+        "capacity_mw": 1200,
+        "investment_usd": 3300000000,
+        "claimed_jobs": 200,
+        "ai_focused": true,
+        "sources": [
+          {
+            "label": "State Filing",
+            "url": "#"
+          }
+        ],
+        "slug": "stargate-wisconsin"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -87.9427,
+          42.7153
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "name": "Meta Lebanon",
+        "operator": "Meta",
+        "city": "Lebanon",
+        "state": "IL",
+        "status": "building",
+        "impact_tier": "critical",
+        "cba_status": "none",
+        "capacity_mw": 500,
+        "investment_usd": null,
+        "claimed_jobs": 100,
+        "ai_focused": false,
+        "sources": [],
+        "slug": "meta-lebanon"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -89.8107,
+          38.6028
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "name": "Google New Albany",
+        "operator": "Google",
+        "city": "New Albany",
+        "state": "OH",
+        "status": "operational",
+        "impact_tier": "critical",
+        "cba_status": "none",
+        "capacity_mw": 300,
+        "investment_usd": null,
+        "claimed_jobs": null,
+        "ai_focused": true,
+        "sources": [],
+        "slug": "google-new-albany"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -82.8088,
+          40.0812
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "name": "Generic Data Center 5",
+        "operator": "Google",
+        "city": "City 5",
+        "state": "ST",
+        "status": "rumored",
+        "impact_tier": "monitored",
+        "cba_status": "none",
+        "capacity_mw": 574,
+        "investment_usd": 1317197816,
+        "claimed_jobs": 395,
+        "ai_focused": false,
+        "sources": [],
+        "slug": "generic-dc-5"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -83.89745423879711,
+          39.09115303407582
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "name": "Generic Data Center 6",
+        "operator": "Meta",
+        "city": "City 6",
+        "state": "ST",
+        "status": "building",
+        "impact_tier": "monitored",
+        "cba_status": "none",
+        "capacity_mw": 364,
+        "investment_usd": 786116461,
+        "claimed_jobs": 99,
+        "ai_focused": false,
+        "sources": [],
+        "slug": "generic-dc-6"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -117.10439748868129,
+          37.79512651836732
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "name": "Generic Data Center 7",
+        "operator": "xAI",
+        "city": "City 7",
+        "state": "ST",
+        "status": "announced",
+        "impact_tier": "monitored",
+        "cba_status": "none",
+        "capacity_mw": 63,
+        "investment_usd": 614420641,
+        "claimed_jobs": 335,
+        "ai_focused": true,
+        "sources": [],
+        "slug": "generic-dc-7"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -90.63446121263482,
+          43.82700243955442
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "name": "Generic Data Center 8",
+        "operator": "Tesla",
+        "city": "City 8",
+        "state": "ST",
+        "status": "building",
+        "impact_tier": "monitored",
+        "cba_status": "none",
+        "capacity_mw": 1071,
+        "investment_usd": 189200345,
+        "claimed_jobs": 160,
+        "ai_focused": false,
+        "sources": [],
+        "slug": "generic-dc-8"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -86.24587483142835,
+          37.33588460628643
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "name": "Generic Data Center 9",
+        "operator": "OpenAI",
+        "city": "City 9",
+        "state": "ST",
+        "status": "rumored",
+        "impact_tier": "monitored",
+        "cba_status": "none",
+        "capacity_mw": 511,
+        "investment_usd": 1169222624,
+        "claimed_jobs": 121,
+        "ai_focused": false,
+        "sources": [],
+        "slug": "generic-dc-9"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -103.71087937419995,
+          31.435867696304648
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "name": "Generic Data Center 10",
+        "operator": "Google",
+        "city": "City 10",
+        "state": "ST",
+        "status": "rumored",
+        "impact_tier": "monitored",
+        "cba_status": "none",
+        "capacity_mw": 395,
+        "investment_usd": 1877021098,
+        "claimed_jobs": 84,
+        "ai_focused": false,
+        "sources": [],
+        "slug": "generic-dc-10"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -116.95837322429038,
+          35.68314898333308
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "name": "Generic Data Center 11",
+        "operator": "Tesla",
+        "city": "City 11",
+        "state": "ST",
+        "status": "under_review",
+        "impact_tier": "monitored",
+        "cba_status": "none",
+        "capacity_mw": 919,
+        "investment_usd": 1215489590,
+        "claimed_jobs": 436,
+        "ai_focused": false,
+        "sources": [],
+        "slug": "generic-dc-11"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -84.6200935063315,
+          42.89037168743703
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "name": "Generic Data Center 12",
+        "operator": "Lambda Labs",
+        "city": "City 12",
+        "state": "ST",
+        "status": "operational",
+        "impact_tier": "monitored",
+        "cba_status": "none",
+        "capacity_mw": 898,
+        "investment_usd": 1490664494,
+        "claimed_jobs": 293,
+        "ai_focused": true,
+        "sources": [],
+        "slug": "generic-dc-12"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -83.7346139286082,
+          40.36472859763326
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "name": "Generic Data Center 13",
+        "operator": "Other",
+        "city": "City 13",
+        "state": "ST",
+        "status": "rumored",
+        "impact_tier": "monitored",
+        "cba_status": "none",
+        "capacity_mw": 509,
+        "investment_usd": 651269906,
+        "claimed_jobs": 142,
+        "ai_focused": false,
+        "sources": [],
+        "slug": "generic-dc-13"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -80.88975783478088,
+          38.77426675103267
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "name": "Generic Data Center 14",
+        "operator": "OpenAI",
+        "city": "City 14",
+        "state": "ST",
+        "status": "building",
+        "impact_tier": "monitored",
+        "cba_status": "none",
+        "capacity_mw": 1163,
+        "investment_usd": 32371457,
+        "claimed_jobs": 172,
+        "ai_focused": true,
+        "sources": [],
+        "slug": "generic-dc-14"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -87.55473654600921,
+          39.187349751765026
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "name": "Generic Data Center 15",
+        "operator": "Lambda Labs",
+        "city": "City 15",
+        "state": "ST",
+        "status": "rumored",
+        "impact_tier": "monitored",
+        "cba_status": "none",
+        "capacity_mw": 273,
+        "investment_usd": 315040534,
+        "claimed_jobs": 482,
+        "ai_focused": false,
+        "sources": [],
+        "slug": "generic-dc-15"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -94.06171956280237,
+          43.628556217393815
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "name": "Generic Data Center 16",
+        "operator": "Other",
+        "city": "City 16",
+        "state": "ST",
+        "status": "building",
+        "impact_tier": "monitored",
+        "cba_status": "none",
+        "capacity_mw": 731,
+        "investment_usd": 230713534,
+        "claimed_jobs": 129,
+        "ai_focused": false,
+        "sources": [],
+        "slug": "generic-dc-16"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -80.9765699882215,
+          39.626690967497055
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "name": "Generic Data Center 18",
+        "operator": "Oracle",
+        "city": "City 18",
+        "state": "ST",
+        "status": "early_warning",
+        "impact_tier": "monitored",
+        "cba_status": "none",
+        "capacity_mw": 971,
+        "investment_usd": 209220180,
+        "claimed_jobs": 346,
+        "ai_focused": true,
+        "sources": [],
+        "slug": "generic-dc-18"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -92.44403382429137,
+          37.83340695703122
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "name": "Generic Data Center 19",
+        "operator": "Other",
+        "city": "City 19",
+        "state": "ST",
+        "status": "building",
+        "impact_tier": "monitored",
+        "cba_status": "none",
+        "capacity_mw": 1191,
+        "investment_usd": 1742632717,
+        "claimed_jobs": 85,
+        "ai_focused": true,
+        "sources": [],
+        "slug": "generic-dc-19"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -85.00333907854997,
+          43.47873157600288
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "name": "Generic Data Center 20",
+        "operator": "Crusoe",
+        "city": "City 20",
+        "state": "ST",
+        "status": "announced",
+        "impact_tier": "monitored",
+        "cba_status": "none",
+        "capacity_mw": 1052,
+        "investment_usd": 1788042231,
+        "claimed_jobs": 57,
+        "ai_focused": true,
+        "sources": [],
+        "slug": "generic-dc-20"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -93.51929806961539,
+          41.94755091320851
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "name": "Generic Data Center 22",
+        "operator": "Anthropic",
+        "city": "City 22",
+        "state": "ST",
+        "status": "under_review",
+        "impact_tier": "monitored",
+        "cba_status": "none",
+        "capacity_mw": 477,
+        "investment_usd": 1135389689,
+        "claimed_jobs": 185,
+        "ai_focused": true,
+        "sources": [],
+        "slug": "generic-dc-22"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -86.50611572079686,
+          38.75370251774451
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "name": "Generic Data Center 23",
+        "operator": "NVIDIA",
+        "city": "City 23",
+        "state": "ST",
+        "status": "approved",
+        "impact_tier": "monitored",
+        "cba_status": "none",
+        "capacity_mw": 167,
+        "investment_usd": 342646697,
+        "claimed_jobs": 150,
+        "ai_focused": false,
+        "sources": [],
+        "slug": "generic-dc-23"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -87.32204043522658,
+          37.50706821878868
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "name": "Generic Data Center 24",
+        "operator": "CoreWeave",
+        "city": "City 24",
+        "state": "ST",
+        "status": "early_warning",
+        "impact_tier": "monitored",
+        "cba_status": "none",
+        "capacity_mw": 621,
+        "investment_usd": 988513956,
+        "claimed_jobs": 231,
+        "ai_focused": true,
+        "sources": [],
+        "slug": "generic-dc-24"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -118.93357507658007,
+          40.48882432631123
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "name": "Generic Data Center 25",
+        "operator": "OpenAI",
+        "city": "City 25",
+        "state": "ST",
+        "status": "under_review",
+        "impact_tier": "monitored",
+        "cba_status": "none",
+        "capacity_mw": 840,
+        "investment_usd": 1785571151,
+        "claimed_jobs": 460,
+        "ai_focused": false,
+        "sources": [],
+        "slug": "generic-dc-25"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -79.31969116506806,
+          40.88805936222452
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "name": "Generic Data Center 26",
+        "operator": "Anthropic",
+        "city": "City 26",
+        "state": "ST",
+        "status": "announced",
+        "impact_tier": "monitored",
+        "cba_status": "none",
+        "capacity_mw": 1099,
+        "investment_usd": 860765971,
+        "claimed_jobs": 148,
+        "ai_focused": false,
+        "sources": [],
+        "slug": "generic-dc-26"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -80.31810416120152,
+          41.26500296907573
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "name": "Generic Data Center 27",
+        "operator": "Other",
+        "city": "City 27",
+        "state": "ST",
+        "status": "building",
+        "impact_tier": "monitored",
+        "cba_status": "none",
+        "capacity_mw": 1184,
+        "investment_usd": 113913957,
+        "claimed_jobs": 236,
+        "ai_focused": true,
+        "sources": [],
+        "slug": "generic-dc-27"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -107.38166027008707,
+          37.93507736793082
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "name": "Generic Data Center 28",
+        "operator": "Crusoe",
+        "city": "City 28",
+        "state": "ST",
+        "status": "early_warning",
+        "impact_tier": "monitored",
+        "cba_status": "none",
+        "capacity_mw": 661,
+        "investment_usd": 1478747800,
+        "claimed_jobs": 77,
+        "ai_focused": true,
+        "sources": [],
+        "slug": "generic-dc-28"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -87.98580543454055,
+          39.180504458581005
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "name": "Generic Data Center 30",
+        "operator": "Meta",
+        "city": "City 30",
+        "state": "ST",
+        "status": "announced",
+        "impact_tier": "monitored",
+        "cba_status": "none",
+        "capacity_mw": 1113,
+        "investment_usd": 156648483,
+        "claimed_jobs": 206,
+        "ai_focused": true,
+        "sources": [],
+        "slug": "generic-dc-30"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -88.22223119078068,
+          43.801923619090594
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "name": "Generic Data Center 31",
+        "operator": "Other",
+        "city": "City 31",
+        "state": "ST",
+        "status": "rumored",
+        "impact_tier": "monitored",
+        "cba_status": "none",
+        "capacity_mw": 912,
+        "investment_usd": 1606625524,
+        "claimed_jobs": 430,
+        "ai_focused": true,
+        "sources": [],
+        "slug": "generic-dc-31"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -104.3210687928448,
+          42.95552844695223
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "name": "Generic Data Center 33",
+        "operator": "Crusoe",
+        "city": "City 33",
+        "state": "ST",
+        "status": "rumored",
+        "impact_tier": "monitored",
+        "cba_status": "none",
+        "capacity_mw": 900,
+        "investment_usd": 949200029,
+        "claimed_jobs": 63,
+        "ai_focused": false,
+        "sources": [],
+        "slug": "generic-dc-33"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -88.34154831850405,
+          38.73504546921547
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "name": "Generic Data Center 34",
+        "operator": "AWS",
+        "city": "City 34",
+        "state": "ST",
+        "status": "approved",
+        "impact_tier": "monitored",
+        "cba_status": "none",
+        "capacity_mw": 480,
+        "investment_usd": 1781062081,
+        "claimed_jobs": 304,
+        "ai_focused": false,
+        "sources": [],
+        "slug": "generic-dc-34"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -86.05347839134635,
+          41.55241169045675
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "name": "Generic Data Center 35",
+        "operator": "Lambda Labs",
+        "city": "City 35",
+        "state": "ST",
+        "status": "operational",
+        "impact_tier": "monitored",
+        "cba_status": "none",
+        "capacity_mw": 1100,
+        "investment_usd": 990888720,
+        "claimed_jobs": 381,
+        "ai_focused": true,
+        "sources": [],
+        "slug": "generic-dc-35"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -91.7033355596862,
+          35.0983678194876
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "name": "Generic Data Center 36",
+        "operator": "Crusoe",
+        "city": "City 36",
+        "state": "ST",
+        "status": "rumored",
+        "impact_tier": "monitored",
+        "cba_status": "none",
+        "capacity_mw": 113,
+        "investment_usd": 703177094,
+        "claimed_jobs": 428,
+        "ai_focused": true,
+        "sources": [],
+        "slug": "generic-dc-36"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -110.49244379382165,
+          40.402762959823534
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "name": "Generic Data Center 37",
+        "operator": "Crusoe",
+        "city": "City 37",
+        "state": "ST",
+        "status": "under_review",
+        "impact_tier": "monitored",
+        "cba_status": "none",
+        "capacity_mw": 728,
+        "investment_usd": 695336751,
+        "claimed_jobs": 303,
+        "ai_focused": false,
+        "sources": [],
+        "slug": "generic-dc-37"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -91.47020082686868,
+          40.435549114380805
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "name": "Generic Data Center 38",
+        "operator": "Lambda Labs",
+        "city": "City 38",
+        "state": "ST",
+        "status": "early_warning",
+        "impact_tier": "monitored",
+        "cba_status": "none",
+        "capacity_mw": 129,
+        "investment_usd": 946974411,
+        "claimed_jobs": 55,
+        "ai_focused": false,
+        "sources": [],
+        "slug": "generic-dc-38"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -91.86916339009731,
+          36.35411408976317
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "name": "Generic Data Center 39",
+        "operator": "OpenAI",
+        "city": "City 39",
+        "state": "ST",
+        "status": "building",
+        "impact_tier": "monitored",
+        "cba_status": "none",
+        "capacity_mw": 376,
+        "investment_usd": 955173269,
+        "claimed_jobs": 32,
+        "ai_focused": true,
+        "sources": [],
+        "slug": "generic-dc-39"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -92.46437069114829,
+          40.12138101319381
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "name": "Generic Data Center 40",
+        "operator": "Meta",
+        "city": "City 40",
+        "state": "ST",
+        "status": "building",
+        "impact_tier": "monitored",
+        "cba_status": "none",
+        "capacity_mw": 78,
+        "investment_usd": 1402844401,
+        "claimed_jobs": 169,
+        "ai_focused": true,
+        "sources": [],
+        "slug": "generic-dc-40"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -78.02946261118417,
+          38.49140032183043
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "name": "Generic Data Center 41",
+        "operator": "AWS",
+        "city": "City 41",
+        "state": "ST",
+        "status": "under_review",
+        "impact_tier": "monitored",
+        "cba_status": "none",
+        "capacity_mw": 716,
+        "investment_usd": 1379700500,
+        "claimed_jobs": 54,
+        "ai_focused": false,
+        "sources": [],
+        "slug": "generic-dc-41"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -87.70978137949832,
+          40.206390341982875
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "name": "Generic Data Center 42",
+        "operator": "Meta",
+        "city": "City 42",
+        "state": "ST",
+        "status": "announced",
+        "impact_tier": "monitored",
+        "cba_status": "none",
+        "capacity_mw": 630,
+        "investment_usd": 331654555,
+        "claimed_jobs": 188,
+        "ai_focused": false,
+        "sources": [],
+        "slug": "generic-dc-42"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -85.78786834337036,
+          39.565281478375766
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "name": "Generic Data Center 43",
+        "operator": "Tesla",
+        "city": "City 43",
+        "state": "ST",
+        "status": "building",
+        "impact_tier": "monitored",
+        "cba_status": "none",
+        "capacity_mw": 437,
+        "investment_usd": 1555764604,
+        "claimed_jobs": 100,
+        "ai_focused": true,
+        "sources": [],
+        "slug": "generic-dc-43"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -116.07019773052211,
+          41.79790511425739
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "name": "Generic Data Center 44",
+        "operator": "Oracle",
+        "city": "City 44",
+        "state": "ST",
+        "status": "approved",
+        "impact_tier": "monitored",
+        "cba_status": "none",
+        "capacity_mw": 297,
+        "investment_usd": 793608210,
+        "claimed_jobs": 160,
+        "ai_focused": false,
+        "sources": [],
+        "slug": "generic-dc-44"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -93.01206817476597,
+          44.577490211135654
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "name": "Generic Data Center 45",
+        "operator": "Oracle",
+        "city": "City 45",
+        "state": "ST",
+        "status": "announced",
+        "impact_tier": "monitored",
+        "cba_status": "none",
+        "capacity_mw": 63,
+        "investment_usd": 204746874,
+        "claimed_jobs": 374,
+        "ai_focused": true,
+        "sources": [],
+        "slug": "generic-dc-45"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -79.13903062995405,
+          37.21954612121913
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "name": "Generic Data Center 46",
+        "operator": "CoreWeave",
+        "city": "City 46",
+        "state": "ST",
+        "status": "under_review",
+        "impact_tier": "monitored",
+        "cba_status": "none",
+        "capacity_mw": 943,
+        "investment_usd": 1057544500,
+        "claimed_jobs": 248,
+        "ai_focused": false,
+        "sources": [],
+        "slug": "generic-dc-46"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -106.03047735573328,
+          37.979317540600285
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "name": "Generic Data Center 47",
+        "operator": "xAI",
+        "city": "City 47",
+        "state": "ST",
+        "status": "building",
+        "impact_tier": "monitored",
+        "cba_status": "none",
+        "capacity_mw": 580,
+        "investment_usd": 858768749,
+        "claimed_jobs": 118,
+        "ai_focused": false,
+        "sources": [],
+        "slug": "generic-dc-47"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -85.39074379892251,
+          38.22601693318949
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "name": "Generic Data Center 48",
+        "operator": "NVIDIA",
+        "city": "City 48",
+        "state": "ST",
+        "status": "under_review",
+        "impact_tier": "monitored",
+        "cba_status": "none",
+        "capacity_mw": 131,
+        "investment_usd": 173065786,
+        "claimed_jobs": 98,
+        "ai_focused": true,
+        "sources": [],
+        "slug": "generic-dc-48"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -88.76873039620767,
+          44.26432991779206
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "name": "Generic Data Center 49",
+        "operator": "xAI",
+        "city": "City 49",
+        "state": "ST",
+        "status": "under_review",
+        "impact_tier": "monitored",
+        "cba_status": "none",
+        "capacity_mw": 474,
+        "investment_usd": 142830139,
+        "claimed_jobs": 406,
+        "ai_focused": true,
+        "sources": [],
+        "slug": "generic-dc-49"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -87.91083359368116,
+          38.23275306094868
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "name": "Generic Data Center 50",
+        "operator": "AWS",
+        "city": "City 50",
+        "state": "ST",
+        "status": "early_warning",
+        "impact_tier": "monitored",
+        "cba_status": "none",
+        "capacity_mw": 857,
+        "investment_usd": 822845266,
+        "claimed_jobs": 145,
+        "ai_focused": false,
+        "sources": [],
+        "slug": "generic-dc-50"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -88.90753761533747,
+          30.24674498507031
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "name": "Generic Data Center 51",
+        "operator": "Lambda Labs",
+        "city": "City 51",
+        "state": "ST",
+        "status": "rumored",
+        "impact_tier": "monitored",
+        "cba_status": "none",
+        "capacity_mw": 288,
+        "investment_usd": 1042200671,
+        "claimed_jobs": 203,
+        "ai_focused": false,
+        "sources": [],
+        "slug": "generic-dc-51"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -102.67862567965659,
+          31.200530549978847
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "name": "Generic Data Center 52",
+        "operator": "OpenAI",
+        "city": "City 52",
+        "state": "ST",
+        "status": "approved",
+        "impact_tier": "monitored",
+        "cba_status": "none",
+        "capacity_mw": 37,
+        "investment_usd": 1079685882,
+        "claimed_jobs": 149,
+        "ai_focused": false,
+        "sources": [],
+        "slug": "generic-dc-52"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -113.25440375494793,
+          32.368235245067
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "name": "Generic Data Center 53",
+        "operator": "Microsoft",
+        "city": "City 53",
+        "state": "ST",
+        "status": "rumored",
+        "impact_tier": "monitored",
+        "cba_status": "none",
+        "capacity_mw": 430,
+        "investment_usd": 1134743947,
+        "claimed_jobs": 229,
+        "ai_focused": true,
+        "sources": [],
+        "slug": "generic-dc-53"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -92.4183687814967,
+          36.282225935396106
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "name": "Generic Data Center 54",
+        "operator": "CoreWeave",
+        "city": "City 54",
+        "state": "ST",
+        "status": "building",
+        "impact_tier": "monitored",
+        "cba_status": "none",
+        "capacity_mw": 690,
+        "investment_usd": 131882839,
+        "claimed_jobs": 268,
+        "ai_focused": true,
+        "sources": [],
+        "slug": "generic-dc-54"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -102.45705747703914,
+          32.320695940557684
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "name": "Generic Data Center 55",
+        "operator": "Meta",
+        "city": "City 55",
+        "state": "ST",
+        "status": "rumored",
+        "impact_tier": "monitored",
+        "cba_status": "none",
+        "capacity_mw": 959,
+        "investment_usd": 434714111,
+        "claimed_jobs": 260,
+        "ai_focused": true,
+        "sources": [],
+        "slug": "generic-dc-55"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -91.57594361911237,
+          36.76436221756042
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "name": "Generic Data Center 56",
+        "operator": "xAI",
+        "city": "City 56",
+        "state": "ST",
+        "status": "approved",
+        "impact_tier": "monitored",
+        "cba_status": "none",
+        "capacity_mw": 552,
+        "investment_usd": 1114991297,
+        "claimed_jobs": 369,
+        "ai_focused": true,
+        "sources": [],
+        "slug": "generic-dc-56"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -93.93464480943737,
+          43.06710675592354
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "name": "Generic Data Center 57",
+        "operator": "Google",
+        "city": "City 57",
+        "state": "ST",
+        "status": "announced",
+        "impact_tier": "monitored",
+        "cba_status": "none",
+        "capacity_mw": 121,
+        "investment_usd": 1430916364,
+        "claimed_jobs": 344,
+        "ai_focused": true,
+        "sources": [],
+        "slug": "generic-dc-57"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -100.77580973932564,
+          41.684031098190566
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "name": "Generic Data Center 58",
+        "operator": "Anthropic",
+        "city": "City 58",
+        "state": "ST",
+        "status": "approved",
+        "impact_tier": "monitored",
+        "cba_status": "none",
+        "capacity_mw": 967,
+        "investment_usd": 1067899476,
+        "claimed_jobs": 182,
+        "ai_focused": false,
+        "sources": [],
+        "slug": "generic-dc-58"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -89.23063537597467,
+          35.81457670756469
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "name": "Generic Data Center 59",
+        "operator": "NVIDIA",
+        "city": "City 59",
+        "state": "ST",
+        "status": "rumored",
+        "impact_tier": "monitored",
+        "cba_status": "none",
+        "capacity_mw": 246,
+        "investment_usd": 885034948,
+        "claimed_jobs": 138,
+        "ai_focused": true,
+        "sources": [],
+        "slug": "generic-dc-59"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -82.4181067383328,
+          44.10101159930482
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "name": "Generic Data Center 60",
+        "operator": "CoreWeave",
+        "city": "City 60",
+        "state": "ST",
+        "status": "early_warning",
+        "impact_tier": "monitored",
+        "cba_status": "none",
+        "capacity_mw": 1091,
+        "investment_usd": 204540268,
+        "claimed_jobs": 236,
+        "ai_focused": true,
+        "sources": [],
+        "slug": "generic-dc-60"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -93.1265449703704,
+          30.754383117679133
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "name": "Generic Data Center 61",
+        "operator": "Lambda Labs",
+        "city": "City 61",
+        "state": "ST",
+        "status": "announced",
+        "impact_tier": "monitored",
+        "cba_status": "none",
+        "capacity_mw": 289,
+        "investment_usd": 1680394954,
+        "claimed_jobs": 454,
+        "ai_focused": true,
+        "sources": [],
+        "slug": "generic-dc-61"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -85.18056354485465,
+          35.0006653440523
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "name": "Generic Data Center 62",
+        "operator": "OpenAI",
+        "city": "City 62",
+        "state": "ST",
+        "status": "operational",
+        "impact_tier": "monitored",
+        "cba_status": "none",
+        "capacity_mw": 394,
+        "investment_usd": 1587174796,
+        "claimed_jobs": 308,
+        "ai_focused": true,
+        "sources": [],
+        "slug": "generic-dc-62"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -81.95477878855382,
+          38.82172542936412
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "name": "Generic Data Center 63",
+        "operator": "CoreWeave",
+        "city": "City 63",
+        "state": "ST",
+        "status": "operational",
+        "impact_tier": "monitored",
+        "cba_status": "none",
+        "capacity_mw": 408,
+        "investment_usd": 1120847425,
+        "claimed_jobs": 281,
+        "ai_focused": true,
+        "sources": [],
+        "slug": "generic-dc-63"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -80.39753532459208,
+          36.42010084548238
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "name": "Generic Data Center 64",
+        "operator": "Crusoe",
+        "city": "City 64",
+        "state": "ST",
+        "status": "early_warning",
+        "impact_tier": "monitored",
+        "cba_status": "none",
+        "capacity_mw": 854,
+        "investment_usd": 1545930760,
+        "claimed_jobs": 446,
+        "ai_focused": false,
+        "sources": [],
+        "slug": "generic-dc-64"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -78.7390396457499,
+          44.972741770404255
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "name": "Generic Data Center 66",
+        "operator": "Anthropic",
+        "city": "City 66",
+        "state": "ST",
+        "status": "rumored",
+        "impact_tier": "monitored",
+        "cba_status": "none",
+        "capacity_mw": 228,
+        "investment_usd": 1097250326,
+        "claimed_jobs": 145,
+        "ai_focused": true,
+        "sources": [],
+        "slug": "generic-dc-66"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -90.0484883011413,
+          36.688500583255966
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "name": "Generic Data Center 67",
+        "operator": "Other",
+        "city": "City 67",
+        "state": "ST",
+        "status": "building",
+        "impact_tier": "monitored",
+        "cba_status": "none",
+        "capacity_mw": 351,
+        "investment_usd": 194880603,
+        "claimed_jobs": 42,
+        "ai_focused": true,
+        "sources": [],
+        "slug": "generic-dc-67"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -81.58095072827668,
+          36.04439194667025
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "name": "Generic Data Center 68",
+        "operator": "Lambda Labs",
+        "city": "City 68",
+        "state": "ST",
+        "status": "building",
+        "impact_tier": "monitored",
+        "cba_status": "none",
+        "capacity_mw": 591,
+        "investment_usd": 160881343,
+        "claimed_jobs": 496,
+        "ai_focused": true,
+        "sources": [],
+        "slug": "generic-dc-68"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -94.51167008723633,
+          39.50355867066059
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "name": "Generic Data Center 69",
+        "operator": "Oracle",
+        "city": "City 69",
+        "state": "ST",
+        "status": "announced",
+        "impact_tier": "monitored",
+        "cba_status": "none",
+        "capacity_mw": 663,
+        "investment_usd": 1509798774,
+        "claimed_jobs": 240,
+        "ai_focused": true,
+        "sources": [],
+        "slug": "generic-dc-69"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -91.28500013923967,
+          35.69902630190809
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "name": "Generic Data Center 70",
+        "operator": "Other",
+        "city": "City 70",
+        "state": "ST",
+        "status": "approved",
+        "impact_tier": "monitored",
+        "cba_status": "none",
+        "capacity_mw": 727,
+        "investment_usd": 1482317510,
+        "claimed_jobs": 295,
+        "ai_focused": false,
+        "sources": [],
+        "slug": "generic-dc-70"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -82.05046993878416,
+          32.032729675638876
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "name": "Generic Data Center 72",
+        "operator": "Crusoe",
+        "city": "City 72",
+        "state": "ST",
+        "status": "building",
+        "impact_tier": "monitored",
+        "cba_status": "none",
+        "capacity_mw": 645,
+        "investment_usd": 1719569938,
+        "claimed_jobs": 145,
+        "ai_focused": true,
+        "sources": [],
+        "slug": "generic-dc-72"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -90.36801561840862,
+          40.524031517884026
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "name": "Generic Data Center 73",
+        "operator": "Microsoft",
+        "city": "City 73",
+        "state": "ST",
+        "status": "rumored",
+        "impact_tier": "monitored",
+        "cba_status": "none",
+        "capacity_mw": 590,
+        "investment_usd": 1994780355,
+        "claimed_jobs": 452,
+        "ai_focused": false,
+        "sources": [],
+        "slug": "generic-dc-73"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -115.21501981610584,
+          39.67255668636692
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "name": "Generic Data Center 74",
+        "operator": "Lambda Labs",
+        "city": "City 74",
+        "state": "ST",
+        "status": "under_review",
+        "impact_tier": "monitored",
+        "cba_status": "none",
+        "capacity_mw": 952,
+        "investment_usd": 767663277,
+        "claimed_jobs": 191,
+        "ai_focused": false,
+        "sources": [],
+        "slug": "generic-dc-74"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -81.561592083963,
+          37.04705861999822
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "name": "Generic Data Center 75",
+        "operator": "Microsoft",
+        "city": "City 75",
+        "state": "ST",
+        "status": "early_warning",
+        "impact_tier": "monitored",
+        "cba_status": "none",
+        "capacity_mw": 127,
+        "investment_usd": 1558839608,
+        "claimed_jobs": 150,
+        "ai_focused": false,
+        "sources": [],
+        "slug": "generic-dc-75"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -75.43353797533972,
+          42.131906914622945
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "name": "Generic Data Center 76",
+        "operator": "Lambda Labs",
+        "city": "City 76",
+        "state": "ST",
+        "status": "under_review",
+        "impact_tier": "monitored",
+        "cba_status": "none",
+        "capacity_mw": 1140,
+        "investment_usd": 481102532,
+        "claimed_jobs": 462,
+        "ai_focused": false,
+        "sources": [],
+        "slug": "generic-dc-76"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -83.62584688671147,
+          36.943245425164434
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "name": "Generic Data Center 77",
+        "operator": "Oracle",
+        "city": "City 77",
+        "state": "ST",
+        "status": "early_warning",
+        "impact_tier": "monitored",
+        "cba_status": "none",
+        "capacity_mw": 751,
+        "investment_usd": 293470475,
+        "claimed_jobs": 4,
+        "ai_focused": true,
+        "sources": [],
+        "slug": "generic-dc-77"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -82.1335081053303,
+          39.30699932197264
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "name": "Generic Data Center 78",
+        "operator": "xAI",
+        "city": "City 78",
+        "state": "ST",
+        "status": "approved",
+        "impact_tier": "monitored",
+        "cba_status": "none",
+        "capacity_mw": 28,
+        "investment_usd": 83232027,
+        "claimed_jobs": 246,
+        "ai_focused": false,
+        "sources": [],
+        "slug": "generic-dc-78"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -107.30478360155165,
+          33.70128445266958
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "name": "Generic Data Center 79",
+        "operator": "xAI",
+        "city": "City 79",
+        "state": "ST",
+        "status": "rumored",
+        "impact_tier": "monitored",
+        "cba_status": "none",
+        "capacity_mw": 131,
+        "investment_usd": 255512701,
+        "claimed_jobs": 135,
+        "ai_focused": false,
+        "sources": [],
+        "slug": "generic-dc-79"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -110.58568025857306,
+          32.19924374968331
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "name": "Generic Data Center 80",
+        "operator": "CoreWeave",
+        "city": "City 80",
+        "state": "ST",
+        "status": "operational",
+        "impact_tier": "monitored",
+        "cba_status": "none",
+        "capacity_mw": 644,
+        "investment_usd": 64637093,
+        "claimed_jobs": 39,
+        "ai_focused": false,
+        "sources": [],
+        "slug": "generic-dc-80"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -84.32326169745775,
+          42.36368980446805
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "name": "Generic Data Center 81",
+        "operator": "xAI",
+        "city": "City 81",
+        "state": "ST",
+        "status": "under_review",
+        "impact_tier": "monitored",
+        "cba_status": "none",
+        "capacity_mw": 156,
+        "investment_usd": 1522033315,
+        "claimed_jobs": 479,
+        "ai_focused": false,
+        "sources": [],
+        "slug": "generic-dc-81"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -115.46386306532044,
+          35.78584906258976
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "name": "Generic Data Center 82",
+        "operator": "Lambda Labs",
+        "city": "City 82",
+        "state": "ST",
+        "status": "building",
+        "impact_tier": "monitored",
+        "cba_status": "none",
+        "capacity_mw": 710,
+        "investment_usd": 723626596,
+        "claimed_jobs": 321,
+        "ai_focused": false,
+        "sources": [],
+        "slug": "generic-dc-82"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -109.59259444660363,
+          33.98714155487921
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "name": "Generic Data Center 83",
+        "operator": "CoreWeave",
+        "city": "City 83",
+        "state": "ST",
+        "status": "early_warning",
+        "impact_tier": "monitored",
+        "cba_status": "none",
+        "capacity_mw": 156,
+        "investment_usd": 1106720990,
+        "claimed_jobs": 144,
+        "ai_focused": false,
+        "sources": [],
+        "slug": "generic-dc-83"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -89.42332760482046,
+          39.339662337402096
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "name": "Generic Data Center 85",
+        "operator": "xAI",
+        "city": "City 85",
+        "state": "ST",
+        "status": "operational",
+        "impact_tier": "monitored",
+        "cba_status": "none",
+        "capacity_mw": 420,
+        "investment_usd": 917386095,
+        "claimed_jobs": 51,
+        "ai_focused": false,
+        "sources": [],
+        "slug": "generic-dc-85"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -84.80601630650771,
+          32.9889564184481
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "name": "Generic Data Center 86",
+        "operator": "CoreWeave",
+        "city": "City 86",
+        "state": "ST",
+        "status": "operational",
+        "impact_tier": "monitored",
+        "cba_status": "none",
+        "capacity_mw": 505,
+        "investment_usd": 1356653905,
+        "claimed_jobs": 322,
+        "ai_focused": true,
+        "sources": [],
+        "slug": "generic-dc-86"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -91.91615594424151,
+          30.924553426252153
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "name": "Generic Data Center 87",
+        "operator": "Oracle",
+        "city": "City 87",
+        "state": "ST",
+        "status": "building",
+        "impact_tier": "monitored",
+        "cba_status": "none",
+        "capacity_mw": 807,
+        "investment_usd": 1399312781,
+        "claimed_jobs": 194,
+        "ai_focused": true,
+        "sources": [],
+        "slug": "generic-dc-87"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -85.85990608789304,
+          40.549380671183286
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "name": "Generic Data Center 88",
+        "operator": "CoreWeave",
+        "city": "City 88",
+        "state": "ST",
+        "status": "announced",
+        "impact_tier": "monitored",
+        "cba_status": "none",
+        "capacity_mw": 149,
+        "investment_usd": 1856251095,
+        "claimed_jobs": 216,
+        "ai_focused": true,
+        "sources": [],
+        "slug": "generic-dc-88"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -88.72628856779238,
+          35.20708792126245
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "name": "Generic Data Center 89",
+        "operator": "xAI",
+        "city": "City 89",
+        "state": "ST",
+        "status": "announced",
+        "impact_tier": "monitored",
+        "cba_status": "none",
+        "capacity_mw": 105,
+        "investment_usd": 1343857076,
+        "claimed_jobs": 133,
+        "ai_focused": false,
+        "sources": [],
+        "slug": "generic-dc-89"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -92.78375384147284,
+          42.31843076976776
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "name": "Generic Data Center 90",
+        "operator": "Google",
+        "city": "City 90",
+        "state": "ST",
+        "status": "under_review",
+        "impact_tier": "monitored",
+        "cba_status": "none",
+        "capacity_mw": 605,
+        "investment_usd": 911438588,
+        "claimed_jobs": 335,
+        "ai_focused": false,
+        "sources": [],
+        "slug": "generic-dc-90"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -89.5508766275459,
+          32.965653581200804
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "name": "Generic Data Center 91",
+        "operator": "AWS",
+        "city": "City 91",
+        "state": "ST",
+        "status": "under_review",
+        "impact_tier": "monitored",
+        "cba_status": "none",
+        "capacity_mw": 329,
+        "investment_usd": 7829627,
+        "claimed_jobs": 60,
+        "ai_focused": false,
+        "sources": [],
+        "slug": "generic-dc-91"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -80.26904043523835,
+          34.95957075086615
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "name": "Generic Data Center 92",
+        "operator": "Lambda Labs",
+        "city": "City 92",
+        "state": "ST",
+        "status": "operational",
+        "impact_tier": "monitored",
+        "cba_status": "none",
+        "capacity_mw": 367,
+        "investment_usd": 1177853301,
+        "claimed_jobs": 339,
+        "ai_focused": false,
+        "sources": [],
+        "slug": "generic-dc-92"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -80.1916474405175,
+          38.9139409901911
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "name": "Generic Data Center 93",
+        "operator": "Anthropic",
+        "city": "City 93",
+        "state": "ST",
+        "status": "announced",
+        "impact_tier": "monitored",
+        "cba_status": "none",
+        "capacity_mw": 369,
+        "investment_usd": 1152354818,
+        "claimed_jobs": 385,
+        "ai_focused": false,
+        "sources": [],
+        "slug": "generic-dc-93"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -86.94650582076127,
+          43.854025497355764
+        ]
+      }
+    }
+  ]
+}

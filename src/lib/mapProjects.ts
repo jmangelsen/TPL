@@ -245,7 +245,7 @@ export async function getSubstationsGeoJSON(): Promise<FeatureCollection<Point, 
     properties: {
       id: f.properties.id ?? f.properties.OBJECTID,
       name: f.properties.name ?? f.properties.SUB_NAME ?? f.properties.NAME,
-      voltageKV: f.properties.voltageKV ?? f.properties.MAX_VOLT,
+      voltageKV: f.properties.voltageKV ?? f.properties.VOLTAGE,
       owner: f.properties.owner ?? f.properties.OWNER ?? '',
     },
   }));

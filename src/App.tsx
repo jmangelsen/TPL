@@ -70,7 +70,10 @@ import { ConstraintMap } from './pages/ConstraintMap';
 import { GroundTruth } from './pages/GroundTruth';
 import { InfrastructureMap } from './components/map/InfrastructureMap';
 import { MapLayoutShell } from './components/map/MapLayoutShell';
+import { GroundTruthMap } from './components/map/GroundTruthMap';
 import { GroundTruthChildPage } from './pages/GroundTruthChildPage';
+import { StubPage } from './pages/StubPage';
+import { WaterStressMap } from './pages/WaterStressMap';
 import { MarketDossier } from './pages/MarketDossier';
 import { InteractiveConstraintMap } from './pages/InteractiveConstraintMap';
 import { FailureCaseStudies } from './pages/FailureCaseStudies';
@@ -92,10 +95,28 @@ import { Sitemap } from './pages/Sitemap';
 const Navbar = ({ isAdmin, user }: { isAdmin: boolean, user: any }) => {
   const [isOpen, setIsOpen] = useState(false);
   const [isAccountOpen, setIsAccountOpen] = useState(false);
-  const [isInfoOpen, setIsInfoOpen] = useState(false);
+  const [openDropdown, setOpenDropdown] = useState<string | null>(null);
   const location = useLocation();
   const currentPath = location.pathname;
   const navigate = useNavigate();
+
+  React.useEffect(() => {
+    const handleClose = (e: MouseEvent | KeyboardEvent) => {
+      if (e.type === 'keydown' && (e as KeyboardEvent).key === 'Escape') setOpenDropdown(null);
+      if (e.type === 'click') {
+        const target = e.target as HTMLElement;
+        if (!target.closest('.nav-dropdown-trigger')) {
+          setOpenDropdown(null);
+        }
+      }
+    };
+    document.addEventListener('click', handleClose);
+    document.addEventListener('keydown', handleClose);
+    return () => {
+      document.removeEventListener('click', handleClose);
+      document.removeEventListener('keydown', handleClose);
+    };
+  }, []);
 
   const handleSignOut = async () => {
     await signOut(auth);
@@ -109,18 +130,25 @@ const Navbar = ({ isAdmin, user }: { isAdmin: boolean, user: any }) => {
 
   const navLinks = [
     { name: 'Research', path: '/article' },
-    { name: 'Tracker', path: '/buildout-tracker' },
     { name: 'Map', path: '/map' },
-    { name: 'Constraint Atlas', path: '/constraint-atlas' },
-    { name: 'Ground Truth', path: '/ground-truth' },
     { 
-      name: 'Info', 
+      name: 'The Ground Truth', 
       dropdown: [
-        { name: 'Monitor', path: '/monitor' },
-        { name: 'Reports', path: '/reports' },
-        { name: 'About', path: '/about' },
+        { name: 'Overview', path: '/ground-truth' },
+        { name: 'Interactive Map', path: '/ground-truth/map' },
+        { name: 'Water Stress', path: '/ground-truth/water-stress' },
+        { name: 'Request Brief', path: '/ground-truth/request-brief' },
       ]
     },
+    { 
+      name: 'Operators', 
+      dropdown: [
+        { name: 'Constraint Atlas', path: '/constraint-atlas' },
+        { name: 'Monitor', path: '/monitor' },
+        { name: 'Reports', path: '/reports' },
+      ]
+    },
+    { name: 'Info', path: '/about' },
   ];
 
   const isDarkNavPage = true;
@@ -147,33 +175,72 @@ const Navbar = ({ isAdmin, user }: { isAdmin: boolean, user: any }) => {
 
         {/* Center Navigation: Desktop */}
         <div className="hidden md:flex items-center gap-14">
-          {navLinks.map((link) => (
-            link.dropdown ? (
-              <div key={link.name} className="relative">
+          {navLinks.map((link) => {
+            const isActive = link.dropdown 
+              ? (link.name === 'The Ground Truth' 
+                  ? currentPath.startsWith('/ground-truth') 
+                  : link.dropdown.some(d => currentPath === d.path || currentPath.startsWith(d.path + '/')))
+              : currentPath === link.path || currentPath.startsWith(link.path + '/');
+
+            return link.dropdown ? (
+              <div 
+                key={link.name} 
+                className="relative nav-dropdown-trigger"
+                onMouseEnter={() => setOpenDropdown(link.name)}
+                onMouseLeave={() => setOpenDropdown(null)}
+                onKeyDown={(e) => {
+                  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+                    e.preventDefault();
+                    if (!openDropdown) {
+                      setOpenDropdown(link.name);
+                      // Let the dropdown render first
+                      setTimeout(() => {
+                        const firstLink = e.currentTarget.querySelector('a');
+                        firstLink?.focus();
+                      }, 0);
+                      return;
+                    }
+                    const links = Array.from(e.currentTarget.querySelectorAll('a'));
+                    const index = links.indexOf(document.activeElement as HTMLAnchorElement);
+                    let nextIndex = 0;
+                    if (e.key === 'ArrowDown') {
+                      nextIndex = index < links.length - 1 ? index + 1 : 0;
+                    } else {
+                      nextIndex = index > 0 ? index - 1 : links.length - 1;
+                    }
+                    links[nextIndex]?.focus();
+                  }
+                }}
+              >
                 <button
-                  onClick={() => setIsInfoOpen(!isInfoOpen)}
+                  onClick={() => setOpenDropdown(openDropdown === link.name ? null : link.name)}
+                  aria-haspopup="true"
+                  aria-expanded={openDropdown === link.name}
                   className={`text-[11px] font-bold uppercase tracking-[0.3em] transition-all duration-300 relative group flex items-center gap-1 ${
-                    link.dropdown.some(d => currentPath === d.path)
+                    isActive
                       ? 'text-white'
                       : 'text-white/70 hover:text-white'
                   }`}
                 >
                   {link.name}
-                  <ChevronDown size={10} className={`transition-transform duration-300 ${isInfoOpen ? 'rotate-180' : ''}`} />
+                  <ChevronDown aria-label="Toggle dropdown" size={10} className={`transition-transform duration-300 ${openDropdown === link.name ? 'rotate-180' : ''}`} />
+                  <span className={`absolute -bottom-1 left-0 w-full h-px transition-transform duration-300 origin-left ${
+                    isActive ? 'scale-x-100' : 'scale-x-0 group-hover:scale-x-100'
+                  } bg-white`} />
                 </button>
                 <AnimatePresence>
-                  {isInfoOpen && (
+                  {openDropdown === link.name && (
                     <motion.div
                       initial={{ opacity: 0, y: 10 }}
                       animate={{ opacity: 1, y: 0 }}
                       exit={{ opacity: 0, y: 10 }}
-                      className="absolute top-full left-0 mt-2 w-32 bg-black/90 border border-white/10 rounded-sm py-2"
+                      className="absolute top-full left-0 mt-2 w-48 bg-black/90 border border-white/10 rounded-sm py-2"
                     >
                       {link.dropdown.map(d => (
                         <Link
                           key={d.name}
                           to={d.path}
-                          onClick={() => setIsInfoOpen(false)}
+                          onClick={() => setOpenDropdown(null)}
                           className={`block px-4 py-2 text-[10px] font-bold uppercase tracking-[0.2em] transition-colors ${
                             currentPath === d.path ? 'text-white' : 'text-white/70 hover:text-white'
                           }`}
@@ -200,8 +267,8 @@ const Navbar = ({ isAdmin, user }: { isAdmin: boolean, user: any }) => {
                   currentPath === link.path ? 'scale-x-100' : 'scale-x-0 group-hover:scale-x-100'
                 } bg-white`} />
               </Link>
-            )
-          ))}
+            );
+          })}
         </div>
 
         {/* Right Side: Account & CTA */}
@@ -292,7 +359,7 @@ const Navbar = ({ isAdmin, user }: { isAdmin: boolean, user: any }) => {
             to="/get-access"
             className="px-8 py-3.5 text-[10px] font-bold uppercase tracking-[0.3em] transition-all duration-500 hover:shadow-xl active:scale-[0.97] rounded-sm bg-white text-black hover:bg-white/90"
           >
-            Get Access
+            SUBSCRIBE
           </Link>
         </div>
 
@@ -392,7 +459,7 @@ const Navbar = ({ isAdmin, user }: { isAdmin: boolean, user: any }) => {
                 onClick={() => setIsOpen(false)} 
                 className="w-full py-4 bg-white text-black text-center text-xs font-bold uppercase tracking-[0.2em]"
               >
-                Get Access
+                SUBSCRIBE
               </Link>
             </div>
           </motion.div>
@@ -825,6 +892,8 @@ export default function App() {
 
         {/* Main Site Routes */}
         <Route path="/map" element={<MapLayoutShell />} />
+        <Route path="/ground-truth/map" element={<MapLayoutShell><GroundTruthMap /></MapLayoutShell>} />
+        <Route path="/ground-truth/water-stress" element={<WaterStressMap />} />
         <Route path="*" element={
           <div className="min-h-screen selection:bg-tpl-accent selection:text-white">
             <Navbar 
@@ -854,6 +923,8 @@ export default function App() {
                 <Route path="/constraints/national/labor" element={<LaborOutlook user={user} isSubscribed={isSubscribed} />} />
                 <Route path="/constraint-atlas" element={<ConstraintMap isAdmin={effectiveIsAdmin} />} />
                 <Route path="/ground-truth" element={<GroundTruth />} />
+                <Route path="/ground-truth/request-brief" element={<StubPage title="Request a Pre-Negotiation Brief" />} />
+                <Route path="/ground-truth/facility/:slug" element={<StubPage title="Facility Details" />} />
                 <Route path="/ground-truth/:slug" element={<GroundTruthChildPage />} />
                 <Route path="/constraint-atlas/interactive" element={<InteractiveConstraintMap />} />
                 <Route path="/constraint-map" element={<Navigate to="/constraint-atlas" replace />} />
@@ -909,40 +980,6 @@ export default function App() {
               </Routes>
             </main>
 
-            {/* Live Stats Ticker */}
-            <div className="bg-tpl-ink text-tpl-bg py-4 overflow-hidden border-t border-white/10 relative z-20">
-              {/* Topography Overlay */}
-              <div className="absolute inset-0 pointer-events-none opacity-20 z-0">
-                <div className="absolute inset-0 bg-[url('/Topo.Microchip.png')] bg-cover bg-center mix-blend-screen scale-[4]" />
-              </div>
-              <div className="flex whitespace-nowrap animate-marquee w-max relative z-10">
-                {[1, 2].map((group) => (
-                  <div key={group} className="flex items-center">
-                    <div className="flex items-center gap-12 px-12 border-r border-white/10">
-                      <span className="text-[9px] font-bold uppercase tracking-[0.3em] text-white/40">Permitting Delay: 14.2 Months</span>
-                      <span className="text-[9px] font-bold uppercase tracking-[0.3em] text-tpl-accent">Interconnection Queue: 5.8 Years</span>
-                      <span className="text-[9px] font-bold uppercase tracking-[0.3em] text-white/40">Transformer Lead Time: 118 Weeks</span>
-                      <span className="text-[9px] font-bold uppercase tracking-[0.3em] text-white/40">Water Risk: Elevated</span>
-                      <span className="text-[9px] font-bold uppercase tracking-[0.3em] text-tpl-accent">Utility Capacity: Constrained</span>
-                      <span className="text-[9px] font-bold uppercase tracking-[0.3em] text-white/40">Cooling Pressure: Rising</span>
-                      <span className="text-[9px] font-bold uppercase tracking-[0.3em] text-white/40">Site Control Friction: High</span>
-                      <span className="text-[9px] font-bold uppercase tracking-[0.3em] text-tpl-accent">Labor Tightness: -12%</span>
-                    </div>
-                    <div className="flex items-center gap-12 px-12 border-r border-white/10">
-                      <span className="text-[9px] font-bold uppercase tracking-[0.3em] text-white/40">Permitting Delay: 14.2 Months</span>
-                      <span className="text-[9px] font-bold uppercase tracking-[0.3em] text-tpl-accent">Interconnection Queue: 5.8 Years</span>
-                      <span className="text-[9px] font-bold uppercase tracking-[0.3em] text-white/40">Transformer Lead Time: 118 Weeks</span>
-                      <span className="text-[9px] font-bold uppercase tracking-[0.3em] text-white/40">Water Risk: Elevated</span>
-                      <span className="text-[9px] font-bold uppercase tracking-[0.3em] text-tpl-accent">Utility Capacity: Constrained</span>
-                      <span className="text-[9px] font-bold uppercase tracking-[0.3em] text-white/40">Cooling Pressure: Rising</span>
-                      <span className="text-[9px] font-bold uppercase tracking-[0.3em] text-white/40">Site Control Friction: High</span>
-                      <span className="text-[9px] font-bold uppercase tracking-[0.3em] text-tpl-accent">Labor Tightness: -12%</span>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-
             {/* FOOTER */}
             <footer className="py-12 px-6 border-t relative transition-colors duration-300 bg-black border-white/10">
               {/* Topography Overlay for Footer */}
@@ -950,7 +987,7 @@ export default function App() {
                 <div className="absolute inset-0 bg-[url('/Topo.Microchip.png')] bg-cover bg-center mix-blend-screen scale-[4]" />
               </div>
 
-              <div className="max-w-7xl mx-auto flex flex-col md:flex-row justify-between items-center gap-8 relative z-10">
+              <div className="max-w-7xl mx-auto flex flex-col items-center gap-8 relative z-10">
                 <div className="flex items-center gap-6">
                   <div className="w-24 h-24 relative flex items-center justify-center overflow-hidden">
                     <img 
@@ -1010,14 +1047,25 @@ export default function App() {
                   >
                     Sitemap
                   </Link>
-                  {!user ? (
-                    <button 
-                      onClick={handleAdminLogin}
-                      className="transition-colors cursor-pointer hover:text-white"
-                    >
-                      Admin Login
-                    </button>
-                  ) : isAdmin && location.pathname !== '/admin' ? (
+                  <Link 
+                    to="/ground-truth/methodology"
+                    className="transition-colors cursor-pointer hover:text-white"
+                  >
+                    Methodology
+                  </Link>
+                  <Link 
+                    to="/corrections"
+                    className="transition-colors cursor-pointer hover:text-white"
+                  >
+                    Corrections
+                  </Link>
+                  <Link 
+                    to="/funding"
+                    className="transition-colors cursor-pointer hover:text-white"
+                  >
+                    Funding
+                  </Link>
+                  {isAdmin && location.pathname !== '/admin' ? (
                     <Link 
                       to="/admin"
                       className="transition-colors cursor-pointer hover:text-white"

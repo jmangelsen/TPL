@@ -8,12 +8,12 @@ import React from 'react';
 import { LeftNavRail } from './LeftNavRail';
 import { InfrastructureMap } from './InfrastructureMap';
 
-export function MapLayoutShell() {
+export function MapLayoutShell({ children }: { children?: React.ReactNode }) {
   return (
     <div className="tpl-map-shell">
       <LeftNavRail />
-      <div className="tpl-map-shell-canvas">
-        <InfrastructureMap />
+      <div className="tpl-map-shell-canvas relative">
+        {children || <InfrastructureMap />}
       </div>
     </div>
   );

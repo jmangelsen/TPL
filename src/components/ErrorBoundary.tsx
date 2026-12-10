@@ -56,43 +56,24 @@ export class ErrorBoundary extends Component<Props, State> {
     setTimeout(() => recentlyLogged.delete(dedupKey), 60000);
 
     const errorsRef = collection(db, 'site_errors');
-    const q = query(errorsRef, where('dedupKey', '==', dedupKey));
-
-    getDocs(q).then(snapshot => {
-      if (!snapshot.empty) {
-        // Exists, update it
-        const existingDoc = snapshot.docs[0];
-        const currentCount = existingDoc.data().occurrenceCount || 1;
-        const now = new Date().toISOString();
-        
-        updateDoc(doc(db, 'site_errors', existingDoc.id), {
-          occurrenceCount: currentCount + 1,
-          lastSeenAt: now,
-          status: 'pending',
-          resolvedAt: null,
-          resolvedBy: null,
-          resolutionNote: null
-        }).catch(err => console.error("Failed to update error in Firestore:", err));
-      } else {
-        const now = new Date().toISOString();
-        // Log new error to Firestore
-        addDoc(errorsRef, {
-          message: error.message,
-          stack: error.stack,
-          timestamp: now,
-          firstSeenAt: now,
-          lastSeenAt: now,
-          url: window.location.href,
-          severity,
-          dedupKey,
-          occurrenceCount: 1,
-          status: 'pending',
-          resolvedAt: null,
-          resolvedBy: null,
-          resolutionNote: null
-        }).catch(err => console.error("Failed to log error to Firestore:", err));
-      }
-    }).catch(err => console.error("Failed to query existing errors:", err));
+    // Add a new document instead of querying since querying requires read permission.
+    const now = new Date().toISOString();
+    
+    addDoc(errorsRef, {
+      message: error.message,
+      stack: error.stack,
+      timestamp: now,
+      firstSeenAt: now,
+      lastSeenAt: now,
+      url: window.location.href,
+      severity,
+      dedupKey,
+      occurrenceCount: 1,
+      status: 'pending',
+      resolvedAt: null,
+      resolvedBy: null,
+      resolutionNote: null
+    }).catch(err => console.error("Failed to log error to Firestore:", err));
   }
 
   public render() {

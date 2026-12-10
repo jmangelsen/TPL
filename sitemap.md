@@ -11,6 +11,8 @@ This sitemap provides an overview of the research and infrastructure publishing 
 
 ## Interactive Tools
 - [Infrastructure Atlas](/map) - Interactive mapping of US power plants, transmission, and data centers.
+- [Water Stress Map](/ground-truth/water-stress) - Baseline water stress modeling for NA data centers.
+- [Ground Truth Map](/ground-truth/map) - High-resolution view of operational, under-construction, and planned AI data centers.
 - [Constraint Atlas](/constraint-atlas) - Data-driven monitoring of infrastructure constraints.
 - [Ground Truth](/ground-truth) - Empirical data and reporting on AI physical systems.
 
