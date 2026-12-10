@@ -1,45 +1,55 @@
-import React from 'react';
+import React, { useState } from 'react';
+import { TEST_FIT_CONFIG } from '../../lib/testfit/assumptions';
+import { assumptionRows, selectionFromPreset, type ScenarioSelection } from '../../lib/testfit/engine';
 import {
   MAP_SHORTCUTS,
-  PRESETS,
-  SCREENING_GAL_PER_KWH,
   clampSpecNumber,
-  defaultWaterGalPerDay,
+  displayRows,
+  formatSpecOutput,
   type BuildingSpec,
-  type Redundancy,
 } from '../../lib/testfit/spec';
 
 interface Props {
+  selection: ScenarioSelection;
   spec: BuildingSpec;
   phone: boolean;
   armed: boolean;
-  onSpec: (spec: BuildingSpec) => void;
+  mode: 'size' | 'fit';
+  lineNote: string | null;
+  onSelection: (selection: ScenarioSelection) => void;
+  onMode: (mode: 'size' | 'fit') => void;
   onDragStart: (event: React.PointerEvent<HTMLButtonElement>) => void;
   onArm: () => void;
   onPlaceCenter: () => void;
   onShortcut: (center: [number, number], zoom: number) => void;
 }
 
-function withWater(spec: BuildingSpec, itMw: number, airCooled: boolean): BuildingSpec {
-  return { ...spec, itMw, airCooled, waterGalPerDay: defaultWaterGalPerDay(itMw, airCooled) };
-}
-
-export function SpecPanel({ spec, phone, armed, onSpec, onDragStart, onArm, onPlaceCenter, onShortcut }: Props) {
-  const edit = (patch: Partial<BuildingSpec>, resetWater = false) => {
-    const next: BuildingSpec = {
-      ...spec,
-      ...patch,
-      presetId: 'custom',
-      label: 'Custom',
-    };
-    if (resetWater) next.waterGalPerDay = defaultWaterGalPerDay(next.itMw, next.airCooled);
-    onSpec(next);
-  };
+export function SpecPanel({
+  selection, spec, phone, armed, mode, lineNote, onSelection, onMode, onDragStart, onArm, onPlaceCenter, onShortcut,
+}: Props) {
+  const [assumptionsOpen, setAssumptionsOpen] = useState(false);
+  const limits = TEST_FIT_CONFIG.limits.itMw;
+  const blocked = spec.blocked;
+  const rows = assumptionRows();
 
   return (
     <div className="tf-panel tf-spec">
       <p className="tf-kicker">Building spec</p>
-      <h2>Drop a site</h2>
+      <h2>{mode === 'fit' ? 'What fits here' : 'Size a spec'}</h2>
+      <div className="tf-mode" role="group" aria-label="Test fit mode">
+        <button type="button" data-testid="testfit-mode-size" className={mode === 'size' ? 'is-on' : ''} aria-pressed={mode === 'size'} onClick={() => onMode('size')}>
+          Size a spec
+        </button>
+        <button type="button" data-testid="testfit-mode-fit" className={mode === 'fit' ? 'is-on' : ''} aria-pressed={mode === 'fit'} onClick={() => onMode('fit')}>
+          What fits here
+        </button>
+      </div>
+      <p className="tf-hint">
+        {mode === 'fit'
+          ? 'Drop on the map. The largest preset the nearby voltage can carry is applied, and the limit is named.'
+          : 'A preset fills the load and components. Swapping a component keeps the load.'}
+      </p>
+
       <p className="tf-kicker">Go to</p>
       <div className="tf-shortcuts">
         {MAP_SHORTCUTS.map((spot) => (
@@ -48,109 +58,123 @@ export function SpecPanel({ spec, phone, armed, onSpec, onDragStart, onArm, onPl
           </button>
         ))}
       </div>
-      <div className="tf-presets">
-        {PRESETS.map((preset) => (
-          <button
-            key={preset.presetId}
-            type="button"
-            data-testid={`testfit-preset-${preset.presetId}`}
-            aria-pressed={spec.presetId === preset.presetId}
-            className={spec.presetId === preset.presetId ? 'is-on' : ''}
-            onClick={() => onSpec({ ...preset })}
-          >
-            {preset.presetId === '300' ? '300 MW campus' : preset.label}
-          </button>
-        ))}
-      </div>
 
       <label>
         IT load (MW)
         <input
           type="number"
-          min={0.1}
-          max={2000}
-          step={1}
+          data-testid="testfit-it-mw"
+          min={limits.min}
+          max={limits.max}
+          step={0.5}
           value={spec.itMw}
-          onChange={(event) => edit(withWater(spec, clampSpecNumber(Number(event.target.value), 0.1, 2000, spec.itMw), spec.airCooled), false)}
+          onChange={(event) => onSelection({
+            ...selection,
+            itMw: clampSpecNumber(Number(event.target.value), limits.min, limits.max, spec.itMw),
+          })}
         />
-      </label>
-      <label>
-        PUE
-        <input
-          type="number"
-          min={1}
-          max={2.5}
-          step={0.01}
-          value={spec.pue}
-          onChange={(event) => edit({ pue: clampSpecNumber(Number(event.target.value), 1, 2.5, spec.pue) })}
-        />
-      </label>
-      <label>
-        Footprint (acres)
-        <input
-          type="number"
-          min={1}
-          max={5000}
-          step={1}
-          value={spec.acres}
-          onChange={(event) => edit({ acres: clampSpecNumber(Number(event.target.value), 1, 5000, spec.acres) })}
-        />
-      </label>
-      <label className="tf-check">
-        <input
-          type="checkbox"
-          checked={spec.airCooled}
-          onChange={(event) => edit(withWater(spec, spec.itMw, event.target.checked), false)}
-        />
-        Air-cooled (water use set to 0)
-      </label>
-      <label>
-        Water (gal/day)
-        <input
-          type="number"
-          min={0}
-          step={1000}
-          disabled={spec.airCooled}
-          value={spec.waterGalPerDay}
-          onChange={(event) => edit({ waterGalPerDay: clampSpecNumber(Number(event.target.value), 0, 50_000_000, spec.waterGalPerDay) })}
-        />
-      </label>
-      <p className="tf-hint">
-        Default water is {SCREENING_GAL_PER_KWH} gal per IT kWh, a screening placeholder. It resets when IT load, the preset, or the air-cooled toggle changes.
-      </p>
-      <label>
-        Redundancy
-        <select
-          value={spec.redundancy}
-          onChange={(event) => edit({ redundancy: event.target.value as Redundancy })}
-        >
-          <option value="N">N</option>
-          <option value="N+1">N+1</option>
-          <option value="2N">2N</option>
-        </select>
       </label>
 
-      <p className="tf-kicker tf-gap">Place it</p>
-      <button
-        type="button"
-        className={`tf-drag-card${armed ? ' is-on' : ''}`}
-        data-testid="testfit-drag-card"
-        onPointerDown={(event) => {
-          if (phone) {
-            event.preventDefault();
-            onArm();
-            return;
-          }
-          onDragStart(event);
-        }}
-      >
-        <strong>{spec.label}</strong>
-        <span>{spec.itMw} MW IT · {spec.acres} acres · {spec.redundancy}</span>
-        <em>{phone ? (armed ? 'Tap the map' : 'Tap, then tap the map') : 'Drag onto the map'}</em>
+      <div className="tf-presets">
+        {TEST_FIT_CONFIG.presets.map((preset) => (
+          <button
+            key={preset.id}
+            type="button"
+            data-testid={`testfit-archetype-${preset.id}`}
+            aria-pressed={spec.presetId === preset.id}
+            className={spec.presetId === preset.id ? 'is-on' : ''}
+            onClick={() => onSelection(selectionFromPreset(preset.id))}
+          >
+            {preset.label}
+          </button>
+        ))}
+      </div>
+      <p className="tf-hint">
+        {TEST_FIT_CONFIG.presets.find((preset) => preset.id === spec.presetId)?.summary || 'Custom selection.'}
+        {' '}Climate class: {spec.climateLabel}.
+      </p>
+
+      <div className="tf-place">
+        <button
+          type="button"
+          className={`tf-drag-card${armed ? ' is-on' : ''}${blocked ? ' is-blocked' : ''}`}
+          data-testid="testfit-drag-card"
+          disabled={blocked}
+          onPointerDown={(event) => {
+            if (blocked) return;
+            if (phone) {
+              event.preventDefault();
+              onArm();
+              return;
+            }
+            onDragStart(event);
+          }}
+        >
+          <strong>{spec.label}</strong>
+          <span>{spec.itMw} MW IT · {spec.acres} acres · {spec.redundancy === 'block' ? 'Block-redundant' : spec.redundancy}</span>
+          <em>{blocked ? 'This combo is blocked' : phone ? (armed ? 'Tap the map' : 'Tap, then tap the map') : mode === 'fit' ? 'Drag to ask what fits' : 'Drag onto the map'}</em>
+        </button>
+        <button type="button" data-testid="testfit-place-center" disabled={blocked} onClick={onPlaceCenter}>
+          {mode === 'fit' ? 'Ask at map center' : 'Place at map center'}
+        </button>
+      </div>
+
+      {spec.issues.map((issue) => (
+        <p key={issue.id} className={`tf-issue is-${issue.level}`} data-testid={`testfit-issue-${issue.level}`} role={issue.level === 'block' ? 'alert' : 'status'}>
+          {issue.level === 'block' ? 'Blocked. ' : 'Warning. '}{issue.message}
+        </p>
+      ))}
+
+      <div className="tf-outputs" data-testid="testfit-outputs">
+        <p className="tf-kicker">Rule of thumb</p>
+        {displayRows('map').map((row) => (
+          <div key={row.id}>
+            <span>{row.label}</span>
+            <strong>{formatSpecOutput(row, spec.outputs)}</strong>
+          </div>
+        ))}
+        <div>
+          <span>Adequate line</span>
+          <strong>{lineNote || 'Drop a site'}</strong>
+        </div>
+        <p className="tf-disclaimer">{spec.disclaimer}</p>
+      </div>
+
+      {TEST_FIT_CONFIG.components.map((component) => (
+        <label key={component.id}>
+          {component.label}
+          <select
+            data-testid={`testfit-component-${component.id}`}
+            value={selection.choices[component.id] ?? ''}
+            onChange={(event) => onSelection({
+              ...selection,
+              choices: { ...selection.choices, [component.id]: event.target.value },
+            })}
+          >
+            {component.options.map((option) => (
+              <option key={option.id} value={option.id}>{option.label}</option>
+            ))}
+          </select>
+          {component.hint && <span className="tf-hint">{component.hint}</span>}
+        </label>
+      ))}
+
+      <button type="button" className="tf-text-btn" onClick={() => setAssumptionsOpen((open) => !open)}>
+        {assumptionsOpen ? 'Hide sizing assumptions' : 'Show sizing assumptions'}
       </button>
-      <button type="button" data-testid="testfit-place-center" onClick={onPlaceCenter}>
-        Place at map center
-      </button>
+      {assumptionsOpen && (
+        <div className="tf-assumptions" data-testid="testfit-assumptions">
+          {TEST_FIT_CONFIG.notes.map((note) => <p key={note} className="tf-hint">{note}</p>)}
+          <ul>
+            {rows.map((row) => (
+              <li key={`${row.group}-${row.name}`}>
+                <span>{row.group} · {row.name}</span>
+                <strong>{row.value}</strong>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
 
     </div>
   );

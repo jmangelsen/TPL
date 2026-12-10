@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { LINE_SEARCH_MILES, SUB_SEARCH_MILES } from '../../lib/testfit/nearest';
 import { SCREEN_DISCLAIMER, SCREEN_RULES } from '../../lib/testfit/screen';
-import { formatGallons, formatMw } from '../../lib/testfit/spec';
+import { RULE_OF_THUMB, displayRows, formatGallons, formatMw, formatSpecOutput } from '../../lib/testfit/spec';
 import type { SiteReport } from '../../lib/testfit/report';
 
 interface Props {
@@ -57,6 +57,45 @@ export function ReportCard({ report, busy, saveMessage, onNudge, onRotate, onSav
         <strong>{formatMw(report.gridMw)} MW</strong>
         <span> grid · {formatMw(report.spec.itMw)} MW IT × {report.spec.pue} PUE</span>
       </p>
+      {report.fit && (
+        <div data-testid="testfit-fit">
+          <h3>What fits here</h3>
+          <p className="tf-disclaimer">{report.fit.disclaimer}</p>
+          <p className="tf-hint" data-testid="testfit-fit-limit">{report.fit.limitingFactor}</p>
+          <p className="tf-hint">{report.fit.appliedNote}</p>
+          <ul>
+            {report.fit.presets.map((preset) => (
+              <li key={preset.presetId} data-testid={`testfit-fit-${preset.presetId}`}>
+                <strong>{preset.label}</strong>
+                <span>
+                  {formatMw(preset.maxItMw)} MW IT max · default {formatMw(preset.defaultItMw)} MW {preset.defaultFits ? 'fits' : 'does not fit'} · PUE {preset.pue}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      <div className="tf-outputs" data-testid="testfit-report-outputs">
+        <p className="tf-kicker">Rule of thumb</p>
+        {report.spec.outputs && displayRows('panel').map((row) => (
+          <div key={row.id}>
+            <span>{row.label}</span>
+            <strong>{formatSpecOutput(row, report.spec.outputs)}</strong>
+          </div>
+        ))}
+        <div>
+          <span>Adequate line</span>
+          <strong>
+            ≥ {report.screen.minKv} kV · {report.screen.skipped ? 'not screened' : report.screen.nearestQualifyingMiles == null ? 'none in window' : `${report.screen.nearestQualifyingMiles.toFixed(1)} mi`}
+          </strong>
+        </div>
+        <p className="tf-disclaimer">{report.spec.disclaimer || RULE_OF_THUMB}</p>
+      </div>
+      {report.spec.issues?.map((issue) => (
+        <p key={issue.id} className={`tf-issue is-${issue.level}`} data-testid={`testfit-report-issue-${issue.level}`}>
+          {issue.level === 'block' ? 'Blocked. ' : 'Warning. '}{issue.message}
+        </p>
+      ))}
       <p className={`tf-screen ${screenClass}`} data-testid="testfit-screen">
         {busy ? 'Updating distances… ' : ''}{report.screen.headline}
       </p>
@@ -148,10 +187,13 @@ export function ReportCard({ report, busy, saveMessage, onNudge, onRotate, onSav
         ))}
       </ul>
 
-      <h3>Water and redundancy</h3>
+      <h3>Components</h3>
       <p className="tf-hint">
-        {report.spec.airCooled ? 'Air-cooled. Water use set to 0.' : `${formatGallons(report.spec.waterGalPerDay)} gal/day.`}
-        {' '}Redundancy {report.spec.redundancy}.
+        {report.spec.choices
+          ? `${report.spec.coolingId} · ${report.spec.densityId} · ${report.spec.redundancy === 'block' ? 'Block-redundant' : report.spec.redundancy}. `
+          : ''}
+        {report.spec.airCooled ? 'Air-cooled chillers. Water use is 0.' : `${formatGallons(report.spec.waterGalPerDay)} gal/day.`}
+        {report.spec.climateLabel ? ` Climate ${report.spec.climateLabel}.` : ''}
       </p>
 
       <div className="tf-actions">

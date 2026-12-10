@@ -4,6 +4,8 @@ import type { LonLat } from './footprint';
 import type { NearbyDc, NearbyLine, NearbyPlant, NearbySub, PlantRow, DcRow, RawFeature } from './nearest';
 import { nearestDataCenters, nearestPlants, nearestSubstations, rankLines } from './nearest';
 import { screenLoad, type ScreenResult } from './screen';
+import type { FitEstimate } from './engine';
+import { REDUNDANCY_SCREEN_LABEL } from './assumptions';
 import { formatMw, gridMw, type BuildingSpec } from './spec';
 
 export interface LineBand {
@@ -37,6 +39,8 @@ export interface SiteReport {
   lineSource: 'power-tiles' | 'partial-extract' | 'none';
   subSource: 'power-tiles' | 'geojson' | 'none';
   highlight: MapHighlight;
+  /** Set when the drop was a "what fits here" estimate. */
+  fit: FitEstimate | null;
 }
 
 const BANDS = [69, 115, 138, 230, 345, 500, 735];
@@ -52,6 +56,7 @@ export interface ReportInputs {
   lineSource: SiteReport['lineSource'];
   subSource: SiteReport['subSource'];
   dataAsOf: DataAsOf;
+  fit?: FitEstimate | null;
 }
 
 function closestAtOrAbove(lines: NearbyLine[], minKv: number): NearbyLine | null {
@@ -88,9 +93,10 @@ export function buildReport(input: ReportInputs): SiteReport {
   const nearest = lines[0] ?? null;
   const same = nearest && qualifying && nearest.objectId && nearest.objectId === qualifying.objectId;
 
+  const redundancyLabel = REDUNDANCY_SCREEN_LABEL[input.spec.redundancy] ?? input.spec.redundancy;
   let redundancyNote = 'N does not ask for a second feed.';
-  if (input.spec.redundancy === 'N+1' || input.spec.redundancy === '2N') {
-    const label = input.spec.redundancy;
+  if (input.spec.redundancy === 'N+1' || input.spec.redundancy === '2N' || input.spec.redundancy === 'block') {
+    const label = redundancyLabel;
     if (screen.secondFeed === 'met' && screen.secondFeedBy === 'lines') {
       redundancyNote = `${label} found two distinct lines at or above ${screen.minKv} kV inside ${screen.withinMiles} miles. Shared corridors are not separated.`;
     } else if (screen.secondFeed === 'met') {
@@ -118,6 +124,7 @@ export function buildReport(input: ReportInputs): SiteReport {
     redundancyNote,
     lineSource: lines.length ? input.lineSource : 'none',
     subSource: substations.length ? input.subSource : 'none',
+    fit: input.fit ?? null,
     highlight: {
       sub: substations[0] ? [substations[0].lng, substations[0].lat] : null,
       subObjectId: substations[0]?.objectId ?? null,
