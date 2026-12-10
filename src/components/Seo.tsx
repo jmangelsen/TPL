@@ -76,6 +76,18 @@ const EXACT: Record<string, Meta> = {
     title: 'Ground Truth | The Physical Layer',
     description: 'Public context on proposed data centers for local officials, residents, and reporters.',
   },
+  '/map': {
+    title: 'US power grid map | The Physical Layer',
+    description: 'Transmission lines, substations, and power plants across the United States, with voltage and fuel on one dark map.',
+  },
+  '/ground-truth/map': {
+    title: 'Data center map | The Physical Layer',
+    description: 'Proposed data centers plotted on the US grid, with nearby plants, lines, and water.',
+  },
+  '/ground-truth/water-stress': {
+    title: 'Water stress map | The Physical Layer',
+    description: 'Baseline water stress for North American basins, with data centers and hydro plants in the same view.',
+  },
   '/failures': {
     title: 'Failure case studies | The Physical Layer',
     description: 'Case studies of data center projects that stalled on physical constraints.',

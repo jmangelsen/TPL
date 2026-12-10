@@ -5,6 +5,7 @@ import type { LayerVisibility, TechFilter, TxBandFilter } from './Infrastructure
 import { PLANT_TECH_COLORS, TX_BAND_DEFS } from '../../lib/gridTheme';
 import { OutageLegendNote } from './outage-banner/OutageLegendNote';
 import { SearchBar, type MapSearchHit } from './SearchBar';
+import { TplMark } from './TplMark';
 import './legendSidebar.css';
 
 const TECH_ORDER = [
@@ -105,6 +106,7 @@ export function FilterPanel({ layerVis, onToggleLayer, techFilter, onToggleTech,
       {phone && <PhoneSheetBar onClose={close} />}
       <div className="tpl-legend-head">
         <div>
+          <TplMark />
           <div className="tpl-legend-kicker">Grid layers</div>
           <div className="tpl-legend-title">US infrastructure</div>
           <div className="tpl-legend-sub">EIA-860 · HIFLD</div>

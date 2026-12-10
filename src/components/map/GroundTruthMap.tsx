@@ -9,6 +9,7 @@ import { GroundTruthInfoPanel } from './GroundTruthInfoPanel';
 import { WATER_SOURCES, WATER_LAYERS, WATER_LAYER_IDS } from '../../lib/waterLayerConfig';
 import { InfoCard, type InspectedFeature, type InspectedKind } from './InfoCard';
 import { buildPlantCard, buildTransmissionCard, buildDataCenterCard, inspectWater } from '../../lib/cardModels';
+import { enrichDataCenterCard } from '../../lib/dcProfile';
 import { useGridRouting, type RouteSelection } from './useGridRouting';
 
 const mapboxgl = maplibregl;
@@ -80,6 +81,7 @@ export const GroundTruthMap = () => {
   const [routeSel, setRouteSel] = useState<RouteSelection>(null);
   const [mapSize, setMapSize] = useState({ width: 0, height: 0 });
   const waterReq = useRef(0);
+  const dcReq = useRef(0);
   const routing = useGridRouting(mapRef, routeSel, mapLoaded && dataLoaded);
 
   useEffect(() => {
@@ -344,12 +346,24 @@ export const GroundTruthMap = () => {
             const ll: [number, number] = f.geometry.type === 'Point' ? (f.geometry as any).coordinates : [e.lngLat.lng, e.lngLat.lat];
             const pt = map.project(ll);
             const base = { lngLat: ll, screenPoint: { x: pt.x, y: pt.y }, pinned: true };
-            if (kind === 'dataCenter') { setSelection(f.properties); setRouteSel(null); setInspected(buildDataCenterCard(f.properties, base)); }
+            if (kind === 'dataCenter') {
+              setSelection(f.properties); setRouteSel(null);
+              const card = buildDataCenterCard(f.properties, base);
+              setInspected(card);
+              const token = ++dcReq.current;
+              enrichDataCenterCard(f.properties || {}, base).then(next => {
+                if (token !== dcReq.current) return;
+                setInspected(prev => prev && prev.pinned && prev.kind === 'dataCenter' && prev.id === next.id
+                  ? { ...next, screenPoint: prev.screenPoint }
+                  : prev);
+              });
+            }
             else if (kind === 'plant') { setRouteSel(null); setInspected(buildPlantCard(f.properties, base)); }
             else { setRouteSel({ type: 'transmission', props: f.properties, lngLat: ll }); setInspected(buildTransmissionCard(f.properties, base)); }
             return;
           }
           waterReq.current++;
+          dcReq.current++;
           setInspected(null); setRouteSel(null);
         });
 
@@ -444,6 +458,7 @@ export const GroundTruthMap = () => {
         </div>
       )}
       <SearchBar onSelect={() => {}} />
+      {routing.backControl}
       <GroundTruthMapPanel layers={layers} setLayers={setLayers} filters={filters} setFilters={setFilters} />
       {selection && (
         <GroundTruthInfoPanel selection={selection} onClose={() => setSelection(null)} />
