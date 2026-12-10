@@ -4,11 +4,12 @@ import {
   DOCK_OPTIONS, clampRect, dockRect, isPhoneWidth, snapTarget, usableBox,
   useCardPlacement, type Box, type DockId, type Rect,
 } from '../../lib/cardDock';
+import { TplMark } from './TplMark';
 
 /**
- * Click-to-inspect card, laid out like OpenGridWorks' map cards (our own implementation):
- * accent bar + title, big headline (kV / MW), fuel tag, label/value rows, source badges,
- * a short explainer box, and an optional "nearby" list. Values with no source render as "—".
+ * Click-to-inspect card. Square brass header, feature color as a swatch, then the
+ * headline, fuel or voltage tag, label/value rows, source badges, and nearby lists.
+ * Values with no source render as "—".
  */
 export type InspectedKind = 'plant' | 'dataCenter' | 'substation' | 'transmission' | 'water' | 'watershed' | 'outage' | 'alert' | 'wildfire' | 'psps' | 'drought' | 'balancingAuthority';
 
@@ -209,8 +210,9 @@ export function InfoCard({ inspected, mapWidth, mapHeight, onClose, children }: 
         </div>
       )}
       <div className="tpl-ic-content-scroll">
-        <div className="tpl-ogw-head" style={{ borderLeftColor: accent }}>
-          <div className="tpl-ogw-kind">{KIND_LABEL[inspected.kind]}{inspected.pinned ? '' : ' · hover'}</div>
+        <div className="tpl-ogw-head">
+          <TplMark />
+          <div className="tpl-ogw-kind"><i className="tpl-kind-swatch" style={{ background: accent }} />{KIND_LABEL[inspected.kind]}{inspected.pinned ? '' : ' · hover'}</div>
           <div className="tpl-ogw-title">{inspected.title}</div>
           {inspected.headline && <div className="tpl-ogw-headline">{inspected.headline}</div>}
           {inspected.tag && (
