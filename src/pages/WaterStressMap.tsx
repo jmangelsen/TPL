@@ -2,7 +2,7 @@ import React, { useState, useEffect, useRef, useMemo } from 'react';
 import * as maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import type { LayerSpecification, SourceSpecification } from 'maplibre-gl';
-import { BASEMAP_STYLE } from '../lib/basemap';
+import { BASEMAP_STYLE, DC_DIAMOND_ID, ensureDiamondImage, installMissingStyleImages } from '../lib/basemap';
 import { Layers, Droplets, Droplet, Globe, ArrowLeft, X } from 'lucide-react';
 import { Link, useNavigate } from 'react-router-dom';
 import { MapLayoutShell } from '../components/map/MapLayoutShell';
@@ -64,7 +64,7 @@ export function WaterStressMap() {
   });
 
   const mapContainer = useRef<HTMLDivElement>(null);
-  const mapRef = useRef<mapboxgl.Map | null>(null);
+  const mapRef = useRef<maplibregl.Map | null>(null);
   const [mapError, setMapError] = useState<string | null>(null);
   // OGW-style cards for water bodies + EIA-860 hydro plants; hydro totals per Aqueduct basin
   const [inspected, setInspected] = useState<InspectedFeature | null>(null);
@@ -107,6 +107,7 @@ export function WaterStressMap() {
       center: [-95, 38],
       zoom: 3.5,
     });
+    installMissingStyleImages(map);
 
     map.on('error', (event) => {
       setMapError(event.error?.message || 'Basemap failed to load');
@@ -196,17 +197,23 @@ export function WaterStressMap() {
 
           map.addSource('facilities', { type: 'geojson', data: fData });
           
+          ensureDiamondImage(map);
           map.addLayer({
             id: 'data-centers-context',
-            type: 'circle',
+            type: 'symbol',
             source: 'facilities',
-            layout: { visibility: filters.showDataCenters ? 'visible' : 'none' },
+            layout: {
+              visibility: filters.showDataCenters ? 'visible' : 'none',
+              'icon-image': DC_DIAMOND_ID,
+              'icon-size': 0.28,
+              'icon-allow-overlap': true,
+              'icon-ignore-placement': true,
+            },
             paint: {
-              'circle-radius': 4,
-              'circle-color': '#FFFFFF',
-              'circle-stroke-color': '#1A2A35',
-              'circle-stroke-width': 1,
-              'circle-opacity': 0.85
+              'icon-color': '#FFFFFF',
+              'icon-opacity': 0.9,
+              'icon-halo-color': '#1A2A35',
+              'icon-halo-width': 1,
             }
           });
 

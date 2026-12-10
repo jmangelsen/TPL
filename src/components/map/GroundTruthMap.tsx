@@ -2,7 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import * as maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import type { LayerSpecification, SourceSpecification } from 'maplibre-gl';
-import { BASEMAP_STYLE } from '../../lib/basemap';
+import { BASEMAP_STYLE, DC_DIAMOND_ID, ensureDiamondImage, installMissingStyleImages } from '../../lib/basemap';
 import { SearchBar } from './SearchBar';
 import { GroundTruthMapPanel, type LayerVisibility, type FilterState } from './GroundTruthMapPanel';
 import { GroundTruthInfoPanel } from './GroundTruthInfoPanel';
@@ -40,7 +40,7 @@ const impactColors: Record<string, string> = {
 
 export const GroundTruthMap = () => {
   const mapContainer = useRef<HTMLDivElement>(null);
-  const mapRef = useRef<mapboxgl.Map | null>(null);
+  const mapRef = useRef<maplibregl.Map | null>(null);
   const [mapLoaded, setMapLoaded] = useState(false);
   const [mapError, setMapError] = useState<string | null>(null);
   const [dataLoaded, setDataLoaded] = useState(false);
@@ -112,6 +112,7 @@ export const GroundTruthMap = () => {
       center: [-96.5, 39.8],
       zoom: 4,
     });
+    installMissingStyleImages(map);
 
     map.on('error', (event: any) => {
       // Ocean/empty tiles of the static power tileset don't exist; the dev server answers with HTML. Not fatal.
@@ -231,16 +232,20 @@ export const GroundTruthMap = () => {
           }
         });
 
-        // Add markers (status color)
-        // Note: diamond logic can be done with icons or we can draw them via a symbol layer with SDF icons.
-        // For simplicity right now, use circles for everything and adjust colors according to 'status'.
+        // Data centers are diamonds. The impact halo and CBA ring stay circles behind them.
+        ensureDiamondImage(map);
         map.addLayer({
           id: 'gt-markers',
-          type: 'circle',
+          type: 'symbol',
           source: 'gt-facilities',
+          layout: {
+            'icon-image': DC_DIAMOND_ID,
+            'icon-size': 0.34,
+            'icon-allow-overlap': true,
+            'icon-ignore-placement': true,
+          },
           paint: {
-            'circle-radius': 5,
-            'circle-color': [
+            'icon-color': [
               'match', ['get', 'status'],
               'operational', statusColors.OPERATIONAL,
               'building', statusColors.BUILDING,
@@ -251,9 +256,9 @@ export const GroundTruthMap = () => {
               'early_warning', statusColors.EARLY_WARNING,
               '#FFFFFF'
             ],
-            'circle-opacity': 0.9,
-            'circle-stroke-width': 1,
-            'circle-stroke-color': '#222'
+            'icon-opacity': 0.95,
+            'icon-halo-color': '#111111',
+            'icon-halo-width': 0.6,
           }
         });
 
@@ -404,12 +409,12 @@ export const GroundTruthMap = () => {
     // Wait, the spec says "overlay — applies a ring/halo to markers". So if unchecked, halo disappears. 
     // Let's filter the halo layer.
     const activeImpacts = ['CRITICAL', 'ELEVATED', 'MONITORED'].filter(k => layers[('IMPACT_' + k) as keyof LayerVisibility]).map(s => s.toLowerCase());
-    map.setFilter('gt-impact-halo', [...filterArr, ['in', ['get', 'impact_tier'], ['literal', activeImpacts]]]);
+    map.setFilter('gt-impact-halo', [...filterArr, ['in', ['get', 'impact_tier'], ['literal', activeImpacts]]] as any);
 
     const activeCbas = ['NONE', 'IN_NEGOTIATION', 'SIGNED', 'COMPLIANCE_DISPUTED'].filter((k: string) => layers[('CBA_' + k) as keyof LayerVisibility]).map(s => s.toLowerCase().replace('compliance_disputed', 'disputed'));
-    map.setFilter('gt-cba-border', [...filterArr, ['in', ['get', 'cba_status'], ['literal', activeCbas]]]);
+    map.setFilter('gt-cba-border', [...filterArr, ['in', ['get', 'cba_status'], ['literal', activeCbas]]] as any);
 
-    map.setFilter('gt-markers', filterArr);
+    map.setFilter('gt-markers', filterArr as any);
     
     const txVis = layers.TRANSMISSION ? 'visible' : 'none';
     ['context-transmission-glow', 'context-transmission-layer'].forEach(id => {
