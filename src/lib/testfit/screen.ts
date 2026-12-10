@@ -1,23 +1,16 @@
 /**
  * Rough voltage screen for a candidate load.
- * These bands are a desk check for whether a nearby line is in a plausible class.
+ * The bands live in assumptions.ts so the sizing engine and this screen share one table.
+ * They are a desk check for whether a nearby line is in a plausible class.
  * They are not an interconnection, deliverability, or contingency study.
  */
+import { REDUNDANCY_SCREEN_LABEL, TEST_FIT_CONFIG, voltageRuleForGridMw, type RedundancyCode, type VoltageScreenRule } from './assumptions';
+
 export const SCREEN_DISCLAIMER = 'Screening estimate, not an interconnection study.';
 
-export interface ScreenRule {
-  maxGridMw: number;
-  minKv: number;
-  withinMiles: number;
-}
+export type ScreenRule = VoltageScreenRule;
 
-export const SCREEN_RULES: ScreenRule[] = [
-  { maxGridMw: 25, minKv: 69, withinMiles: 8 },
-  { maxGridMw: 80, minKv: 115, withinMiles: 12 },
-  { maxGridMw: 200, minKv: 230, withinMiles: 15 },
-  { maxGridMw: 500, minKv: 345, withinMiles: 20 },
-  { maxGridMw: Infinity, minKv: 500, withinMiles: 25 },
-];
+export const SCREEN_RULES: ScreenRule[] = TEST_FIT_CONFIG.voltageScreen;
 
 export interface ScreenInputLine {
   miles: number;
@@ -31,7 +24,7 @@ export interface ScreenInputSub {
   id?: string | null;
 }
 
-export type ScreenRedundancy = 'N' | 'N+1' | '2N';
+export type ScreenRedundancy = RedundancyCode;
 export type SecondFeed = 'not-required' | 'met' | 'missing' | 'skipped';
 
 export interface ScreenResult {
@@ -52,7 +45,7 @@ export interface ScreenResult {
 }
 
 export function ruleForGridMw(gridMw: number): ScreenRule {
-  return SCREEN_RULES.find((rule) => gridMw <= rule.maxGridMw) ?? SCREEN_RULES[SCREEN_RULES.length - 1];
+  return voltageRuleForGridMw(gridMw, SCREEN_RULES);
 }
 
 export interface ScreenOptions {
@@ -84,7 +77,8 @@ export function screenLoad(
 ): ScreenResult {
   const rule = ruleForGridMw(gridMw);
   const redundancy = options.redundancy ?? 'N';
-  const needsSecond = redundancy === 'N+1' || redundancy === '2N';
+  const redundancyName = REDUNDANCY_SCREEN_LABEL[redundancy] ?? redundancy;
+  const needsSecond = redundancy === 'N+1' || redundancy === '2N' || redundancy === 'block';
   const qualifying = lines.filter((line) => line.voltageKv != null && line.voltageKv >= rule.minKv);
   const nearest = qualifying.length
     ? qualifying.reduce((best, line) => (line.miles < best.miles ? line : best))
@@ -147,7 +141,7 @@ export function screenLoad(
       : `Nearest ${rule.minKv} kV or higher line is ${nearestMiles} miles out, past the ${rule.withinMiles} mile screen.`;
   let headline = voltageHeadline;
   if (voltagePass && secondFeed === 'missing') {
-    headline = `A ${rule.minKv} kV line is inside ${rule.withinMiles} miles, but ${redundancy} needs a second line or a second substation in that window.`;
+    headline = `A ${rule.minKv} kV line is inside ${rule.withinMiles} miles, but ${redundancyName} needs a second line or a second substation in that window.`;
   } else if (voltagePass && secondFeed === 'met') {
     const kind = secondFeedBy === 'substations' ? 'substation' : 'line';
     headline = `A ${rule.minKv} kV line is inside ${rule.withinMiles} miles, and a second ${kind} feed is inside that window.`;

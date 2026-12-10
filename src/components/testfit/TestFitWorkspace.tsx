@@ -6,10 +6,12 @@ import { loadMapData, type MapData } from '../../lib/mapData';
 import { loadDataAsOf, type DataAsOf } from '../../lib/testfit/asOf';
 import { dcProfileSnippet } from '../../lib/testfit/dcContext';
 import { exportReportsCsv, exportReportsJson, exportSavedCsv, exportSavedJson } from '../../lib/testfit/exportReport';
+import { TEST_FIT_CONFIG } from '../../lib/testfit/assumptions';
+import { applyFit, climateFromLonLat, resolveScenario, sameSelection, selectionFromPreset, whatFits, type ScenarioSelection } from '../../lib/testfit/engine';
 import { nudge, zoomForFootprint, type LonLat } from '../../lib/testfit/footprint';
-import type { DcRow, PlantRow, RawFeature } from '../../lib/testfit/nearest';
+import { rankLines, type DcRow, type PlantRow, type RawFeature } from '../../lib/testfit/nearest';
 import { buildReport, type SiteReport } from '../../lib/testfit/report';
-import { PRESETS, type BuildingSpec } from '../../lib/testfit/spec';
+import { formatMw, mapCalloutFromSpec, selectionFromSpec, specFromResult, type BuildingSpec } from '../../lib/testfit/spec';
 import { loadSavedSites, MAX_SAVED_SITES, siteFromReport, writeSavedSites, type SavedSite } from '../../lib/testfit/storage';
 import { CompareTray } from './CompareTray';
 import { ReportCard } from './ReportCard';
@@ -73,7 +75,9 @@ export function TestFitWorkspace({ email, via }: Props) {
   const phone = usePhone();
   const handleRef = useRef<TestFitMapHandle | null>(null);
   const onReady = useCallback((handle: TestFitMapHandle) => { handleRef.current = handle; }, []);
-  const [spec, setSpec] = useState<BuildingSpec>(PRESETS[2]);
+  const [selection, setSelection] = useState<ScenarioSelection>(() => selectionFromPreset(TEST_FIT_CONFIG.defaultPresetId));
+  const [mode, setMode] = useState<'size' | 'fit'>('size');
+  const [anchor, setAnchor] = useState<LonLat | null>(null);
   const [center, setCenter] = useState<LonLat | null>(null);
   const [rotation, setRotation] = useState(0);
   const [settle, setSettle] = useState(0);
@@ -96,8 +100,19 @@ export function TestFitWorkspace({ email, via }: Props) {
   const fallbackSubs = useRef<RawFeature[]>([]);
   const centerRef = useRef(center);
   const rotationRef = useRef(rotation);
+  const selectionRef = useRef(selection);
+  const modeRef = useRef(mode);
   centerRef.current = center;
   rotationRef.current = rotation;
+  selectionRef.current = selection;
+  modeRef.current = mode;
+  const climatePoint = center ?? anchor;
+  const spec: BuildingSpec = specFromResult(resolveScenario(
+    selection,
+    climatePoint ? { center: climatePoint } : { climateId: TEST_FIT_CONFIG.defaultClimateId },
+  ));
+  const specRef = useRef(spec);
+  specRef.current = spec;
 
   useEffect(() => {
     let dead = false;
@@ -129,8 +144,28 @@ export function TestFitWorkspace({ email, via }: Props) {
       if (dead) return;
       const lineFeatures = hits.lines.length ? hits.lines : fallbackLines.current;
       const subFeatures = hits.subs.length ? hits.subs : fallbackSubs.current;
+      const climateId = climateFromLonLat(origin[0], origin[1]);
+      let active = selectionRef.current;
+      let fit: SiteReport['fit'] = null;
+      if (modeRef.current === 'fit') {
+        const ranked = rankLines(origin, lineFeatures);
+        const applied = applyFit(whatFits(
+          ranked.map((line) => ({ miles: line.miles, voltageKv: line.voltageKv })),
+          { climateId },
+        ));
+        fit = applied.fit;
+        if (applied.selection) {
+          active = applied.selection;
+          const next = applied.selection;
+          setSelection((current) => (sameSelection(current, next) ? current : next));
+          if (!sameSelection(selectionRef.current, next)) {
+            const acres = specFromResult(resolveScenario(next, { climateId, center: origin })).acres;
+            handleRef.current?.flyTo(origin, zoomForFootprint(origin[1], acres));
+          }
+        }
+      }
       setReport(buildReport({
-        spec,
+        spec: specFromResult(resolveScenario(active, { climateId, center: origin })),
         center: origin,
         rotationDeg: rotationRef.current,
         lineFeatures,
@@ -140,24 +175,33 @@ export function TestFitWorkspace({ email, via }: Props) {
         lineSource: hits.lines.length ? 'power-tiles' : fallbackLines.current.length ? 'partial-extract' : 'none',
         subSource: hits.subs.length ? 'power-tiles' : fallbackSubs.current.length ? 'geojson' : 'none',
         dataAsOf: asOf,
+        fit,
       }));
       setBusy(false);
     });
     return () => { dead = true; };
-  }, [settle, spec, asOf, mapData]);
+  }, [settle, selection, mode, asOf, mapData]);
 
   useEffect(() => {
     setReport((prev) => (prev && prev.rotationDeg !== rotation ? { ...prev, rotationDeg: rotation } : prev));
   }, [rotation]);
 
+  useEffect(() => {
+    const origin = centerRef.current;
+    if (!origin || !handleRef.current) return;
+    handleRef.current.flyTo(origin, zoomForFootprint(origin[1], specRef.current.acres));
+  }, [spec.acres]);
+
   const place = useCallback((next: LonLat) => {
+    if (specRef.current.blocked) return;
+    setAnchor(next);
     setCenter(next);
     setArmed(false);
     setSaveMessage('');
     setSettle((n) => n + 1);
     if (phone) setSheet(null);
-    handleRef.current?.flyTo(next, zoomForFootprint(next[1], spec.acres));
-  }, [phone, spec.acres]);
+    handleRef.current?.flyTo(next, zoomForFootprint(next[1], specRef.current.acres));
+  }, [phone]);
 
   const onDragStart = (event: React.PointerEvent<HTMLButtonElement>) => {
     event.preventDefault();
@@ -190,7 +234,10 @@ export function TestFitWorkspace({ email, via }: Props) {
   };
 
   const focusSaved = (site: SavedSite) => {
-    setSpec(site.report.spec);
+    const restored = selectionFromSpec(site.report.spec);
+    if (restored) setSelection(restored);
+    setMode('size');
+    setAnchor(site.report.center);
     setCenter(site.report.center);
     setRotation(site.report.rotationDeg);
     setReport(site.report);
@@ -198,6 +245,21 @@ export function TestFitWorkspace({ email, via }: Props) {
     handleRef.current?.flyTo(site.report.center, zoomForFootprint(site.report.center[1], site.report.spec.acres));
     if (phone) setSheet('report');
   };
+
+  const editSelection = (next: ScenarioSelection) => {
+    setMode('size');
+    setSelection(next);
+  };
+
+  const lineNote = !report
+    ? null
+    : `≥ ${report.screen.minKv} kV · ${report.screen.skipped ? 'not screened' : report.screen.nearestQualifyingMiles == null ? 'none in window' : `${report.screen.nearestQualifyingMiles.toFixed(1)} mi`}`;
+  const callout = center && report
+    ? mapCalloutFromSpec(report.spec.outputs ? report.spec : spec, {
+      line: lineNote,
+      banner: report.fit ? `Voltage limit · ${formatMw(report.fit.maxGridMw)} MW grid` : null,
+    })
+    : null;
 
   const leave = async () => {
     if (via !== 'dev-bypass') await signOut(auth);
@@ -232,7 +294,8 @@ export function TestFitWorkspace({ email, via }: Props) {
         acres={spec.acres}
         rotationDeg={rotation}
         highlight={report?.highlight ?? null}
-        armed={armed}
+        callout={callout}
+        armed={armed && !spec.blocked}
         onPlace={place}
         onMove={setCenter}
         onMoveEnd={() => setSettle((n) => n + 1)}
@@ -243,17 +306,24 @@ export function TestFitWorkspace({ email, via }: Props) {
         <aside className="tf-dock tf-dock-left">
           {phone && <button type="button" className="tf-close" onClick={() => setSheet(null)}>Close</button>}
           <SpecPanel
+            selection={selection}
             spec={spec}
             phone={phone}
             armed={armed}
-            onSpec={setSpec}
+            mode={mode}
+            lineNote={lineNote}
+            onSelection={editSelection}
+            onMode={setMode}
             onDragStart={onDragStart}
-            onArm={() => { setArmed(true); setSheet(null); }}
+            onArm={() => { if (!spec.blocked) { setArmed(true); setSheet(null); } }}
             onPlaceCenter={() => {
               const current = handleRef.current?.getCenter();
               if (current) place(current);
             }}
-            onShortcut={(spot, zoom) => handleRef.current?.flyTo(spot, zoom)}
+            onShortcut={(spot, zoom) => {
+              if (!centerRef.current) setAnchor(spot);
+              handleRef.current?.flyTo(spot, zoom);
+            }}
           />
           {!phone && (
             <CompareTray
