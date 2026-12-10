@@ -14,6 +14,7 @@ export interface GridGraph {
   plantsByNode: Map<number, GraphPlant[]>;
   subNode: Record<string, number>;
   params: any;
+  built: string | null;
 }
 export interface RoutePath { plant: GraphPlant; km: number; lineOids: number[]; nodePath: number[]; hops: number }
 export interface RouteResult { start: RoutePath | null; largest: RoutePath | null; radiusKm: number; plantsReached: number; reachedMW: number }
@@ -52,7 +53,7 @@ export function loadGridGraph(): Promise<GridGraph> {
       const gp: GraphPlant = { id: p[0], name: p[1], mw: p[2], type: p[3], nodes: p[4], lon: p[5], lat: p[6], attachKm: p[7] };
       for (const n of gp.nodes) { const l = plantsByNode.get(n); if (l) l.push(gp); else plantsByNode.set(n, [gp]); }
     }
-    return { nodeLon, nodeLat, adjStart, adjNode, adjEdge, edgeOid, edgeKm, edgeKv, oidToEdge, plantsByNode, subNode: raw.subs, params: raw.params };
+    return { nodeLon, nodeLat, adjStart, adjNode, adjEdge, edgeOid, edgeKm, edgeKv, oidToEdge, plantsByNode, subNode: raw.subs, params: raw.params, built: typeof raw.built === 'string' ? raw.built : null };
   });
   graphPromise.catch(() => { graphPromise = null; });
   return graphPromise;

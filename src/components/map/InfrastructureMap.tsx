@@ -10,6 +10,7 @@ import { loadNationalSearchIndex, type SearchResult } from '../../lib/searchInde
 import { TX_BAND_DEFS, PLANT_COLOR_EXPR, plantRadius, restyleBasemap } from '../../lib/gridTheme';
 import { WATER_SOURCES, WATER_LAYERS, WATER_LAYER_IDS } from '../../lib/waterLayerConfig';
 import { buildPlantCard, buildSubstationCard, buildTransmissionCard, buildDataCenterCard, inspectWater } from '../../lib/cardModels';
+import { enrichDataCenterCard } from '../../lib/dcProfile';
 import { useGridRouting } from './useGridRouting';
 
 const mapboxgl = maplibregl;
@@ -46,6 +47,7 @@ export const InfrastructureMap = () => {
     lngLat?: [number, number];
   } | null>(null);
   const waterReq = useRef(0);
+  const dcReq = useRef(0);
   const [layersAdded, setLayersAdded] = useState(false);
   const [mapError, setMapError] = useState<string | null>(null);
   const [mapSize, setMapSize] = useState({ width: 0, height: 0 });
@@ -194,17 +196,20 @@ const txColorExpr = (): ExpressionSpecification => [
 
 
 
-      // One click handler, priority plants > data centers > substations > lines > water (4 px tolerance for thin lines)
+      // One click handler, priority plants > data centers > substations > lines > water.
+      // Diamonds get a wider pad so a finger tap lands on the pin.
       map.on('click', (e) => {
-        const order: [string[], InspectedKind][] = [
-          [['plants-fill', 'plants-labels'], 'plant'], [['data-centers-fill'], 'dataCenter'], [['substations-fill'], 'substation'],
-          [TX_BAND_DEFS.map(b => `tx-${b.id}`), 'transmission'], [['water-lakes-fill', 'water-rivers-hit'], 'water'],
+        const order: [string[], InspectedKind, number][] = [
+          [['plants-fill', 'plants-labels'], 'plant', 4],
+          [['data-centers-fill', 'data-centers-halo'], 'dataCenter', 18],
+          [['substations-fill'], 'substation', 4],
+          [TX_BAND_DEFS.map(b => `tx-${b.id}`), 'transmission', 4],
+          [['water-lakes-fill', 'water-rivers-hit'], 'water', 4],
         ];
-        const pad = 4;
-        const box: [[number, number], [number, number]] = [[e.point.x - pad, e.point.y - pad], [e.point.x + pad, e.point.y + pad]];
-        for (const [ids, kind] of order) {
+        for (const [ids, kind, pad] of order) {
           const layers = ids.filter(id => map.getLayer(id) && map.getLayoutProperty(id, 'visibility') !== 'none');
           if (!layers.length) continue;
+          const box: [[number, number], [number, number]] = [[e.point.x - pad, e.point.y - pad], [e.point.x + pad, e.point.y + pad]];
           const fs = map.queryRenderedFeatures(box, { layers });
           if (!fs.length) continue;
           const f = fs[0];
@@ -213,10 +218,21 @@ const txColorExpr = (): ExpressionSpecification => [
           setSelection(kind === 'transmission' || kind === 'substation'
             ? { type: kind, props: f.properties, lngLat: f.geometry.type === 'Point' ? (f.geometry as any).coordinates : [e.lngLat.lng, e.lngLat.lat] }
             : null);
-          setInspected(buildInspectedFromFeature(kind, f, map, true, e.lngLat));
+          const card = buildInspectedFromFeature(kind, f, map, true, e.lngLat);
+          setInspected(card);
+          if (kind === 'dataCenter') {
+            const token = ++dcReq.current;
+            enrichDataCenterCard(f.properties || {}, { lngLat: card.lngLat, screenPoint: card.screenPoint, pinned: true }).then(next => {
+              if (token !== dcReq.current) return;
+              setInspected(prev => prev && prev.pinned && prev.kind === 'dataCenter' && prev.id === next.id
+                ? { ...next, screenPoint: prev.screenPoint }
+                : prev);
+            });
+          }
           return;
         }
         waterReq.current++;
+        dcReq.current++;
         setInspected(null);
         setSelection(null);
       });

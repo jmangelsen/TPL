@@ -268,3 +268,19 @@ export function searchFeatures(query: string, maxPerGroup = 8): {
 
   return { plants, substations, transmission, total: plants.length + substations.length + transmission.length };
 }
+
+let subById: Map<number, SubRow> | null = null;
+
+/** HIFLD substation row from the national index, or null if the index is not loaded or the id is absent. */
+export function substationById(id: number): { id: number; name: string; kv: number } | null {
+  if (!ready) return null;
+  if (!subById) {
+    subById = new Map();
+    for (const row of subRows) subById.set(Number(row[0]), row);
+  }
+  const row = subById.get(Number(id));
+  if (!row) return null;
+  const raw = String(row[1] || '').trim();
+  const name = !raw || placeholder(raw) ? `HIFLD ${row[0]}` : titleCase(raw);
+  return { id: Number(row[0]), name, kv: Number(row[2]) || 0 };
+}
