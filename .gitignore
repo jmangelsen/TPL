@@ -21,3 +21,6 @@ rivers_dir/
 *.prj
 *.cpg
 test.geojson
+
+# Live-feed cache written by server/live (fetched payloads, not source)
+data/live/

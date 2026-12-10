@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState, useEffect } from 'react';
+import React, { lazy, Suspense, useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { 
   Droplets, 
@@ -31,72 +31,71 @@ import {
 import { TopoTile } from './components/ui/TopoTile';
 import { Routes, Route, Link, useNavigate, useLocation, Navigate } from 'react-router-dom';
 import { Glossary } from './components/Glossary';
-import { FlagshipArticle } from './components/FlagshipArticle';
-import { OperatorReports } from './components/OperatorReports';
-import { SubscribePage } from './pages/SubscribePage';
 import { SubscribeForm } from './components/SubscribeForm';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { Seo } from './components/Seo';
-import { AdminDashboard } from './components/AdminDashboard';
-import { AdminMapProjects } from './pages/admin/MapProjects';
-import { ReportRequests } from './pages/admin/ReportRequests';
-import { IntelligenceArchive } from './components/IntelligenceArchive';
-import { ConstraintMonitor } from './components/ConstraintMonitor';
-import { MonitorMethodology } from './pages/MonitorMethodology';
-import { Methodology } from './pages/Methodology';
-import { Funding } from './pages/Funding';
-import { Corrections } from './pages/Corrections';
-import { Pricing } from './pages/Pricing';
-import { Privacy } from './pages/Privacy';
-import { Terms } from './pages/Terms';
-import { MonitorReport } from './pages/MonitorReport';
+import {
+  FlagshipArticle,
+  OperatorReports,
+  SubscribePage,
+  AdminDashboard,
+  AdminMapProjects,
+  ReportRequests,
+  IntelligenceArchive,
+  ConstraintMonitor,
+  MonitorMethodology,
+  Methodology,
+  Funding,
+  Corrections,
+  Pricing,
+  Privacy,
+  Terms,
+  MonitorReport,
+  Signup,
+  Login,
+  EnterpriseRequest,
+  Waitlist,
+  Navigator,
+  SiteErrors,
+  EnterpriseLayout,
+  EnterpriseGuard,
+  Q2Report,
+  MarketTrackerHub,
+  BuildoutTrackerHub,
+  EvidenceSectorPage,
+  CompanyDetail,
+  ForecastIndex,
+  CategoryForecast,
+  ConstraintMap,
+  GroundTruth,
+  MapLayoutShell,
+  GroundTruthMap,
+  GroundTruthChildPage,
+  StubPage,
+  WaterStressMap,
+  MarketDossier,
+  InteractiveConstraintMap,
+  FailureCaseStudies,
+  MidwestAICampusPage,
+  MarketConstraintOutlook,
+  PowerOutlook,
+  CoolingOutlook,
+  WaterOutlook,
+  PermittingOutlook,
+  SupplyChainOutlook,
+  LaborOutlook,
+  ConstraintDetail,
+  ConstraintMonitorChild,
+  Sitemap,
+} from './routes/lazyPages';
+const TestFitPage = lazy(() => import('./pages/TestFitPage'));
 import { auth, db, signInWithGoogle } from './firebase';
 import { doc, getDoc } from 'firebase/firestore';
 import { signOut } from 'firebase/auth';
-import { Signup } from './pages/Signup';
-import { Login } from './pages/Login';
-import { EnterpriseRequest } from './pages/EnterpriseRequest';
-import { Waitlist } from './pages/Waitlist';
 import { ViewModeProvider } from './context/ViewModeContext';
 import { ViewModeToggle } from './components/admin/ViewModeToggle';
 import { useEffectiveTier } from './hooks/useEffectiveTier';
-import { Navigator } from './pages/admin/Navigator';
-import { SiteErrors } from './pages/admin/SiteErrors';
 import { isAdminEmail } from './lib/adminUtils';
-
-import { EnterpriseLayout } from './components/enterprise/EnterpriseLayout';
-import { EnterpriseGuard } from './components/enterprise/EnterpriseGuard';
-import { Q2Report } from './pages/enterprise/Q2Report';
-import { MarketTrackerHub } from './pages/tracker/MarketTrackerHub';
-import { BuildoutTrackerHub } from './pages/tracker/BuildoutTrackerHub';
-import { EvidenceSectorPage } from './pages/tracker/EvidenceSectorPage';
-import { CompanyDetail } from './pages/tracker/CompanyDetail';
-import { ForecastIndex } from './pages/forecast/ForecastIndex';
-import { CategoryForecast } from './pages/forecast/CategoryForecast';
-import { ConstraintMap } from './pages/ConstraintMap';
-import { GroundTruth } from './pages/GroundTruth';
-import { InfrastructureMap } from './components/map/InfrastructureMap';
-import { MapLayoutShell } from './components/map/MapLayoutShell';
-import { GroundTruthMap } from './components/map/GroundTruthMap';
-import { GroundTruthChildPage } from './pages/GroundTruthChildPage';
-import { StubPage } from './pages/StubPage';
-import { WaterStressMap } from './pages/WaterStressMap';
-import { MarketDossier } from './pages/MarketDossier';
-import { InteractiveConstraintMap } from './pages/InteractiveConstraintMap';
-import { FailureCaseStudies } from './pages/FailureCaseStudies';
-import { MidwestAICampusPage } from './pages/failures/MidwestAICampusPage';
-import { MarketConstraintOutlook } from './pages/MarketConstraintOutlook';
-
-import { PowerOutlook } from './pages/outlook/PowerOutlook';
-import { CoolingOutlook } from './pages/outlook/CoolingOutlook';
-import { WaterOutlook } from './pages/outlook/WaterOutlook';
-import { PermittingOutlook } from './pages/outlook/PermittingOutlook';
-import { SupplyChainOutlook } from './pages/outlook/SupplyChainOutlook';
-import { LaborOutlook } from './pages/outlook/LaborOutlook';
-import { ConstraintDetail } from './pages/constraints/ConstraintDetail';
-import { ConstraintMonitorChild } from './pages/constraints/ConstraintMonitorChild';
-
-import { Sitemap } from './pages/Sitemap';
 
 const Navbar = ({ isAdmin, user }: { isAdmin: boolean, user: any }) => {
   const [isOpen, setIsOpen] = useState(false);
@@ -134,7 +133,7 @@ const Navbar = ({ isAdmin, user }: { isAdmin: boolean, user: any }) => {
     await signInWithGoogle();
   };
 
-  const navLinks = [
+  const navLinks: { name: string; path: string; dropdown?: { name: string; path: string }[] }[] = [
     { name: 'Map', path: '/map' },
     { name: 'Water', path: '/ground-truth/water-stress' },
     { name: 'Research', path: '/article' },
@@ -638,7 +637,7 @@ const Home = () => {
               <div className="w-full h-full" style={{ backgroundImage: 'radial-gradient(circle, white 1px, transparent 1px)', backgroundSize: '30px 30px' }} />
             </div>
             <div className="w-3/4 max-w-md relative z-10 opacity-50">
-              <img 
+              <img loading="lazy" decoding="async" 
                 src="/tpl-seal.png" 
                 alt="TPL Seal" 
                 className="w-full h-auto object-contain invert drop-shadow-2xl"
@@ -716,7 +715,7 @@ const About = () => (
   <section className="py-16 md:py-40 px-6 bg-white min-h-[80vh] relative overflow-hidden">
     {/* Institutional Seal Watermark */}
     <div className="absolute top-1/2 right-0 -translate-y-1/2 translate-x-1/4 opacity-[0.05] pointer-events-none w-[400px] h-[400px] md:w-[700px] md:h-[700px]">
-      <img 
+      <img loading="lazy" decoding="async" 
         src="/tpl-seal.png" 
         alt="" 
         className="w-full h-full object-contain" 
@@ -737,7 +736,7 @@ const About = () => (
 
         {/* Foreground seal logo */}
         <div className="w-1/2 max-w-lg relative z-10 opacity-100 flex justify-center">
-          <img 
+          <img loading="lazy" decoding="async" 
             src="/tpl-seal.png" 
             alt="TPL Seal" 
             className="w-40 md:w-56 lg:w-64 h-auto object-contain invert drop-shadow-[0_0_30px_rgba(0,0,0,0.6)]"
@@ -903,6 +902,7 @@ export default function App() {
 
   return (
     <ErrorBoundary>
+      <Suspense fallback={<div className="min-h-screen bg-[#0f1a24] text-slate-200 px-6 pt-28">Loading…</div>}>
       <Routes>
         {/* Enterprise Routes - Completely Isolated */}
         <Route path="/enterprise" element={
@@ -918,8 +918,9 @@ export default function App() {
         <Route path="/map" element={<MapLayoutShell />} />
         <Route path="/ground-truth/map" element={<MapLayoutShell><GroundTruthMap /></MapLayoutShell>} />
         <Route path="/ground-truth/water-stress" element={<WaterStressMap />} />
+        <Route path="/app/test-fit" element={<TestFitPage />} />
         <Route path="*" element={
-          <div className="min-h-screen selection:bg-tpl-accent selection:text-white">
+          <div className="tpl-site min-h-screen overflow-x-clip selection:bg-tpl-accent selection:text-white">
             <Seo />
             <Navbar 
               isAdmin={effectiveIsAdmin}
@@ -1023,7 +1024,7 @@ export default function App() {
               <div className="max-w-7xl mx-auto flex flex-col items-center gap-8 relative z-10">
                 <div className="flex items-center gap-6">
                   <div className="w-24 h-24 relative flex items-center justify-center overflow-hidden">
-                    <img 
+                    <img loading="lazy" decoding="async" 
                       src="/tpl-seal.png" 
                       alt="TPL Seal" 
                       className="w-full h-full object-contain invert" 
@@ -1057,7 +1058,7 @@ export default function App() {
                   ) : null}
                 </div>
 
-                <div className="text-[10px] uppercase tracking-widest text-white/50">
+                <div className="text-[10px] uppercase tracking-widest text-slate-300">
                   © {new Date().getFullYear()} The Physical Layer. All rights reserved.
                 </div>
               </div>
@@ -1065,6 +1066,7 @@ export default function App() {
           </div>
         } />
       </Routes>
+      </Suspense>
     </ErrorBoundary>
   );
 }

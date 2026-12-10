@@ -6,11 +6,16 @@ import { BASEMAP_STYLE, DC_DIAMOND_ID, ensureDiamondImage, installMissingStyleIm
 import { loadMapData, type MapData } from '../../lib/mapData';
 import { FilterPanel } from './FilterPanel';
 import { InfoCard, type InspectedFeature, type InspectedKind } from './InfoCard';
-import { loadNationalSearchIndex, type SearchResult } from '../../lib/searchIndex';
+import { loadNationalSearchIndex } from '../../lib/searchIndex';
+import { isAddressSuggestion } from '../../lib/geocode/types';
+import { clearAddressPin, dropAddressPin } from './search/addressPin';
 import { TX_BAND_DEFS, PLANT_COLOR_EXPR, plantRadius, restyleBasemap } from '../../lib/gridTheme';
 import { WATER_SOURCES, WATER_LAYERS, WATER_LAYER_IDS } from '../../lib/waterLayerConfig';
 import { buildPlantCard, buildSubstationCard, buildTransmissionCard, buildDataCenterCard, inspectWater } from '../../lib/cardModels';
 import { useGridRouting } from './useGridRouting';
+import { tryInspectLive } from './live/inspectLive';
+import { useLiveMapLayers } from './live/useLiveMapLayers';
+import { loadGridGraph, tiesForPlant } from '../../lib/gridGraph';
 
 const mapboxgl = maplibregl;
 
@@ -40,11 +45,11 @@ export const InfrastructureMap = () => {
   const [waterVisible, setWaterVisible] = useState(true);
   const bubbleScale = 0.65;
   const [inspected, setInspected] = useState<InspectedFeature | null>(null);
-  const [selection, setSelection] = useState<{
-    type: 'transmission' | 'substation';
-    props: any;
-    lngLat?: [number, number];
-  } | null>(null);
+  const [selection, setSelection] = useState<
+    | { type: 'transmission' | 'substation'; props: any; lngLat?: [number, number] }
+    | { type: 'plant'; props: any; lngLat?: [number, number] }
+    | null
+  >(null);
   const waterReq = useRef(0);
   const [layersAdded, setLayersAdded] = useState(false);
   const [mapError, setMapError] = useState<string | null>(null);
@@ -194,11 +199,11 @@ const txColorExpr = (): ExpressionSpecification => [
 
 
 
-      // One click handler, priority plants > data centers > substations > lines > water (4 px tolerance for thin lines)
+      // One click handler, priority plants > data centers > substations > lines > live feeds > water (4 px tolerance for thin lines)
       map.on('click', (e) => {
         const order: [string[], InspectedKind][] = [
           [['plants-fill', 'plants-labels'], 'plant'], [['data-centers-fill'], 'dataCenter'], [['substations-fill'], 'substation'],
-          [TX_BAND_DEFS.map(b => `tx-${b.id}`), 'transmission'], [['water-lakes-fill', 'water-rivers-hit'], 'water'],
+          [TX_BAND_DEFS.map(b => `tx-${b.id}`), 'transmission'],
         ];
         const pad = 4;
         const box: [[number, number], [number, number]] = [[e.point.x - pad, e.point.y - pad], [e.point.x + pad, e.point.y + pad]];
@@ -208,13 +213,29 @@ const txColorExpr = (): ExpressionSpecification => [
           const fs = map.queryRenderedFeatures(box, { layers });
           if (!fs.length) continue;
           const f = fs[0];
-          if (kind === 'water') { setSelection(null); inspectWater(map, f, e.lngLat, setInspected, waterReq); return; }
           waterReq.current++;
-          setSelection(kind === 'transmission' || kind === 'substation'
-            ? { type: kind, props: f.properties, lngLat: f.geometry.type === 'Point' ? (f.geometry as any).coordinates : [e.lngLat.lng, e.lngLat.lat] }
+          const lngLat: [number, number] = f.geometry.type === 'Point' ? (f.geometry as any).coordinates : [e.lngLat.lng, e.lngLat.lat];
+          setSelection(kind === 'transmission' || kind === 'substation' || kind === 'plant'
+            ? { type: kind, props: f.properties, lngLat }
             : null);
           setInspected(buildInspectedFromFeature(kind, f, map, true, e.lngLat));
           return;
+        }
+        const liveHit = tryInspectLive(map, e);
+        if (liveHit) {
+          waterReq.current++;
+          setSelection(null);
+          setInspected(liveHit);
+          return;
+        }
+        const waterIds = ['water-lakes-fill', 'water-rivers-hit'].filter(id => map.getLayer(id) && map.getLayoutProperty(id, 'visibility') !== 'none');
+        if (waterIds.length) {
+          const waterHits = map.queryRenderedFeatures(box, { layers: waterIds });
+          if (waterHits.length) {
+            setSelection(null);
+            inspectWater(map, waterHits[0], e.lngLat, setInspected, waterReq);
+            return;
+          }
         }
         waterReq.current++;
         setInspected(null);
@@ -398,6 +419,21 @@ const txColorExpr = (): ExpressionSpecification => [
         ['==', ['get', 'SUB_1'], subName],
         ['==', ['get', 'SUB_2'], subName]
       ]);
+    } else if (selection.type === 'plant') {
+      let cancelled = false;
+      const plantId = Number(selection.props?.id);
+      const lngLat = selection.lngLat;
+      loadGridGraph().then(g => {
+        if (cancelled || !map.getLayer('tx-highlighted')) return;
+        const tie = tiesForPlant(g, plantId, lngLat);
+        applyTxHighlightFilter(tie.lineOids.length
+          ? ['in', ['get', 'OBJECTID'], ['literal', tie.lineOids]]
+          : ['==', ['get', 'OBJECTID'], null]);
+        map.setFilter('substations-highlighted', tie.substationIds.length
+          ? ['in', ['to-number', ['get', 'OBJECTID']], ['literal', tie.substationIds]]
+          : ['==', ['get', 'NAME'], '__never__']);
+      }).catch(() => { /* graph missing: base layers stay dimmed, nothing extra is drawn */ });
+      return () => { cancelled = true; };
     }
   }, [selection]);
 
@@ -947,7 +983,10 @@ const txColorExpr = (): ExpressionSpecification => [
     };
   }, [inspected]);
 
-  const routing = useGridRouting(mapRef, selection, mapLoaded && layersAdded);
+  let routeSelection: { type: 'transmission' | 'substation'; props: any; lngLat?: [number, number] } | null = null;
+  if (selection?.type === 'transmission' || selection?.type === 'substation') routeSelection = selection;
+  const routing = useGridRouting(mapRef, routeSelection, mapLoaded && layersAdded);
+  const livePanel = useLiveMapLayers(mapRef, mapLoaded);
 
   return (
     <div style={{ position: 'fixed', inset: 0 }}>
@@ -958,10 +997,24 @@ const txColorExpr = (): ExpressionSpecification => [
         </div>
       )}
       <FilterPanel
-        onSearchSelect={(result: SearchResult) => {
+        onSearchSelect={(result) => {
           const map = mapRef.current;
           if (!map) return;
 
+          if (isAddressSuggestion(result)) {
+            setSelection(null);
+            setInspected(null);
+            map.flyTo({
+              center: result.center,
+              zoom: result.zoom,
+              duration: 1100,
+              essential: true,
+            });
+            dropAddressPin(map, result.center);
+            return;
+          }
+
+          clearAddressPin();
           const zoom = result.type === 'transmission' ? 10 : 11;
           map.flyTo({
             center: result.center,
@@ -970,9 +1023,9 @@ const txColorExpr = (): ExpressionSpecification => [
             essential: true
           });
 
-          if (result.type !== 'plant') {
+          if (result.type === 'plant' || result.type === 'transmission' || result.type === 'substation') {
             setSelection({
-              type: result.type as 'transmission' | 'substation',
+              type: result.type,
               props: result.props,
               lngLat: result.center as [number, number]
             });
@@ -1006,6 +1059,7 @@ const txColorExpr = (): ExpressionSpecification => [
         txBands={txBands}
         onToggleTxBand={(band: string) => setTxBands(prev => ({ ...prev, [band]: !prev[band] }))}
       />
+      {livePanel}
       {inspected && (
         <InfoCard
           inspected={inspected}

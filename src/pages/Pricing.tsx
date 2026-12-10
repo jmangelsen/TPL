@@ -154,13 +154,18 @@ export function Pricing() {
             <p className="text-white">Email received. We&apos;ll use it to send the free brief and occasional TPL updates.</p>
           ) : (
             <form onSubmit={requestBrief} className="flex flex-col sm:flex-row gap-2 max-w-lg">
+              <label className="sr-only" htmlFor="brief-email">Email</label>
               <input
+                id="brief-email"
                 type="email"
+                name="email"
+                autoComplete="email"
                 required
                 value={email}
                 onChange={(event) => setEmail(event.target.value)}
                 placeholder="Enter your email"
-                className="flex-1 px-4 py-3 bg-[#1a2633] border border-white/20 text-white focus:outline-none focus:border-white"
+                aria-label="Email"
+                className="flex-1 min-h-11 px-4 py-3 bg-[#1a2633] border border-white/20 text-white focus:outline-none focus:border-white"
               />
               <button type="submit" disabled={status === 'loading'} className={`${ctaClass} disabled:opacity-50`}>
                 {status === 'loading' ? <Loader2 size={14} className="animate-spin" /> : 'Get the free brief'}

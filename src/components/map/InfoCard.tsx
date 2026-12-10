@@ -10,7 +10,7 @@ import {
  * accent bar + title, big headline (kV / MW), fuel tag, label/value rows, source badges,
  * a short explainer box, and an optional "nearby" list. Values with no source render as "—".
  */
-export type InspectedKind = 'plant' | 'dataCenter' | 'substation' | 'transmission' | 'water' | 'watershed';
+export type InspectedKind = 'plant' | 'dataCenter' | 'substation' | 'transmission' | 'water' | 'watershed' | 'outage' | 'alert' | 'wildfire' | 'psps' | 'drought' | 'balancingAuthority';
 
 export interface CardRow { label: string; value: string | null | undefined; hint?: string }
 export interface CardListItem { name: string; value?: string; dot?: string; sub?: string; onClick?: () => void }
@@ -38,6 +38,7 @@ interface InfoCardProps {
 
 const KIND_LABEL: Record<InspectedKind, string> = {
   plant: 'Power plant', dataCenter: 'Data center', substation: 'Substation', transmission: 'Transmission line', water: 'Water body', watershed: 'Watershed',
+  outage: 'Outage', alert: 'Weather alert', wildfire: 'Wildfire perimeter', psps: 'Public safety shutoff', drought: 'Drought', balancingAuthority: 'Balancing authority',
 };
 export const DASH = '—';
 const show = (v: any) => (v === null || v === undefined || String(v).trim() === '' ? DASH : String(v));
@@ -74,6 +75,16 @@ export function InfoCard({ inspected, mapWidth, mapHeight, onClose, children }: 
   const pinned = !!inspected.pinned;
   // Phones: a pinned card is always a bottom sheet unless the user picked something else explicitly
   const dock: DockId = !pinned ? 'auto' : (phone && (placement.dock === 'auto' || placement.dock === 'sheet') ? 'sheet' : placement.dock);
+  const sheetOpen = pinned && dock === 'sheet';
+  const wasSheet = useRef(false);
+  useEffect(() => {
+    if (sheetOpen && !wasSheet.current) window.dispatchEvent(new CustomEvent('tpl-card-sheet-open'));
+    wasSheet.current = sheetOpen;
+    if (!sheetOpen) return;
+    const onLegend = () => onClose();
+    window.addEventListener('tpl-legend-sheet-open', onLegend);
+    return () => window.removeEventListener('tpl-legend-sheet-open', onLegend);
+  }, [sheetOpen, onClose]);
 
   useLayoutEffect(() => {
     const el = rootRef.current; if (!el) return;

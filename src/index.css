@@ -10,7 +10,7 @@
   --color-tpl-bg: #F5F5F0; /* Warm organic off-white from branding kit */
   --color-tpl-ink: #000000; /* Pure black for high contrast */
   --color-tpl-slate: #2D3748;
-  --color-tpl-steel: #718096;
+  --color-tpl-steel: #3d4a5c;
   --color-tpl-accent: #2D3748; /* Changed from orange to slate gray to remove all orange */
   --color-tpl-muted: #E2E2D9; /* Muted cream for borders/dividers */
   
@@ -44,10 +44,29 @@
     @apply font-display tracking-tight;
   }
 
-  /* Optimize touch targets for mobile */
-  button, a {
-    @apply min-h-[44px] min-w-[44px] flex items-center justify-center md:min-h-0 md:min-w-0 md:inline-flex;
+  button, input, select, textarea {
+    min-height: 44px;
   }
+
+  nav a, footer a {
+    min-height: 44px;
+    display: inline-flex;
+    align-items: center;
+  }
+
+  :focus-visible {
+    outline: 2px solid currentColor;
+    outline-offset: 3px;
+  }
+}
+
+.tpl-site {
+  overflow-x: clip;
+}
+
+.tpl-site img {
+  max-width: 100%;
+  height: auto;
 }
 
 /* Left Nav Rail CSS */
