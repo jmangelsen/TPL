@@ -10,7 +10,7 @@ import {
  * accent bar + title, big headline (kV / MW), fuel tag, label/value rows, source badges,
  * a short explainer box, and an optional "nearby" list. Values with no source render as "—".
  */
-export type InspectedKind = 'plant' | 'dataCenter' | 'substation' | 'transmission' | 'water';
+export type InspectedKind = 'plant' | 'dataCenter' | 'substation' | 'transmission' | 'water' | 'outage' | 'alert' | 'wildfire' | 'psps' | 'drought' | 'balancingAuthority';
 
 export interface CardRow { label: string; value: string | null | undefined; hint?: string; muteUnknown?: boolean }
 export interface CardListItem { name: string; value?: string; dot?: string; sub?: string; onClick?: () => void }
@@ -38,6 +38,7 @@ interface InfoCardProps {
 
 const KIND_LABEL: Record<InspectedKind, string> = {
   plant: 'Power plant', dataCenter: 'Data center', substation: 'Substation', transmission: 'Transmission line', water: 'Water body',
+  outage: 'Outage', alert: 'Weather alert', wildfire: 'Wildfire perimeter', psps: 'Public safety shutoff', drought: 'Drought', balancingAuthority: 'Balancing authority',
 };
 export const DASH = '—';
 const show = (v: any) => (v === null || v === undefined || String(v).trim() === '' ? DASH : String(v));

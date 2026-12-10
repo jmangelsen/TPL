@@ -9,6 +9,7 @@ import { loadGridGraph, type GridGraph } from './gridGraph';
 import { loadNationalSearchIndex, substationById } from './searchIndex';
 import { groundTruthSites } from '../data/groundTruthSites';
 import { proposedSites } from '../data/proposedSites';
+import { LIVE_SOURCES } from './liveCatalog';
 
 export const UNKNOWN = 'Unknown';
 /** Shown whenever a substation or line kV comes from geometry, not a confirmed interconnection. */
@@ -407,11 +408,98 @@ export function dataCenterCard(props: Record<string, any>, base: Base, tie?: Inf
   return profileToCard(profile, base);
 }
 
-/** Pin card plus a sourced Ground Truth match and the inferred nearest substation, when either exists. */
+interface BaFeed {
+  features: Array<{ geometry?: { type?: string; coordinates?: unknown }; properties?: Record<string, unknown> }>;
+  fetchedAt: string | null;
+  attribution: string;
+}
+
+let baFeedPromise: Promise<BaFeed | null> | null = null;
+
+/** HIFLD balancing-authority areas, as published on the live stress feed. A miss is not cached. */
+function loadBalancingAuthorities(): Promise<BaFeed | null> {
+  if (baFeedPromise) return baFeedPromise;
+  const pending = fetch('/api/live/stress', { cache: 'no-store' })
+    .then(r => r.ok ? r.json() : null)
+    .then((body: any) => {
+      const features = Array.isArray(body?.features) ? body.features : [];
+      if (!features.length) return null;
+      return {
+        features,
+        fetchedAt: textOrNull(body.fetched_at),
+        attribution: LIVE_SOURCES.ba_areas.attribution,
+      } as BaFeed;
+    })
+    .catch(() => null)
+    .then(feed => {
+      if (!feed) baFeedPromise = null;
+      return feed;
+    });
+  baFeedPromise = pending;
+  return pending;
+}
+
+function ringContains(ring: number[][], lon: number, lat: number): boolean {
+  let inside = false;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const xi = ring[i][0], yi = ring[i][1];
+    const xj = ring[j][0], yj = ring[j][1];
+    const crosses = (yi > lat) !== (yj > lat) && lon < ((xj - xi) * (lat - yi)) / (yj - yi) + xi;
+    if (crosses) inside = !inside;
+  }
+  return inside;
+}
+
+function polygonContains(rings: number[][][], lon: number, lat: number): boolean {
+  if (!rings.length || !ringContains(rings[0], lon, lat)) return false;
+  for (let i = 1; i < rings.length; i++) if (ringContains(rings[i], lon, lat)) return false;
+  return true;
+}
+
+function geometryContains(geometry: { type?: string; coordinates?: unknown } | undefined, lon: number, lat: number): boolean {
+  if (!geometry?.coordinates) return false;
+  if (geometry.type === 'Polygon') return polygonContains(geometry.coordinates as number[][][], lon, lat);
+  if (geometry.type === 'MultiPolygon') return (geometry.coordinates as number[][][][]).some(rings => polygonContains(rings, lon, lat));
+  return false;
+}
+
+/** The HIFLD authority whose area contains this point, when the live feed has shapes. */
+export async function balancingAuthorityAt(lngLat: [number, number]): Promise<BalancingAuthorityHit | null> {
+  const feed = await loadBalancingAuthorities();
+  if (!feed) return null;
+  const [lon, lat] = lngLat;
+  let best: { name: string; area: number } | null = null;
+  for (const feature of feed.features) {
+    const props = feature.properties || {};
+    const name = textOrNull(props.ba_name) || textOrNull(props.region_name);
+    if (!name) continue;
+    const bbox = props.bbox as number[] | undefined;
+    if (Array.isArray(bbox) && bbox.length >= 4 && (lon < bbox[0] || lat < bbox[1] || lon > bbox[2] || lat > bbox[3])) continue;
+    if (!geometryContains(feature.geometry, lon, lat)) continue;
+    const area = Array.isArray(bbox) && bbox.length >= 4 ? Math.abs((bbox[2] - bbox[0]) * (bbox[3] - bbox[1])) : Infinity;
+    if (!best || area < best.area) best = { name, area };
+  }
+  if (!best) return null;
+  return { name: best.name, source: feed.attribution || LIVE_SOURCES.ba_areas.attribution, asOf: feed.fetchedAt };
+}
+
+/** Pin card plus a sourced Ground Truth match, the HIFLD balancing authority, and the inferred nearest substation. */
 export async function enrichDataCenterCard(props: Record<string, any>, base: Base): Promise<InspectedFeature> {
-  const [tie, gt] = await Promise.all([
+  const [tie, gt, ba] = await Promise.all([
     inferNearestTie(base.lngLat).catch(() => null),
     groundTruthNear(base.lngLat).catch(() => null),
+    balancingAuthorityAt(base.lngLat).catch(() => null),
   ]);
-  return dataCenterCard(props, base, tie, gt);
+  const profile = buildDataCenterProfile(props, {
+    tie,
+    balancingAuthority: ba,
+    operator: gt?.operator || null,
+    utility: gt?.utility || null,
+    power: gt?.power || null,
+    water: gt?.water || null,
+    status: gt?.status || null,
+    sources: gt?.sources || null,
+    groundTruth: gt?.operator || gt?.power ? { text: '', source: gt.operator?.source || gt.power?.source || GT_FILE, asOf: null } : null,
+  });
+  return profileToCard(profile, base);
 }
