@@ -39,6 +39,8 @@ import { gridRecordCard } from '../../lib/grid3d/cards';
 import { GRID3D_MAP_LAYER_IDS } from '../../lib/grid3d/ids';
 import { pickGrid3dAsset } from '../../lib/grid3d/pick';
 import { lookupGridRecord } from '../../lib/grid3d/records';
+// DC3D HOOK — free-tier campus models. Code lives in src/lib/dc3d and src/components/map/dc3d.
+import { useDc3dCampuses } from './dc3d/useDc3dCampuses';
 
 const mapboxgl = maplibregl;
 
@@ -256,7 +258,6 @@ const txColorExpr = (): ExpressionSpecification => [
       map.resize();
       setMapError(null);
       setMapLoaded(true);
-      (window as unknown as { __tplMap?: typeof map }).__tplMap = map;
 
       console.log('known-good-line source?', !!map.getSource('known-good-line'));
       console.log('known-good-line-layer?', !!map.getLayer('known-good-line-layer'));
@@ -1170,6 +1171,17 @@ const txColorExpr = (): ExpressionSpecification => [
     deckRef,
     gridView === 'analysis' && analysisColumns && plantsVisible,
   );
+  // DC3D HOOK — landmark markers in 2D; extruded campuses at zoom >= 13 in 3D. Not tier-gated.
+  useDc3dCampuses({
+    mapRef,
+    ready: mapLoaded && layersAdded,
+    mode3d,
+    visible: dcsVisible,
+    onInspect: (card) => {
+      setSelection(null);
+      setInspected(card);
+    },
+  });
 
   const [inViewCounts, setInViewCounts] = useState<{ voltage: Record<string, number>; fuel: Record<string, number> } | null>(null);
   useEffect(() => {

@@ -16,6 +16,7 @@ import {
 } from '../../../lib/terrain/plantColumns';
 // GRID3D HOOK — realistic towers, wires, and plant models (src/components/map/grid3d).
 import { getGrid3dDeckLayers, subscribeGrid3dDeckLayers } from '../grid3d/bridge';
+import { getDc3dDeckLayers, subscribeDc3dDeckLayers } from '../dc3d/bridge';
 
 type MapRef = RefObject<Map | null>;
 
@@ -192,7 +193,7 @@ const ex = map.getTerrain()?.exaggeration ?? 1;
           seatVersion += 1;
           // Terrain tiles are still loading. Keep the previous columns rather than planting them at sea level.
           if (missed >= data.length * 0.45) {
-            if (seatVersion === 1) overlay.setProps({ layers: [...getGrid3dDeckLayers()] });
+            if (seatVersion === 1) overlay.setProps({ layers: [...getGrid3dDeckLayers(), ...getDc3dDeckLayers()] });
             return;
           }
           seatKey = key;
@@ -203,8 +204,7 @@ const ex = map.getTerrain()?.exaggeration ?? 1;
       const columns = columnsRef.current && data.length
         ? [plantColumnLayer(data, columnElevationScale(zoom, lat), seatVersion)]
         : [];
-      overlay.setProps({ layers: [...columns, ...getGrid3dDeckLayers()] });
-      (map as Map & { __tplOverlay?: typeof overlay }).__tplOverlay = overlay;
+      overlay.setProps({ layers: [...columns, ...getGrid3dDeckLayers(), ...getDc3dDeckLayers()] });
     };
 
     const onMove = () => {
@@ -224,6 +224,7 @@ const ex = map.getTerrain()?.exaggeration ?? 1;
     map.on('idle', onIdle);
     map.on('terrain', onIdle);
     const unsubGrid = subscribeGrid3dDeckLayers(() => push(false));
+    const unsubDc = subscribeDc3dDeckLayers(() => push(false));
 
     let wasColumn = false;
     const onMouse = (event: { point: { x: number; y: number } }) => {
@@ -241,6 +242,7 @@ const ex = map.getTerrain()?.exaggeration ?? 1;
 
     return () => {
       unsubGrid();
+      unsubDc();
       if (raf) window.cancelAnimationFrame(raf);
       map.off('move', onMove);
       map.off('idle', onIdle);

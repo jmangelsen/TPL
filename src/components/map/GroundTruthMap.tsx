@@ -26,6 +26,8 @@ import { GRID3D_MAP_LAYER_IDS } from '../../lib/grid3d/ids';
 import { pickGrid3dAsset } from '../../lib/grid3d/pick';
 import { lookupGridRecord } from '../../lib/grid3d/records';
 import type { FeatureCollection, Point } from 'geojson';
+// DC3D HOOK — same free-tier campus models as the grid map. Isolated in src/lib/dc3d.
+import { useDc3dCampuses } from './dc3d/useDc3dCampuses';
 
 const mapboxgl = maplibregl;
 
@@ -168,7 +170,6 @@ export const GroundTruthMap = () => {
       map.resize();
       setMapError(null);
       setMapLoaded(true);
-      (window as unknown as { __tplMap?: typeof map }).__tplMap = map;
 
       // Load GT GeoJSON
       try {
@@ -542,6 +543,17 @@ export const GroundTruthMap = () => {
     deckRef,
     gridView === 'analysis' && analysisColumns && layers.POWER_PLANTS,
   );
+  // DC3D HOOK — landmark markers in 2D; halls at zoom >= 13 in 3D. Not tier-gated.
+  useDc3dCampuses({
+    mapRef,
+    ready: mapLoaded && dataLoaded,
+    mode3d,
+    visible: true,
+    onInspect: (card) => {
+      setRouteSel(null);
+      setInspected(card);
+    },
+  });
 
   return (
     <>

@@ -242,6 +242,12 @@
   transform: rotate(45deg);
   box-shadow: 0 0 6px color-mix(in srgb, currentColor 55%, transparent);
 }
+.tpl-legend-hall {
+  width: 8px;
+  height: 10px;
+  border-radius: 1px 1px 0 0;
+  box-shadow: 0 0 6px color-mix(in srgb, currentColor 55%, transparent);
+}
 .tpl-legend-check {
   width: 12px;
   height: 12px;
