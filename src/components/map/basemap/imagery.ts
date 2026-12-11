@@ -51,7 +51,7 @@ export function syncImagery(map: MaplibreMap, satellite: boolean) {
         type: "raster",
         source: USGS_IMAGERY_SOURCE,
         layout: { visibility: satellite ? "visible" : "none" },
-        paint: { "raster-fade-duration": 0 },
+        paint: { "raster-fade-duration": 300, "raster-opacity": 1 },
       },
       firstOverlayId(map),
     );

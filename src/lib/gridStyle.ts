@@ -72,6 +72,20 @@ export const VOLTAGE_TIERS: VoltageTier[] = [
   { id: '69-99', label: '69–99 kV', minKv: 60, maxKv: 100, color: '#3CB371', minZoom: 9, glow: 0.06 },
 ];
 
+/** Core line opacity once a tier has faded in. */
+export function tierCoreOpacity(id: string): number {
+  if (id === '69-99') return 0.7;
+  if (id === '100-229' || id === '230-344') return 0.85;
+  return 0.95;
+}
+
+/** Opacity rises across half a zoom level so a tier does not pop in. */
+export function zoomFade(minZoom: number, full: number): any[] {
+  const start = Math.max(0, Math.round((minZoom - 0.5) * 100) / 100);
+  const end = Math.round((minZoom + 0.2) * 100) / 100;
+  return ['interpolate', ['linear'], ['zoom'], start, 0, end, full];
+}
+
 /** Line and label color from voltage. Low kV is the default stop. */
 export const VOLTAGE_COLOR_EXPR: any[] = [
   'step',

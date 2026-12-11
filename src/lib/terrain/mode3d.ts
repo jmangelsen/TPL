@@ -3,7 +3,9 @@ import { TX_BAND_DEFS } from '../gridTheme';
 import { VOLTAGE_COLOR_EXPR } from '../gridStyle';
 import { exaggerationForZoom } from './analysis';
 import { ensureTerrainSource, TERRAIN_SOURCE_ID } from './dem';
-import { syncHillshade } from './hillshade';
+import { setHillshadeSun, syncHillshade } from './hillshade';
+import { attachSceneLighting } from './lighting';
+import { clearNightLayers } from './night';
 
 type TerrainMap = Map & {
   __tplCloseExaggeration?: number;
@@ -279,22 +281,20 @@ export function applyCamera3d(map: Map, on: boolean, animate: boolean): () => vo
       host.__tplTerrainError = err instanceof Error ? err.message : 'terrain failed';
       console.warn('[3d] terrain unavailable', err);
     }
-    try {
-      map.setSky(SKY_ON);
-    } catch {
-      /* sky is optional */
-    }
     try { syncHillshade(map, true, true); } catch { /* hillshade is optional */ }
     try { syncBuildings(map, true); } catch { /* buildings are optional */ }
     try { syncDrapedSheets(map, true); } catch { /* fills are optional */ }
+    let detachLight = () => {};
+    try { detachLight = attachSceneLighting(map); } catch { /* lighting is optional */ }
     const onStyle = () => {
       if (!map.getStyle()) return;
       ensureTerrainSource(map);
       try { syncMeshExaggeration(map, true); } catch { /* style still settling */ }
-      try { map.setSky(SKY_ON); } catch { /* sky is optional */ }
       try { syncHillshade(map, true, true); } catch { /* hillshade is optional */ }
       try { syncBuildings(map, true); } catch { /* buildings are optional */ }
       try { syncDrapedSheets(map, true); } catch { /* fills are optional */ }
+      try { detachLight(); } catch { /* replace the camera listener */ }
+      try { detachLight = attachSceneLighting(map); } catch { /* lighting is optional */ }
     };
     const onZoom = () => { syncMeshExaggeration(map); };
     const onIdle = () => { try { syncDrapedSheets(map, true); } catch { /* fills are optional */ } };
@@ -302,18 +302,21 @@ export function applyCamera3d(map: Map, on: boolean, animate: boolean): () => vo
     map.on('zoom', onZoom);
     map.on('idle', onIdle);
     if (animate && map.getPitch() < 18) {
-      map.easeTo({ pitch: VIEW3D_PITCH, duration: 800 });
+      map.easeTo({ pitch: VIEW3D_PITCH, duration: 1100 });
     }
     return () => {
       map.off('style.load', onStyle);
       map.off('zoom', onZoom);
       map.off('idle', onIdle);
+      detachLight();
     };
   }
 
   try { syncDrapedSheets(map, false); } catch { /* already flat */ }
 
   try { syncBuildings(map, false); } catch { /* already flat */ }
+  try { clearNightLayers(map); } catch { /* already flat */ }
+  try { setHillshadeSun(map, 315, 40, 0); } catch { /* hillshade is optional */ }
   try {
     map.setTerrain(null);
   } catch {
@@ -326,7 +329,7 @@ export function applyCamera3d(map: Map, on: boolean, animate: boolean): () => vo
   }
   const pitched = map.getPitch() > 1 || Math.abs(map.getBearing()) > 1;
   if (animate && pitched) {
-    map.easeTo({ pitch: 0, bearing: 0, duration: 650 });
+    map.easeTo({ pitch: 0, bearing: 0, duration: 900 });
     let locked = false;
     const finish = () => {
       if (locked) return;
@@ -334,7 +337,7 @@ export function applyCamera3d(map: Map, on: boolean, animate: boolean): () => vo
       lockFlat(map);
     };
     map.once('moveend', finish);
-    const timer = window.setTimeout(finish, 900);
+    const timer = window.setTimeout(finish, 1200);
     return () => {
       map.off('moveend', finish);
       window.clearTimeout(timer);

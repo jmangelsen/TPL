@@ -157,7 +157,9 @@ export function useGridRouting(mapRef: React.MutableRefObject<any>, selection: R
   const panel = selection ? (
     <div className="tpl-ogw-route">
       <div className="tpl-ogw-section-title">Power path · approximate</div>
-      {route.status === 'loading' && <div className="tpl-ogw-note">Tracing connected lines…</div>}
+      {route.status === 'loading' && (
+        <div className="tpl-skel" aria-busy="true" aria-label="Tracing connected lines"><span /><span /></div>
+      )}
       {route.status === 'error' && <div className="tpl-ogw-note">{route.msg}</div>}
       {route.status === 'ok' && route.result && (<>
         {selection.type === 'transmission' && graphRef.current && (() => { const e = edgeIndex(graphRef.current!, selection.props?.OBJECTID); return e !== undefined ? <div className="tpl-ogw-note">This line: {graphRef.current!.edgeKm[e].toFixed(1)} km (HIFLD geometry)</div> : null; })()}
