@@ -67,13 +67,16 @@ test('unequal attachments follow the chord minus the sag', () => {
 test('a ridge lifts the wire to clearance instead of letting it cut the terrain', () => {
   const samples = [
     { t: 0, ground: 1000 },
+    { t: 0.25, ground: 1025 },
     { t: 0.5, ground: 1040 },
+    { t: 0.75, ground: 1010 },
     { t: 1, ground: 1000 },
   ];
   const z = spanElevations({ samples, h1: 40, h2: 40, spanM: 400, sagM: 10, clearanceM: 7 });
   assert.ok(Math.abs(z[0] - 1040) < 1e-6);
-  assert.ok(z[1] >= 1040 + 7 - 1e-6);
-  assert.ok(Math.abs(z[2] - 1040) < 1e-6);
+  samples.forEach((sample, index) => {
+    assert.ok(z[index] >= sample.ground + 7 - 1e-6, `sample ${index} dipped to ${z[index]}`);
+  });
 });
 
 test('degenerate sag leaves the chord', () => {

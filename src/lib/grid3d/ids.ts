@@ -12,6 +12,7 @@ export const GRID3D_LAYER_IDS = {
   plantDam: 'tpl-grid3d-plant-dam',
   plantBattery: 'tpl-grid3d-plant-battery',
   plantHall: 'tpl-grid3d-plant-hall',
+  skirt: 'tpl-grid3d-skirt',
 } as const;
 
 export const GRID3D_PICK_LAYER_IDS = Object.values(GRID3D_LAYER_IDS);

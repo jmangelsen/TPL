@@ -1,14 +1,15 @@
 import type { FeatureCollection, Point } from 'geojson';
 import type { Map } from 'maplibre-gl';
 import type { Layer } from '@deck.gl/core';
-import { assembleOsm } from './assemble';
+import type { PlantDraft, SpanDraft, TowerDraft } from './assemble';
 import { bladeLayer, staticGridLayers } from './deckLayers';
 import { clearDrapedLayers, syncDrapedLayers } from './drape';
 import type { BBox } from './geo';
-import { fetchOsm } from './overpass';
 import { rememberGridRecords } from './records';
 import { seatScene, type SeatedScene } from './scene';
-import { fetchSolarArrays, fetchWindTurbines } from './usgs';
+import { loadGridTiles } from './tileSource';
+import type { SolarArray, WindTurbine } from './usgs';
+import { voltageAllowed } from './voltage';
 
 export type GridLoadInput = {
   bbox: BBox;
@@ -21,9 +22,9 @@ export type GridLoadInput = {
 };
 
 type Bundle = {
-  assembled: ReturnType<typeof assembleOsm>;
-  turbines: Awaited<ReturnType<typeof fetchWindTurbines>>;
-  solar: Awaited<ReturnType<typeof fetchSolarArrays>>;
+  assembled: { towers: TowerDraft[]; spans: SpanDraft[]; plants: PlantDraft[] };
+  turbines: WindTurbine[];
+  solar: SolarArray[];
 };
 
 const emptyAssembled = (): Bundle['assembled'] => ({ towers: [], spans: [], plants: [] });
@@ -34,10 +35,8 @@ let staticLayers: Layer[] = [];
 const wantTech = (techOn: Record<string, boolean> | null, tech: string) => techOn == null || techOn[tech] !== false;
 
 /**
- * Each source seats on its own. A slow Overpass mirror must not hold back
- * turbines and solar arrays that have already arrived.
- * `onPartial` is called as each source finishes, then once with pending false.
- * The bundle object is reused, so callers copy what they need before returning.
+ * Towers, spans, turbines, and solar arrays come from the static PMTiles
+ * archive. The bundle object is reused, so callers copy what they need.
  */
 export async function loadBundle(
   input: GridLoadInput,
@@ -45,59 +44,34 @@ export async function loadBundle(
 ): Promise<{ bundle: Bundle; errors: string[] }> {
   const errors: string[] = [];
   const bundle: Bundle = { assembled: emptyAssembled(), turbines: [], solar: [] };
-  const needOsm = input.transmissionVisible || input.plantsVisible;
-  const needWind = input.plantsVisible && wantTech(input.techOn, 'Wind');
-  const needSolar = input.plantsVisible && wantTech(input.techOn, 'Solar');
-  const publish = () => {
-    if (!input.signal.aborted) onPartial?.(bundle, errors.slice(), true);
-  };
-  const jobs: Promise<void>[] = [];
-
-  if (needOsm) {
-    jobs.push((async () => {
-      try {
-        const osm = await fetchOsm(input.bbox, input.signal);
-        if (input.signal.aborted || !osm) return;
-        const assembled = assembleOsm(osm, input.transmissionVisible ? input.bands : null);
-        if (!input.transmissionVisible) {
-          assembled.towers = [];
-          assembled.spans = [];
-        }
-        if (!input.plantsVisible) assembled.plants = [];
-        bundle.assembled = assembled;
-        publish();
-      } catch (err) {
-        if (input.signal.aborted) return;
-        errors.push(err instanceof Error ? err.message : 'OpenStreetMap failed');
-        publish();
-      }
-    })());
+  const needTiles = input.transmissionVisible || input.plantsVisible;
+  if (!needTiles) {
+    onPartial?.(bundle, errors, false);
+    return { bundle, errors };
   }
-  if (needWind) {
-    jobs.push(fetchWindTurbines(input.bbox, input.signal).then((rows) => {
-      if (input.signal.aborted) return;
-      bundle.turbines = rows;
-      publish();
-    }).catch((err: unknown) => {
-      if (input.signal.aborted) return;
-      errors.push(err instanceof Error ? err.message : 'USWTDB failed');
-      publish();
-    }));
+  try {
+    const tiles = await loadGridTiles(input.bbox, input.signal);
+    if (!input.signal.aborted) {
+      const bands = input.transmissionVisible ? input.bands : null;
+      bundle.assembled = {
+        towers: input.transmissionVisible
+          ? tiles.towers.filter((tower) => voltageAllowed(tower.voltageKv, bands)).slice(0, 4000)
+          : [],
+        spans: input.transmissionVisible
+          ? tiles.spans.filter((span) => voltageAllowed(span.voltageKv, bands)).slice(0, 6000)
+          : [],
+        plants: input.plantsVisible ? tiles.plants : [],
+      };
+      bundle.turbines = input.plantsVisible && wantTech(input.techOn, 'Wind') ? tiles.turbines : [];
+      bundle.solar = input.plantsVisible && wantTech(input.techOn, 'Solar') ? tiles.solar : [];
+      onPartial?.(bundle, errors, false);
+    }
+  } catch (err) {
+    if (!input.signal.aborted) {
+      errors.push(err instanceof Error ? err.message : '3D grid tiles failed');
+      onPartial?.(bundle, errors, false);
+    }
   }
-  if (needSolar) {
-    jobs.push(fetchSolarArrays(input.bbox, input.signal).then((rows) => {
-      if (input.signal.aborted) return;
-      bundle.solar = rows;
-      publish();
-    }).catch((err: unknown) => {
-      if (input.signal.aborted) return;
-      errors.push(err instanceof Error ? err.message : 'USPVDB failed');
-      publish();
-    }));
-  }
-
-  await Promise.all(jobs);
-  if (!input.signal.aborted) onPartial?.(bundle, errors.slice(), false);
   return { bundle, errors };
 }
 
