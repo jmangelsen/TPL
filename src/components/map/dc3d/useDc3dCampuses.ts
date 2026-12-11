@@ -1,14 +1,15 @@
 import { useEffect, useRef, type MutableRefObject, type RefObject } from 'react';
 import type { IControl, Map } from 'maplibre-gl';
-import { MapboxOverlay } from '@deck.gl/mapbox';
+import type { MapboxOverlay } from '@deck.gl/mapbox';
 import type { InspectedFeature } from '../InfoCard';
 import { DC3D_CAMPUSES } from '../../../data/dc3d/campuses';
 import { DC3D_MARKER_IMAGE, campusLandmarkIcon } from '../../../lib/dc3d/markerIcon';
 import { markersVisible, modelsVisible } from '../../../lib/dc3d/lod';
 import { loadDc3dGeometry } from '../../../lib/dc3d/load';
-import { DC3D_PICK_LAYER_IDS, dc3dLayers, terrainMisses } from '../../../lib/dc3d/layers';
 import { campusCard } from '../../../lib/dc3d/popup';
 import type { DcCampus, DcGeometryCampus } from '../../../lib/dc3d/types';
+
+type Dc3dLayers = typeof import('../../../lib/dc3d/layers');
 
 type MapRef = RefObject<Map | null>;
 
@@ -134,6 +135,7 @@ export function useDc3dCampuses(opts: {
   visibleRef.current = visible;
   const overlayRef = useRef<MapboxOverlay | null>(null);
   const geometryRef = useRef<DcGeometryCampus[] | null>(null);
+  const layersRef = useRef<Dc3dLayers | null>(null);
 
   useEffect(() => {
     const map = mapRef.current;
@@ -157,13 +159,13 @@ export function useDc3dCampuses(opts: {
     const onClick = (e: { point: { x: number; y: number }; lngLat: { lng: number; lat: number } }) => {
       if (!visibleRef.current) return;
       const showModels = modelsVisible(modeRef.current, map.getZoom());
-      if (showModels && overlayRef.current) {
+      if (showModels && overlayRef.current && layersRef.current) {
         try {
           const hit = overlayRef.current.pickObject({
             x: e.point.x,
             y: e.point.y,
             radius: 8,
-            layerIds: DC3D_PICK_LAYER_IDS,
+            layerIds: layersRef.current.DC3D_PICK_LAYER_IDS,
           });
           const campus = findCampus((hit?.object as { campusId?: string } | undefined)?.campusId);
           if (campus) {
@@ -226,25 +228,11 @@ export function useDc3dCampuses(opts: {
     let raf = 0;
     const seatKey = { current: '' };
 
-    const ensure = () => {
-      if (overlayRef.current) return overlayRef.current;
-      try {
-        shimDeckTransform(map);
-        const overlay = new MapboxOverlay({ interleaved: true, layers: [] });
-        map.addControl(overlay as unknown as IControl);
-        overlayRef.current = overlay;
-        if (opts.deckRef) opts.deckRef.current = overlay;
-        return overlay;
-      } catch (err) {
-        console.warn('[dc3d] overlay unavailable', err);
-        return null;
-      }
-    };
-
     const push = () => {
       const overlay = overlayRef.current;
       const geometry = geometryRef.current;
-      if (!overlay || !geometry || cancelled) return;
+      const layers = layersRef.current;
+      if (!overlay || !geometry || !layers || cancelled) return;
       if (!visibleRef.current || !modelsVisible(true, map.getZoom())) {
         overlay.setProps({ layers: [] });
         return;
@@ -268,13 +256,13 @@ export function useDc3dCampuses(opts: {
         return;
       }
       const seat = (lng: number, lat: number) => map.queryTerrainElevation([lng, lat]);
-      const { missed, total } = terrainMisses(inView, seat);
+      const { missed, total } = layers.terrainMisses(inView, seat);
       if (total && missed >= total * 0.45) {
         if (!seatKey.current) overlay.setProps({ layers: [] });
         return;
       }
       seatKey.current = key;
-      overlay.setProps({ layers: dc3dLayers(inView, seat) });
+      overlay.setProps({ layers: layers.dc3dLayers(inView, seat) });
     };
 
     const schedule = () => {
@@ -285,11 +273,24 @@ export function useDc3dCampuses(opts: {
       });
     };
 
-    loadDc3dGeometry()
-      .then((rows) => {
+    // deck.gl and the meshes load with 3D mode. 2D only draws the landmark markers.
+    Promise.all([import('@deck.gl/mapbox'), import('../../../lib/dc3d/layers'), loadDc3dGeometry()])
+      .then(([deckMod, layerMod, rows]) => {
         if (cancelled) return;
+        layersRef.current = layerMod;
         geometryRef.current = rows;
-        ensure();
+        if (!overlayRef.current) {
+          try {
+            shimDeckTransform(map);
+            const overlay = new deckMod.MapboxOverlay({ interleaved: true, layers: [] });
+            map.addControl(overlay as unknown as IControl);
+            overlayRef.current = overlay;
+            if (opts.deckRef) opts.deckRef.current = overlay;
+          } catch (err) {
+            console.warn('[dc3d] overlay unavailable', err);
+            return;
+          }
+        }
         push();
       })
       .catch((err) => console.warn('[dc3d] geometry failed', err));

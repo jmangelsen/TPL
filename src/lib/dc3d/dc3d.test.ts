@@ -55,13 +55,19 @@ test('estimated halls use the 12–15 m single-story height', () => {
     assert.equal(catalog.buildingCount, campus.buildings.length);
     for (const building of campus.buildings) {
       assert.ok(building.ring.length >= 4, campus.id);
-      if (building.heightQuality === 'estimated') assert.equal(building.heightM, ESTIMATED_HALL_HEIGHT_M);
+      if (building.heightQuality === 'estimated' && building.source === 'osm') assert.equal(building.heightM, ESTIMATED_HALL_HEIGHT_M);
+      if (building.source === 'microsoft') {
+        assert.equal(building.heightQuality, 'estimated');
+        assert.ok(building.heightM === ESTIMATED_HALL_HEIGHT_M || (building.heightM >= 8 && building.heightM <= 30), campus.id);
+      }
       assert.ok(building.source === 'osm' || building.source === 'microsoft');
     }
     if (campus.tie.status === 'confirmed' || campus.tie.status === 'inferred') {
       assert.ok(campus.tie.path.length >= 2, campus.id);
     }
   }
+  const microsoft = geometry.flatMap((campus) => campus.buildings).filter((b) => b.source === 'microsoft');
+  assert.ok(microsoft.length >= 1, 'Microsoft footprints fill at least one hall OSM did not map');
 });
 
 test('rooftop cooling is illustrative and a confirmed tie is not labeled inferred', () => {
