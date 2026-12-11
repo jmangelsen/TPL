@@ -16,8 +16,6 @@ const HORIZON_SOURCE = 'tpl-viirs-horizon';
 const HORIZON_LAYER = 'tpl-viirs-horizon';
 const VEIL_SOURCE = 'tpl-night-veil';
 const VEIL_LAYER = 'tpl-night-veil';
-const WINDOW_IMAGE = 'tpl-windows';
-const BUILDING_LAYER = 'tpl-buildings-3d';
 const IMAGERY_LAYER = 'tpl-usgs-imagery';
 const HILLSHADE_LAYER = 'tpl-hillshade';
 
@@ -60,26 +58,6 @@ function stackDrape(map: Map): void {
     if (!map.getLayer(id) || id === anchor) continue;
     try { map.moveLayer(id, anchor); } catch { /* layer was removed mid-update */ }
   }
-}
-
-function ensureWindows(map: Map): void {
-  if (map.hasImage(WINDOW_IMAGE)) return;
-  const width = 64;
-  const height = 32;
-  const canvas = document.createElement('canvas');
-  canvas.width = width;
-  canvas.height = height;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) return;
-  ctx.fillStyle = '#100e0c';
-  ctx.fillRect(0, 0, width, height);
-  const lights = ['#ffd7a1', '#ffb15a', '#fff1d2', '#1a1612', '#e89a55', '#ffe6bf'];
-  for (let col = 0; col < 4; col++) {
-    ctx.fillStyle = lights[col % lights.length];
-    ctx.fillRect(6 + col * 15, 7, 8, 16);
-  }
-  const image = ctx.getImageData(0, 0, width, height);
-  map.addImage(WINDOW_IMAGE, image, { pixelRatio: 2 });
 }
 
 function ensureVeil(map: Map): void {
@@ -239,34 +217,6 @@ function applyNightReadability(map: Map, night: number): void {
   }
 }
 
-function syncWindows(map: Map, night: number, zoom: number): void {
-  if (!map.getLayer(BUILDING_LAYER)) return;
-  const lit = night > 0.4 && zoom >= 15;
-  try {
-    if (lit) {
-      ensureWindows(map);
-      map.setPaintProperty(BUILDING_LAYER, 'fill-extrusion-pattern', WINDOW_IMAGE);
-      map.setPaintProperty(BUILDING_LAYER, 'fill-extrusion-vertical-gradient', false);
-      map.setPaintProperty(BUILDING_LAYER, 'fill-extrusion-color', [
-        'match',
-        ['%', ['coalesce', ['to-number', ['get', 'osm_id']], ['to-number', ['id']], 1], 4],
-        0, '#1c1814',
-        1, '#241c16',
-        2, '#16141a',
-        '#201a16',
-      ]);
-      map.setPaintProperty(BUILDING_LAYER, 'fill-extrusion-opacity', 0.94);
-    } else {
-      map.setPaintProperty(BUILDING_LAYER, 'fill-extrusion-pattern', '');
-      map.setPaintProperty(BUILDING_LAYER, 'fill-extrusion-vertical-gradient', true);
-      map.setPaintProperty(BUILDING_LAYER, 'fill-extrusion-color', '#3a4656');
-      map.setPaintProperty(BUILDING_LAYER, 'fill-extrusion-opacity', 0.72);
-    }
-  } catch {
-    /* pattern paint is optional */
-  }
-}
-
 /** Regional Black Marble under the labels, and point lights from zoom 10. */
 export function syncNightLayers(map: Map, pose: SunPose, cityLights: boolean): void {
   const night = nightFactor(pose.altitudeDeg);
@@ -287,11 +237,9 @@ export function syncNightLayers(map: Map, pose: SunPose, cityLights: boolean): v
   }
   syncNightPoints(map, night, cityLights);
   applyNightReadability(map, night);
-  syncWindows(map, cityLights ? night : 0, zoom);
 }
 
 export function clearNightLayers(map: Map): void {
-  syncWindows(map, 0, 0);
   applyNightReadability(map, 0);
   syncNightPoints(map, 0, false);
   syncHorizonMarble(map, null);
