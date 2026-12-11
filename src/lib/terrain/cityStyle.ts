@@ -14,9 +14,27 @@ export const SIDEWALK_WIDTH_M = 2;
 const DAY_WALL: [number, number, number, number] = [212, 206, 196, 255];
 const DAY_ROOF: [number, number, number, number] = [164, 156, 144, 255];
 const DAY_AO: [number, number, number, number] = [150, 142, 130, 255];
-const NIGHT_WALL: [number, number, number, number] = [48, 46, 43, 255];
-const NIGHT_ROOF: [number, number, number, number] = [30, 28, 26, 255];
+/** Dark slate, the light end of #2b3138–#343b44, so a mass reads against the night basemap. */
+const NIGHT_WALL: [number, number, number, number] = [52, 59, 68, 255];
+/** A step lighter than the wall so the roof plane reads. */
+const NIGHT_ROOF: [number, number, number, number] = [64, 73, 84, 255];
+const NIGHT_EDGE: [number, number, number, number] = [74, 84, 96, 230];
 const WARM: [number, number, number] = [255, 168, 88];
+
+/**
+ * Day masses take the scene sun. Night masses are unlit.
+ * `material: false` does not set the unlit flag, and the night ambient is a dim blue that crushes a dark albedo to a hole.
+ */
+export function buildingMaterial(night: number): {
+  unlit?: boolean;
+  ambient: number;
+  diffuse: number;
+  shininess: number;
+  specularColor: [number, number, number];
+} {
+  if (night >= 0.35) return { unlit: true, ambient: 1, diffuse: 0, shininess: 1, specularColor: [0, 0, 0] };
+  return { ambient: 0.64, diffuse: 0.52, shininess: 28, specularColor: [210, 216, 224] };
+}
 
 export interface StreetClass {
   id: string;
@@ -167,7 +185,7 @@ export function roofColor(night: number): [number, number, number, number] {
 }
 
 export function edgeColor(night: number): [number, number, number, number] {
-  return night >= 0.35 ? [16, 14, 12, 210] : [58, 52, 46, 220];
+  return night >= 0.35 ? NIGHT_EDGE : [58, 52, 46, 220];
 }
 
 export function wallTopColor(night: number): [number, number, number, number] {
