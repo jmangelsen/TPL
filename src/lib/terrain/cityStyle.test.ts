@@ -1,6 +1,8 @@
 import {
   BUILDING_FACADE_TEXTURE,
   asphaltColor,
+  buildingMaterial,
+  edgeColor,
   curbOffsetMeters,
   meterWidthExpression,
   offsetPolyline,
@@ -59,10 +61,31 @@ function near(actual: number, expected: number, tol: number, msg: string): void 
   const dark = wallBands(12, 1, 0);
   assert(day[day.length - 1].color[0] > roofColor(0)[0], 'day roofs are darker than the walls');
   assert(night[0].color[0] > night[night.length - 1].color[0], 'night uplight is warmer at the base');
-  assert(night[night.length - 1].color[0] - dark[dark.length - 1].color[0] < 8, 'the top of a wall stays dark away from the street');
+  assert(night[night.length - 1].color[0] - dark[dark.length - 1].color[0] < 8, 'the top of a wall stays slate away from the street');
   assert(dark[0].color[0] === wallTopColor(1)[0], 'no spill means no warm base');
-  assert(roofColor(1)[0] < wallTopColor(1)[0], 'night roofs stay darker than the walls');
+  const wall = wallTopColor(1);
+  const roof = roofColor(1);
+  const edge = edgeColor(1);
+  const veil = [2, 6, 15];
+  const lamp = [255, 148, 46];
+  assert(wall[0] >= 0x2b && wall[0] <= 0x34 && wall[1] >= 0x31 && wall[1] <= 0x3b && wall[2] >= 0x38 && wall[2] <= 0x44, 'night walls are dark slate');
+  assert(lum(roof) > lum(wall), 'night roofs are a touch lighter than the walls');
+  assert(lum(edge) > lum(wall) && lum(edge) < lum(wall) * 2.6, 'night edges are slightly lighter than the walls');
+  assert(lum(wall) > lum(veil) * 8, 'night walls clear the near-black basemap');
+  assert(lum(lamp) > lum(roof) * 4 && lum(lamp) > lum(night[0].color) * 2, 'masses and the warm base stay darker than a lamp');
+  const dayMat = buildingMaterial(0);
+  const nightMat = buildingMaterial(1);
+  assert(!dayMat.unlit && dayMat.ambient === 0.64, 'day masses keep the sun material');
+  assert(nightMat.unlit === true, 'night masses are unlit so the slate is not crushed');
   assert(asphaltColor(1) !== asphaltColor(0), 'night asphalt is the day street, darkened');
+}
+
+function lum(rgb: number[]): number {
+  const f = (c: number) => {
+    const s = c / 255;
+    return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+  };
+  return 0.2126 * f(rgb[0]) + 0.7152 * f(rgb[1]) + 0.0722 * f(rgb[2]);
 }
 
 {
