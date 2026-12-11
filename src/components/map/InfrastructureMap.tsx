@@ -29,6 +29,8 @@ import { readHillshade, syncHillshade, writeHillshade } from '../../lib/terrain/
 import { liftPxForVoltage } from '../../lib/terrain/mode3d';
 import { columnFeature, pickPlantColumn } from '../../lib/terrain/plantColumns';
 import type { MapboxOverlay } from '@deck.gl/mapbox';
+// DC3D HOOK — free-tier campus models. Code lives in src/lib/dc3d and src/components/map/dc3d.
+import { useDc3dCampuses } from './dc3d/useDc3dCampuses';
 
 const mapboxgl = maplibregl;
 
@@ -1101,6 +1103,17 @@ const txColorExpr = (): ExpressionSpecification => [
     techVisibility,
     deckRef,
   );
+  // DC3D HOOK — landmark markers in 2D; extruded campuses at zoom >= 13 in 3D. Not tier-gated.
+  useDc3dCampuses({
+    mapRef,
+    ready: mapLoaded && layersAdded,
+    mode3d,
+    visible: dcsVisible,
+    onInspect: (card) => {
+      setSelection(null);
+      setInspected(card);
+    },
+  });
 
   let routeSelection: { type: 'transmission' | 'substation'; props: any; lngLat?: [number, number] } | null = null;
   if (selection?.type === 'transmission' || selection?.type === 'substation') routeSelection = selection;

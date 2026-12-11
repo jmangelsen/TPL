@@ -17,6 +17,8 @@ import { columnFeature, pickPlantColumn } from '../../lib/terrain/plantColumns';
 import { TERRAIN_SOURCE_ID } from '../../lib/terrain/dem';
 import type { MapboxOverlay } from '@deck.gl/mapbox';
 import type { FeatureCollection, Point } from 'geojson';
+// DC3D HOOK — same free-tier campus models as the grid map. Isolated in src/lib/dc3d.
+import { useDc3dCampuses } from './dc3d/useDc3dCampuses';
 
 const mapboxgl = maplibregl;
 
@@ -490,6 +492,17 @@ export const GroundTruthMap = () => {
   useTerrainCamera(mapRef, mapLoaded, mode3d);
   useContextLineStyle(mapRef, mapLoaded && dataLoaded, mode3d && layers.TRANSMISSION);
   usePlantColumns(mapRef, mapLoaded && dataLoaded, mode3d && layers.POWER_PLANTS, plantColumns, null, deckRef);
+  // DC3D HOOK — landmark markers in 2D; halls at zoom >= 13 in 3D. Not tier-gated.
+  useDc3dCampuses({
+    mapRef,
+    ready: mapLoaded && dataLoaded,
+    mode3d,
+    visible: true,
+    onInspect: (card) => {
+      setRouteSel(null);
+      setInspected(card);
+    },
+  });
 
   return (
     <>
