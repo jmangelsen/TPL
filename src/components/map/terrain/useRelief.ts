@@ -2,7 +2,9 @@ import { useEffect, useRef, type MutableRefObject, type RefObject } from 'react'
 import type { IControl, Map } from 'maplibre-gl';
 import type { FeatureCollection, Point } from 'geojson';
 import { MapboxOverlay } from '@deck.gl/mapbox';
+import { offsetMeters } from '../../../lib/terrain/analysis';
 import { applyCamera3d, syncContextLines, syncVoltageLift } from '../../../lib/terrain/mode3d';
+import { attachMiddleOrbit, detachMiddleOrbit } from '../../../lib/terrain/navigate';
 import {
   columnData,
   columnElevationScale,
@@ -47,7 +49,12 @@ export function useTerrainCamera(mapRef: MapRef, ready: boolean, on: boolean): v
     if (!map || !ready) return;
     const animate = seen.current;
     seen.current = true;
-    return applyCamera3d(map, on, animate);
+    const stop = applyCamera3d(map, on, animate);
+    if (on) attachMiddleOrbit(map);
+    return () => {
+      detachMiddleOrbit(map);
+      stop();
+    };
   }, [mapRef, ready, on]);
 }
 
@@ -147,15 +154,15 @@ export function usePlantColumns(
     let lastZoom = -1;
 
     const viewBounds = () => {
-      const b = map.getBounds();
-      const padLng = Math.abs(b.getEast() - b.getWest()) * 0.2;
-      const padLat = Math.abs(b.getNorth() - b.getSouth()) * 0.25;
-      return {
-        west: b.getWest() - padLng,
-        east: b.getEast() + padLng,
-        south: b.getSouth() - padLat,
-        north: b.getNorth() + padLat,
-      };
+      // A pitched getBounds() includes the horizon. Keep columns in a disk around the camera.
+      const center = map.getCenter();
+      const zoom = map.getZoom();
+      const radiusM = Math.min(70_000, Math.max(8_000, 180_000 / 2 ** Math.max(0, zoom - 8)));
+      const [west] = offsetMeters(center.lng, center.lat, -radiusM, 0);
+      const [east] = offsetMeters(center.lng, center.lat, radiusM, 0);
+      const [, south] = offsetMeters(center.lng, center.lat, 0, -radiusM);
+      const [, north] = offsetMeters(center.lng, center.lat, 0, radiusM);
+      return { west, east, south, north };
     };
 
     const push = (reseat: boolean) => {

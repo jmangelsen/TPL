@@ -222,3 +222,20 @@ export function areaStats(cells: AreaCell[], cellAreaM2: number): AreaStats {
     cellAreaM2,
   };
 }
+
+/**
+ * Vertical scale for the terrain mesh.
+ * Close-in (zoom 12 and above) uses `closeIn`, default 1.5×.
+ * Regional zooms stretch more — about 4× at zoom 5 and 3× at zoom 8 —
+ * because the mesh samples coarse DEM tiles and a constant 1.5× is only a few pixels of relief.
+ * Flat ground stays flat: this only multiplies the elevation the tiles already have.
+ */
+export function exaggerationForZoom(zoom: number, closeIn = 1.5): number {
+  let base: number;
+  if (zoom <= 5) base = 4;
+  else if (zoom <= 8) base = 4 - ((zoom - 5) / 3);
+  else if (zoom < 12) base = 3 - ((zoom - 8) / 4) * 1.5;
+  else base = 1.5;
+  const scaled = base * (closeIn / 1.5);
+  return Math.min(5, Math.max(1, scaled));
+}
