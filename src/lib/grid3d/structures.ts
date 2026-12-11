@@ -75,7 +75,7 @@ export function roleOf(tags: Record<string, string>): StructureRole | null {
 
 export function structuresForPlant(plant: PlantSite, hits: FootprintHit[]): SiteStructure[] {
   const outer = plant.rings.find((ring) => ring.length >= 4) || plant.rings[0];
-  if (!outer || outer.length < 4) return syntheticKit(plant, new Set());
+  if (!outer || outer.length < 4) return syntheticKit(plant, new Set(), []);
   const inside = hits.filter((hit) => pointInRing(hit.lng, hit.lat, outer));
   const parsed: SiteStructure[] = [];
   for (const hit of inside) {
@@ -89,7 +89,7 @@ export function structuresForPlant(plant: PlantSite, hits: FootprintHit[]): Site
   }
   const kept = capStructures(parsed);
   const have = new Set(kept.map((row) => row.role));
-  return [...kept, ...syntheticKit(plant, have)];
+  return [...kept, ...syntheticKit(plant, have, kept)];
 }
 
 function capStructures(rows: SiteStructure[]): SiteStructure[] {
@@ -108,7 +108,11 @@ function capStructures(rows: SiteStructure[]): SiteStructure[] {
   ];
 }
 
-function syntheticKit(plant: PlantSite, have: Set<StructureRole>): SiteStructure[] {
+function overlaps(existing: SiteStructure[], lng: number, lat: number, ring: LngLat[]): boolean {
+  return existing.some((row) => pointInRing(lng, lat, row.ring) || pointInRing(row.lng, row.lat, ring));
+}
+
+function syntheticKit(plant: PlantSite, have: Set<StructureRole>, existing: SiteStructure[]): SiteStructure[] {
   const tech = plant.tech;
   const wantsStacks = tech === 'Coal' || tech === 'Nuclear' || tech === 'Natural Gas' || tech === 'Oil' || tech === 'Biomass';
   const wantsCooling = tech === 'Coal' || tech === 'Nuclear';
@@ -123,6 +127,7 @@ function syntheticKit(plant: PlantSite, have: Set<StructureRole>): SiteStructure
     const at = offsetMeters(plant.centroid[0], plant.centroid[1], east, north);
     if (outer && !pointInRing(at[0], at[1], outer)) return;
     const ring = rectRing(at[0], at[1], width, depth, 0);
+    if (overlaps([...existing, ...out], at[0], at[1], ring)) return;
     out.push({
       id: `${plant.id}-${role}`,
       plantId: plant.id,
@@ -145,13 +150,17 @@ function syntheticKit(plant: PlantSite, have: Set<StructureRole>): SiteStructure
   place('switch', 0, -70, 60, 36, 14);
   // A second stack when the first placement landed and the role is now taken.
   if (wantsStacks && out.filter((row) => row.role === 'stack').length === 1) {
-    const at = offsetMeters(plant.centroid[0], plant.centroid[1], 18, 42);
-    if (!outer || pointInRing(at[0], at[1], outer)) {
+    const primary = out.find((row) => row.role === 'stack');
+    const preferred = offsetMeters(plant.centroid[0], plant.centroid[1], 18, 42);
+    const alternate = offsetMeters(plant.centroid[0], plant.centroid[1], 42, 78);
+    const at = primary && haversineM([primary.lng, primary.lat], preferred) <= 20 ? alternate : preferred;
+    const ring = rectRing(at[0], at[1], 12, 12, 0);
+    if ((!outer || pointInRing(at[0], at[1], outer)) && !overlaps([...existing, ...out], at[0], at[1], ring)) {
       out.push({
         id: `${plant.id}-stack-b`,
         plantId: plant.id,
         role: 'stack',
-        ring: rectRing(at[0], at[1], 12, 12, 0),
+        ring,
         lng: at[0],
         lat: at[1],
         widthM: 12,

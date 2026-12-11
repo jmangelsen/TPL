@@ -3,6 +3,7 @@ import type { Map } from 'maplibre-gl';
 import { getLighting, setLighting } from '../../../lib/terrain/lighting';
 import { resetOrbit } from '../../../lib/terrain/navigate';
 import { toggleContours } from '../../../lib/terrain/uiBus';
+import { toggleClash } from '../../../lib/clash/uiBus';
 import './terrain.css';
 
 export function DockSkeleton() {
@@ -49,6 +50,10 @@ export function MapShortcuts({
         return;
       }
       if (event.key === 'c' || event.key === 'C') {
+        if (event.shiftKey) {
+          toggleClash();
+          return;
+        }
         toggleContours();
         if (!mode3d) setMode3d(true);
       }
@@ -66,6 +71,7 @@ export function MapShortcuts({
         <li><kbd>N</kbd> Night</li>
         <li><kbd>R</kbd> Reset orbit</li>
         <li><kbd>C</kbd> Contours</li>
+        <li><kbd>Shift</kbd>+<kbd>C</kbd> Clash markers</li>
         <li><kbd>?</kbd> This list</li>
       </ul>
       <button type="button" onClick={() => setHelp(false)}>Close</button>
