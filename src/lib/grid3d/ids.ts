@@ -3,6 +3,7 @@ export const GRID3D_LAYER_IDS = {
   towerMonopole: 'tpl-grid3d-tower-monopole',
   towerHframe: 'tpl-grid3d-tower-hframe',
   wire: 'tpl-grid3d-wire',
+  wireGlow: 'tpl-grid3d-wire-glow',
   turbineTower: 'tpl-grid3d-turbine-tower',
   turbineNacelle: 'tpl-grid3d-turbine-nacelle',
   turbineBlades: 'tpl-grid3d-turbine-blades',
@@ -21,7 +22,7 @@ export const GRID3D_LAYER_IDS = {
   skirt: 'tpl-grid3d-skirt',
 } as const;
 
-export const GRID3D_PICK_LAYER_IDS = Object.values(GRID3D_LAYER_IDS);
+export const GRID3D_PICK_LAYER_IDS = Object.values(GRID3D_LAYER_IDS).filter((id) => id !== GRID3D_LAYER_IDS.wireGlow);
 
 export const SOLAR_SOURCE_ID = 'tpl-grid3d-solar';
 export const SOLAR_FILL_ID = 'tpl-grid3d-solar-fill';

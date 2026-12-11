@@ -9,6 +9,12 @@ export const TERRAIN_TILES =
 
 export const TERRAIN_MAX_ZOOM = 15;
 
+/** DEM tiles stop at z15. A camera at z17 must still query the z15 mesh. */
+export function terrainQueryZoom(zoom: number): number {
+  if (!Number.isFinite(zoom)) return TERRAIN_MAX_ZOOM;
+  return Math.min(TERRAIN_MAX_ZOOM, Math.max(0, zoom));
+}
+
 /**
  * Compact form of the credit block required by
  * https://github.com/tilezen/joerd/blob/master/docs/attribution.md

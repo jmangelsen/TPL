@@ -8,11 +8,12 @@ import { clearGridRecords } from '../../../lib/grid3d/records';
 import { setGrid3dDeckLayers } from './bridge';
 import { reloadGradedTerrain, setTerrainPadGroup, type TerrainPad } from '../../../lib/terrain/gradeDem';
 import { syncFallbackLines } from '../../../lib/grid3d/lineMask';
+import { seatBuildingsUnderLines } from '../../../lib/terrain/mode3d';
 
 type Runtime = typeof import('../../../lib/grid3d/runtime');
 type BundleResult = Awaited<ReturnType<Runtime['loadBundle']>>;
 
-export type Grid3dStatus = { detail: boolean; note: string };
+export type Grid3dStatus = { detail: boolean; note: string; linesLive: boolean };
 
 /**
  * Loads realistic grid assets only while 3D realistic view is on.
@@ -32,11 +33,13 @@ export function useGrid3dAssets(opts: {
 }): Grid3dStatus {
   const [detail, setDetail] = useState(false);
   const [note, setNote] = useState('');
+  const [linesLive, setLinesLive] = useState(false);
 
   useEffect(() => {
     const map = opts.mapRef.current;
     if (!opts.enabled || !opts.ready || !map) {
       setDetail(false);
+      setLinesLive(false);
       setNote('');
       setGrid3dDeckLayers([]);
       clearGridRecords();
@@ -102,6 +105,7 @@ export function useGrid3dAssets(opts: {
       const detailNow = zoom >= GRID3D_DETAIL_MIN_ZOOM;
       setDetail(detailNow);
       if (!detailNow) {
+        setLinesLive(false);
         await stop();
         setNote('Zoom to 13 for towers, wires, and plant models.');
         return false;
@@ -119,9 +123,11 @@ export function useGrid3dAssets(opts: {
       }, terrain, bboxKey, zoom);
       if (dead || token !== generation) return false;
       if (!scene.ready) {
+        setLinesLive(false);
         setNote('Waiting for terrain tiles…');
         return false;
       }
+      setLinesLive(scene.towers.length > 0 || scene.wires.length > 0);
       const exaggeration = live.getTerrain()?.exaggeration || 1;
       const pads: TerrainPad[] = [];
       for (const plant of scene.plants) {
@@ -176,6 +182,7 @@ export function useGrid3dAssets(opts: {
         })),
       };
       syncFallbackLines(live, opts.transmissionVisible ? scene.coveredPaths : [], opts.transmissionVisible);
+      seatBuildingsUnderLines(live);
       if (scene.key !== lastKey) {
         runtime.syncDrape(live, scene);
         lastKey = scene.key;
@@ -196,6 +203,7 @@ export function useGrid3dAssets(opts: {
       if (dead || !live) return;
       if (live.getZoom() < GRID3D_DETAIL_MIN_ZOOM) {
         setDetail(false);
+        setLinesLive(false);
         await stop();
         setNote('Zoom to 13 for towers, wires, and plant models.');
         return;
@@ -314,5 +322,5 @@ export function useGrid3dAssets(opts: {
     opts.spin,
   ]);
 
-  return { detail: opts.enabled && detail, note: opts.enabled ? note : '' };
+  return { detail: opts.enabled && detail, note: opts.enabled ? note : '', linesLive: opts.enabled && linesLive };
 }

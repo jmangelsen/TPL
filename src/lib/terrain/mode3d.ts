@@ -236,6 +236,7 @@ export function syncBuildings(map: Map, on: boolean): void {
     if (map.getLayer('building') && map.getLayer(BUILDING_LAYER)) {
       try { map.setLayoutProperty('building', 'visibility', 'none'); } catch { /* already hidden */ }
     }
+    seatBuildingsUnderLines(map);
     return;
   }
   try {
@@ -253,8 +254,28 @@ export function syncBuildings(map: Map, on: boolean): void {
       },
     });
     if (map.getLayer('building')) map.setLayoutProperty('building', 'visibility', 'none');
+    seatBuildingsUnderLines(map);
   } catch (err) {
     console.warn('[3d] buildings skipped', err);
+  }
+}
+
+/** Keep building masses under transmission lines, and the deck overlay above both. */
+export function seatBuildingsUnderLines(map: Map): void {
+  if (!map.getLayer(BUILDING_LAYER)) return;
+  const layers = map.getStyle()?.layers ?? [];
+  const anchor = layers.find((layer) =>
+    layer.id.startsWith('tx-')
+    || layer.id.startsWith('context-transmission')
+    || layer.id === 'tpl-grid3d-fallback-lines',
+  );
+  const buildingAt = layers.findIndex((layer) => layer.id === BUILDING_LAYER);
+  const anchorAt = anchor ? layers.findIndex((layer) => layer.id === anchor.id) : -1;
+  if (anchor && buildingAt > anchorAt) {
+    try { map.moveLayer(BUILDING_LAYER, anchor.id); } catch { /* style settling */ }
+  }
+  if (map.getLayer('deck-layer-group-last')) {
+    try { map.moveLayer('deck-layer-group-last'); } catch { /* overlay not ready */ }
   }
 }
 

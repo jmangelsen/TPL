@@ -220,17 +220,19 @@ export function dc3dLayers(campuses: DcGeometryCampus[], seat: SeatFn): Dc3dBuil
 
     const path = campus.tie?.path;
     if (path && path.length >= 2 && campus.tie.status !== 'unmapped') {
-      const seated = path.map(([lng, lat]) => {
+      const seated = path.flatMap(([lng, lat]) => {
         const z = seatOnTerrain(lng, lat, seat, 1.2);
-        return [lng, lat, z ?? 0] as [number, number, number];
+        return z == null ? [] : [[lng, lat, z] as [number, number, number]];
       });
-      if (campus.tie.status === 'confirmed') confirmed.push({ campusId: campus.id, path: seated });
-      else {
-        const a = path[0];
-        const b = path[path.length - 1];
-        const mid: LngLat = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
-        const labelZ = seatOnTerrain(mid[0], mid[1], seat, 12) ?? 12;
-        inferred.push({ campusId: campus.id, path: seated, label: [mid[0], mid[1], labelZ] });
+      if (seated.length >= 2) {
+        if (campus.tie.status === 'confirmed') confirmed.push({ campusId: campus.id, path: seated });
+        else {
+          const a = path[0];
+          const b = path[path.length - 1];
+          const mid: LngLat = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+          const labelZ = seatOnTerrain(mid[0], mid[1], seat, 12) ?? 12;
+          inferred.push({ campusId: campus.id, path: seated, label: [mid[0], mid[1], labelZ] });
+        }
       }
     }
 

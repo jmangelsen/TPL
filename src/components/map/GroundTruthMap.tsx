@@ -16,6 +16,10 @@ import { useContextLineStyle, usePlantColumns, useTerrainCamera } from './terrai
 import { columnFeature, pickPlantColumn } from '../../lib/terrain/plantColumns';
 import { flyToFeature, isTerrainDrawing } from '../../lib/terrain/navigate';
 import { TERRAIN_SOURCE_ID } from '../../lib/terrain/dem';
+import { VIEW3D_MAX_PITCH } from '../../lib/terrain/mode3d';
+import { bindCameraUrl, launchView } from '../../lib/map/cameraLink';
+import { flatLinesHidden } from '../../lib/grid3d/lod';
+import { ClashMarkers } from './clash/ClashMarkers';
 
 const TerrainStudio = React.lazy(() => import('./terrain/TerrainStudio'));
 import { DockSkeleton, MapShortcuts } from './terrain/shortcuts';
@@ -62,12 +66,15 @@ export const GroundTruthMap = () => {
   const mapRef = useRef<maplibregl.Map | null>(null);
   const [mapLoaded, setMapLoaded] = useState(false);
   const [mapError, setMapError] = useState<string | null>(null);
-  const [mode3d, setMode3d] = useState(false);
+  const [launch] = useState(() => launchView(window.location.href, {
+    lon: -96.5, lat: 39.8, zoom: 4, pitch: 0, bearing: 0,
+  }));
+  const [mode3d, setMode3d] = useState(launch.pitched);
   const [analysisColumns, setAnalysisColumns] = useState(false);
-  const mode3dRef = useRef(false);
+  const mode3dRef = useRef(launch.pitched);
   mode3dRef.current = mode3d;
-  const [gridView, setGridView] = useState<GridView>('analysis');
-  const gridViewRef = useRef<GridView>('analysis');
+  const [gridView, setGridView] = useState<GridView>(launch.realistic ? 'realistic' : 'analysis');
+  const gridViewRef = useRef<GridView>(launch.realistic ? 'realistic' : 'analysis');
   gridViewRef.current = gridView;
   const [spinBlades, setSpinBlades] = useState(true);
   const deckRef = useRef<MapboxOverlay | null>(null);
@@ -151,11 +158,11 @@ export const GroundTruthMap = () => {
     const map = new mapboxgl.Map({
       container: mapContainer.current,
       style: BASEMAP_STYLE,
-      center: [-96.5, 39.8],
-      zoom: 4,
-      pitch: 0,
-      bearing: 0,
-      maxPitch: 0,
+      center: [launch.view.lon, launch.view.lat],
+      zoom: launch.view.zoom,
+      pitch: launch.view.pitch,
+      bearing: launch.view.bearing,
+      maxPitch: launch.pitched ? VIEW3D_MAX_PITCH : 0,
       dragRotate: false,
       touchPitch: false,
       canvasContextAttributes: { antialias: true },
@@ -174,6 +181,7 @@ export const GroundTruthMap = () => {
       map.resize();
       setMapError(null);
       setMapLoaded(true);
+      (window as Window & { __tplMap?: maplibregl.Map }).__tplMap = map;
 
       // Load GT GeoJSON
       try {
@@ -507,7 +515,7 @@ export const GroundTruthMap = () => {
 
     map.setFilter('gt-markers', filterArr as any);
     
-    const txVis = layers.TRANSMISSION && !(mode3d && gridView === 'realistic' && grid3d.detail) ? 'visible' : 'none';
+    const txVis = layers.TRANSMISSION && !flatLinesHidden(mode3d, gridView === 'realistic', grid3d.detail, grid3d.linesLive) ? 'visible' : 'none';
     ['context-transmission-glow', 'context-transmission-layer'].forEach(id => {
       if (map.getLayer(id)) {
         map.setLayoutProperty(id, 'visibility', txVis);
@@ -527,7 +535,7 @@ export const GroundTruthMap = () => {
       }
     });
     
-  }, [layers, filters, mapLoaded, dataLoaded, mode3d, gridView, grid3d.detail, analysisColumns]);
+  }, [layers, filters, mapLoaded, dataLoaded, mode3d, gridView, grid3d.detail, grid3d.linesLive, analysisColumns]);
 
   useEffect(() => {
     if (!mode3d || !analysisColumns || !layers.POWER_PLANTS || plantColumns) return;
@@ -540,6 +548,11 @@ export const GroundTruthMap = () => {
   }, [mode3d, analysisColumns, layers.POWER_PLANTS, plantColumns]);
 
   useTerrainCamera(mapRef, mapLoaded, mode3d);
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !mapLoaded) return;
+    return bindCameraUrl(map);
+  }, [mapLoaded]);
   useContextLineStyle(mapRef, mapLoaded && dataLoaded, mode3d && layers.TRANSMISSION);
   usePlantColumns(
     mapRef,
@@ -597,6 +610,7 @@ export const GroundTruthMap = () => {
         </React.Suspense>
       )}
       <MapShortcuts mapRef={mapRef} mode3d={mode3d} setMode3d={setMode3d} />
+      <ClashMarkers mapRef={mapRef} ready={mapLoaded} />
       <SearchBar onSelect={() => {}} />
       {routing.backControl}
       <GroundTruthMapPanel layers={layers} setLayers={setLayers} filters={filters} setFilters={setFilters} />
