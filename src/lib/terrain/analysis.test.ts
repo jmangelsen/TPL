@@ -20,7 +20,19 @@ import {
   viirsLayerOpacity,
   viirsZoomFade,
 } from './blackMarble.ts';
-import { capByTile, pointLightsOn, pointsAlongLine, roadLights, type NightPoint } from './nightPoints.ts';
+import {
+  capByTile,
+  cityRadianceFromLuma,
+  keepLamp,
+  lampGain,
+  lodScale,
+  pointLightsOn,
+  pointsAlongLine,
+  radianceUnitFromLuma,
+  roadLights,
+  styleLamp,
+  type NightPoint,
+} from './nightPoints.ts';
 import { duskFactor, effectiveDate, nightFactor, sunPose } from './sun.ts';
 
 function assert(cond: boolean, msg: string): void {
@@ -164,12 +176,39 @@ function near(actual: number, expected: number, tol: number, msg: string): void 
   assert(pointLightsOn(9, 1, true) === false, 'point lights wait until the drape is gone');
   assert(pointLightsOn(10, 1, true) === true, 'point lights start at zoom 10');
   assert(pointLightsOn(12, 0, true) === false, 'day has no point lights');
-  const line: [number, number][] = [[-90.48, 29.99], [-90.46, 29.99]];
-  assert(roadLights('residential', line, 12, 30).length === 0, 'residential lamps wait for street zoom');
-  const regional = roadLights('motorway', line, 11, 30);
-  const street = roadLights('motorway', line, 15, 30);
-  assert(regional.length > 0 && regional.length < 8, 'a regional motorway is a short string of lamps');
-  assert(street.length > regional.length, 'lamps get denser as the camera zooms in');
+  const line: [number, number][] = [[-104.99, 39.74], [-104.97, 39.74]];
+  const residential = roadLights('residential', line, 12, 39.74);
+  const arterial = roadLights('motorway', line, 12, 39.74);
+  assert(residential.length > 30, 'residential lamps sit every 30–40 m');
+  assert(roadLights('minor', line, 12, 39.74).length === residential.length, 'OpenMapTiles minor roads use the residential spacing');
+  assert(arterial.length > residential.length, 'arterials are spaced tighter than residential streets');
+  const far = roadLights('motorway', line, 10, 39.74);
+  assert(far.length > 0 && far.length < arterial.length, 'zoom 10 spaces the same road farther apart');
+  assert(lodScale(12) === 1 && lodScale(10) === 3, 'meter spacing is full from zoom 11.5 and coarser at zoom 10');
+  assert(radianceUnitFromLuma(20) === 0, 'the black floor has no radiance');
+  assert(radianceUnitFromLuma(255) === 1, 'a clipped core is full radiance');
+  assert(cityRadianceFromLuma(18) === 0, 'plains do not light a street grid');
+  assert(cityRadianceFromLuma(70) > cityRadianceFromLuma(32), 'a suburb outranks the edge of town');
+  assert(lampGain(0, 12) < lampGain(1, 12), 'a downtown core is brighter than dark country');
+  assert(lampGain(0, 15) > lampGain(0, 12), 'street level does not stay dimmed by a dark pixel');
+  assert(keepLamp(-90.4, 29.9, 0, 12, 9) === false, 'residential lamps drop out where Black Marble is dark');
+  assert(keepLamp(-90.4, 29.9, 0.3, 12, 9) === true, 'a town keeps its residential grid');
+  assert(keepLamp(-90.4, 29.9, 0, 15, 9) === true, 'street level keeps lamps without the drape');
+  let darkArterial = 0;
+  for (let i = 0; i < 80; i++) if (keepLamp(-105 + i * 0.01, 39.7, 0, 12, 0)) darkArterial += 1;
+  assert(darkArterial > 2 && darkArterial < 20, 'a dark highway keeps only a thin string of lamps');
+  const arterialLook = styleLamp(-104.99, 39.74, 'arterial', 1);
+  const residentialLook = styleLamp(-104.99, 39.74, 'residential', 1);
+  assert(arterialLook.haloPx > arterialLook.corePx, 'each lamp has a halo larger than its core');
+  assert(arterialLook.core[3] > residentialLook.core[3], 'residential lamps are dimmer than arterials');
+  let ledArterial = 0;
+  let ledResidential = 0;
+  for (let i = 0; i < 60; i++) {
+    const lng = -105 + i * 0.004;
+    if (styleLamp(lng, 39.74, 'arterial', 1).core[2] > 140) ledArterial += 1;
+    if (styleLamp(lng, 39.74, 'residential', 1).core[2] > 140) ledResidential += 1;
+  }
+  assert(ledArterial > ledResidential, 'arterials mix in more 4000K lamps than residential streets');
   const same = pointsAlongLine(line, 65);
   const again = pointsAlongLine(line, 65);
   assert(same.length === again.length && same[0][0] === again[0][0], 'lamp positions do not reshuffle');
