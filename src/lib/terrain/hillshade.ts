@@ -65,7 +65,7 @@ export function syncHillshade(map: Map, on: boolean, relief = false): void {
   if (!on && !map.getSource(TERRAIN_SOURCE_ID)) return;
   ensureTerrainSource(map);
   const before = beforeId(map);
-  const exaggeration = relief ? 0.55 : 0.7;
+  const exaggeration = relief ? 0.32 : 0.55;
   if (!map.getLayer(HILLSHADE_LAYER_ID)) {
     map.addLayer(
       {

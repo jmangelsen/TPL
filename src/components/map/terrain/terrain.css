@@ -1,3 +1,12 @@
+.tpl-terrain-status {
+  margin: 0 0 6px;
+  font-size: 11px;
+  letter-spacing: 0.02em;
+  color: #d5deea;
+}
+.tpl-terrain-status.is-loading { color: #8b97a6; }
+.tpl-terrain-status.is-failed { color: #e7b4b4; }
+
 .tpl-terrain-toggle {
   position: absolute;
   top: 12px;

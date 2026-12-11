@@ -1,18 +1,17 @@
-/* TPL grid-map theme: voltage tiers, fuel palette, bubble sizing, basemap tones. */
-// ---- OpenGridWorks-style theme (colors sampled from the reference reel; our own implementation) ----
-export const TX_BAND_DEFS = [
-  { id: '735plus', color: '#F4F7FA', label: '735 kV+',    min: 735, max: 99999, glow: 0.38 },
-  { id: '500-734', color: '#3DE8D0', label: '500-734 kV', min: 500, max: 735,   glow: 0.36 },
-  { id: '345-499', color: '#22C7C9', label: '345-499 kV', min: 345, max: 500,   glow: 0.32 },
-  { id: '230-344', color: '#5B63C9', label: '230-344 kV', min: 230, max: 345,   glow: 0.26 },
-  { id: '100-229', color: '#4B55B8', label: '100-229 kV', min: 100, max: 230,   glow: 0.22 },
-  { id: '69-99',   color: '#6B4FA8', label: '69-99 kV',   min: 60,  max: 100,   glow: 0.16 },
-] as const;
-export const PLANT_TECH_COLORS: Record<string, string> = {
-  Solar: '#EBD94A', Wind: '#2EF5DE', Hydro: '#1BBCA9', Nuclear: '#1BFED1',
-  'Natural Gas': '#A895F7', Coal: '#A6AEB8', Storage: '#FF1F6D', Oil: '#FB77A1',
-  Geothermal: '#4AD9C8', Biomass: '#B8DE2D', Other: '#A2A7B2',
-};
+/* TPL grid-map theme: voltage tiers, fuel palette, bubble sizing, basemap tones.
+   Canonical colors and zoom tiers live in gridStyle.ts. */
+import { FUEL_PALETTE, PLANT_CAPACITY_FILTER as PLANT_MW_FILTER, VOLTAGE_TIERS } from './gridStyle';
+
+export const TX_BAND_DEFS = VOLTAGE_TIERS.map((tier) => ({
+  id: tier.id,
+  color: tier.color,
+  label: tier.label,
+  min: tier.minKv,
+  max: tier.maxKv,
+  glow: tier.glow,
+  minZoom: tier.minZoom,
+}));
+export const PLANT_TECH_COLORS: Record<string, string> = { ...FUEL_PALETTE };
 export const PLANT_COLOR_EXPR: any = ['match', ['get', 'plantType'],
   ...Object.entries(PLANT_TECH_COLORS).filter(([k]) => k !== 'Other').flat(), PLANT_TECH_COLORS.Other];
 /** sqrt(MW). A circle's area tracks capacity; the radius is linear in this value. */
@@ -100,15 +99,8 @@ export function plantHitRadius(): any {
   return ['interpolate', ['linear'], ['zoom'], 2, 13, 6, 12, 9, 11, 12, 12];
 }
 
-/**
- * Capacity gate. Below z5 only plants of 100 MW and up, below z7 only 20 MW and up,
- * and every plant from z7. The legend says smaller plants appear as you zoom in.
- */
-export const PLANT_CAPACITY_FILTER: any = [
-  '>=',
-  ['to-number', ['coalesce', ['get', 'capacityMW'], 0]],
-  ['step', ['zoom'], 100, 5, 20, 7, 0],
-];
+/** Capacity gate from gridStyle: 500 MW nationally, then 200, 50, 10, then every plant. */
+export const PLANT_CAPACITY_FILTER: any = PLANT_MW_FILTER;
 
 export function plantLayerPaint(kind: 'fill' | 'halo' | 'hit'): Record<string, any> {
   if (kind === 'hit') {
@@ -164,8 +156,9 @@ export const substationFillOpacity: any = ['interpolate', ['linear'], ['zoom'],
   8, subFillOpacity(1),
 ];
 export const substationGlowOpacity: any = ['interpolate', ['linear'], ['zoom'], 5, 0.06, 6, 0.1, 8, 0.18, 12, 0.22];
-export const substationFillFilter: any = ['>=', SUB_KV, 69];
-export const substationGlowFilter: any = ['>=', SUB_KV, 138];
+/** 345 kV substations from a regional zoom; lower classes appear as you zoom in. */
+export const substationFillFilter: any = ['>=', SUB_KV, ['step', ['zoom'], 345, 7, 230, 9, 100, 11, 69]];
+export const substationGlowFilter: any = ['>=', SUB_KV, ['step', ['zoom'], 345, 8, 230, 10, 138]];
 export function substationHitRadius(): any {
   return ['interpolate', ['linear'], ['zoom'], 5, 12, 8, 11, 12, 12];
 }

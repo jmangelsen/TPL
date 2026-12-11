@@ -19,7 +19,7 @@ import {
   type ProfileSample,
 } from '../../../lib/terrain/analysis';
 import { contourGeoJSON } from '../../../lib/terrain/contours';
-import { DEFAULT_EXAGGERATION, MAX_EXAGGERATION, MIN_EXAGGERATION } from '../../../lib/terrain/mode3d';
+import { DEFAULT_EXAGGERATION, MAX_EXAGGERATION, MIN_EXAGGERATION, setCloseInExaggeration, syncMeshExaggeration } from '../../../lib/terrain/mode3d';
 import { orbitBy, resetOrbit, setTerrainDrawing, zoomBy } from '../../../lib/terrain/navigate';
 import './terrain.css';
 
@@ -68,10 +68,11 @@ function fmtDeg(lng: number, lat: number): string {
   return `${Math.abs(lat).toFixed(4)}° ${ns}, ${Math.abs(lng).toFixed(4)}° ${ew}`;
 }
 
-function trueZ(map: Map, lng: number, lat: number, exaggeration: number): number | null {
+function trueZ(map: Map, lng: number, lat: number): number | null {
   const z = map.queryTerrainElevation([lng, lat]);
   if (z == null || !Number.isFinite(z)) return null;
-  return z / (exaggeration > 0 ? exaggeration : 1);
+  const exaggeration = map.getTerrain()?.exaggeration || 1;
+  return z / exaggeration;
 }
 
 function beforeGrid(map: Map): string | undefined {
@@ -80,40 +81,40 @@ function beforeGrid(map: Map): string | undefined {
   return undefined;
 }
 
-type Grid = { values: number[][]; origin: [number, number]; cellM: number };
+type Grid = { values: number[][]; origin: [number, number]; cellM: number; pitch: number };
 
-function buildGrid(map: Map, exaggeration: number): Grid | null {
-  const b = map.getBounds();
-  const west = b.getWest();
-  const north = b.getNorth();
-  const widthM = haversineMeters([west, b.getCenter().lat], [b.getEast(), b.getCenter().lat]);
-  const heightM = haversineMeters([west, b.getSouth()], [west, north]);
-  if (!(widthM > 0) || !(heightM > 0)) return null;
-  const cellM = Math.max(terrariumCellMeters(map.getZoom(), b.getCenter().lat), Math.max(widthM, heightM) / 40);
-  const cols = Math.min(40, Math.max(2, Math.round(widthM / cellM) + 1));
-  const rows = Math.min(40, Math.max(2, Math.round(heightM / cellM) + 1));
+function buildGrid(map: Map): Grid | null {
+  const zoom = map.getZoom();
+  const center = map.getCenter();
+  // Disk around the camera. getBounds() at a high pitch reaches the horizon and
+  // stretches one image into huge rectangular cells.
+  const radiusM = Math.min(28_000, Math.max(6_000, 160_000 / 2 ** (zoom - 9)));
+  const cols = 48;
+  const cellM = (radiusM * 2) / (cols - 1);
+  const origin = offsetMeters(center.lng, center.lat, -radiusM, radiusM);
   const values: number[][] = [];
   let missed = 0;
-  for (let r = 0; r < rows; r++) {
+  const cells = cols * cols;
+  for (let r = 0; r < cols; r++) {
     const row: number[] = [];
     for (let c = 0; c < cols; c++) {
-      const [lng, lat] = offsetMeters(west, north, c * cellM, -r * cellM);
-      const z = trueZ(map, lng, lat, exaggeration);
+      const [lng, lat] = offsetMeters(origin[0], origin[1], c * cellM, -r * cellM);
+      const z = trueZ(map, lng, lat);
       if (z == null) missed += 1;
       row.push(z ?? Number.NaN);
-      if (missed > cols * rows * 0.35) return null;
+      if (missed > cells * 0.35) return null;
     }
     values.push(row);
   }
-  return { values, origin: [west, north], cellM };
+  return { values, origin, cellM, pitch: map.getPitch() };
 }
 
-function slopeAt(map: Map, lng: number, lat: number, exaggeration: number): { slope: number; aspect: number | null } | null {
+function slopeAt(map: Map, lng: number, lat: number): { slope: number; aspect: number | null } | null {
   const cell = Math.max(40, terrariumCellMeters(map.getZoom(), lat) * 2);
-  const east = trueZ(map, ...offsetMeters(lng, lat, cell, 0), exaggeration);
-  const west = trueZ(map, ...offsetMeters(lng, lat, -cell, 0), exaggeration);
-  const north = trueZ(map, ...offsetMeters(lng, lat, 0, cell), exaggeration);
-  const south = trueZ(map, ...offsetMeters(lng, lat, 0, -cell), exaggeration);
+  const east = trueZ(map, ...offsetMeters(lng, lat, cell, 0));
+  const west = trueZ(map, ...offsetMeters(lng, lat, -cell, 0));
+  const north = trueZ(map, ...offsetMeters(lng, lat, 0, cell));
+  const south = trueZ(map, ...offsetMeters(lng, lat, 0, -cell));
   if (east == null || west == null || north == null || south == null) return null;
   return {
     slope: slopePercentFromNeighbors(east, west, north, south, cell),
@@ -121,7 +122,7 @@ function slopeAt(map: Map, lng: number, lat: number, exaggeration: number): { sl
   };
 }
 
-function measureArea(map: Map, ring: [number, number][], exaggeration: number): AreaStats {
+function measureArea(map: Map, ring: [number, number][]): AreaStats {
   let west = Infinity, east = -Infinity, south = Infinity, north = -Infinity;
   for (const [lng, lat] of ring) {
     west = Math.min(west, lng); east = Math.max(east, lng);
@@ -135,8 +136,8 @@ function measureArea(map: Map, ring: [number, number][], exaggeration: number): 
     for (let x = 0; x < widthM; x += step) {
       const [lng, lat] = offsetMeters(west, south, x, y);
       if (!pointInRing(lng, lat, ring)) continue;
-      const elevation = trueZ(map, lng, lat, exaggeration);
-      const slope = slopeAt(map, lng, lat, exaggeration);
+      const elevation = trueZ(map, lng, lat);
+      const slope = slopeAt(map, lng, lat);
       if (elevation == null || !slope) continue;
       cells.push({ elevationM: elevation, slopePct: slope.slope });
       if (cells.length > 800) break;
@@ -187,14 +188,20 @@ export default function TerrainStudio({
   besidePanel = false,
   selectedLngLat = null,
   selectedLineId = null,
+  analysisColumns = false,
+  onAnalysisColumns,
 }: {
   mapRef: RefObject<Map | null>;
   active: boolean;
   besidePanel?: boolean;
   selectedLngLat?: [number, number] | null;
   selectedLineId?: number | null;
+  analysisColumns?: boolean;
+  onAnalysisColumns?: (on: boolean) => void;
 }) {
   const [exaggeration, setExaggeration] = useState(DEFAULT_EXAGGERATION);
+  const [meshEx, setMeshEx] = useState(DEFAULT_EXAGGERATION);
+  const [terrainStatus, setTerrainStatus] = useState<'loading' | 'on' | 'failed'>('loading');
   const [intervalFt, setIntervalFt] = useState(50);
   const [contours, setContours] = useState(true);
   const [shade, setShade] = useState<Shade>('slope');
@@ -213,13 +220,39 @@ export default function TerrainStudio({
     const map = mapRef.current;
     if (!map || !active) return;
     ensureTerrainSource(map);
-    (map as Map & { __tplExaggeration?: number }).__tplExaggeration = exaggeration;
-    try {
-      map.setTerrain({ source: TERRAIN_SOURCE_ID, exaggeration });
-    } catch {
-      /* terrain source still attaching */
-    }
+    setCloseInExaggeration(map, exaggeration);
+    setMeshEx(syncMeshExaggeration(map));
+    const onZoom = () => setMeshEx(map.getTerrain()?.exaggeration || syncMeshExaggeration(map));
+    map.on('zoom', onZoom);
+    return () => { map.off('zoom', onZoom); };
   }, [mapRef, active, exaggeration]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !active) return;
+    const host = map as Map & { __tplTerrainError?: string };
+    const fail = (message: string) => {
+      console.warn('[terrain] DEM tile failed:', message);
+      setTerrainStatus('failed');
+    };
+    const onError = (event: { sourceId?: string; error?: { message?: string } }) => {
+      const message = event.error?.message || '';
+      if (event.sourceId === TERRAIN_SOURCE_ID || /terrarium|elevation-tiles/i.test(message)) fail(message || 'DEM tile');
+    };
+    const onData = (event: { sourceId?: string; dataType?: string }) => {
+      if (event.sourceId === TERRAIN_SOURCE_ID && (event.dataType === 'source' || event.dataType === 'content')) {
+        if (!host.__tplTerrainError) setTerrainStatus('on');
+      }
+    };
+    map.on('error', onError);
+    map.on('data', onData);
+    if (host.__tplTerrainError) setTerrainStatus('failed');
+    else if (map.getTerrain()) setTerrainStatus('on');
+    return () => {
+      map.off('error', onError);
+      map.off('data', onData);
+    };
+  }, [mapRef, active]);
 
   useEffect(() => {
     const map = mapRef.current;
@@ -253,8 +286,8 @@ export default function TerrainStudio({
       frame = window.requestAnimationFrame(() => {
         frame = 0;
         const [lng, lat] = cursor.current ?? [event.lngLat.lng, event.lngLat.lat];
-        const z = trueZ(map, lng, lat, exaggeration);
-        const slope = slopeAt(map, lng, lat, exaggeration);
+        const z = trueZ(map, lng, lat);
+        const slope = slopeAt(map, lng, lat);
         if (z == null) {
           setReadout(`${fmtDeg(lng, lat)}\nElevation loading`);
           return;
@@ -280,10 +313,10 @@ export default function TerrainStudio({
         const zoom = map.getZoom();
         const center = map.getCenter();
         const cell = terrariumCellMeters(Math.min(15, zoom), center.lat);
-        setNote(`DEM pixel about ${Math.round(cell).toLocaleString('en-US')} m at this view. Terrarium tiles stop at zoom 15, and the source data is often 10–30 m. Numbers are true elevation; the slider only stretches the mesh.`);
-        const key = `${zoom.toFixed(2)}:${center.lng.toFixed(3)}:${center.lat.toFixed(3)}:${map.getBearing().toFixed(0)}:${contours}:${shade}:${intervalFt}`;
+        setNote(`DEM pixel about ${Math.round(cell).toLocaleString('en-US')} m at this view. Terrarium tiles stop at zoom 15, and the source data is often 10–30 m. Numbers are true elevation. The mesh is about 4× at a regional zoom and eases to the close-in slider by zoom 12.`);
+        const key = `${zoom.toFixed(2)}:${center.lng.toFixed(3)}:${center.lat.toFixed(3)}:${map.getBearing().toFixed(0)}:${map.getPitch().toFixed(0)}:${contours}:${shade}:${intervalFt}`;
         if (key === paintedKey) return;
-        const grid = (contours || shade !== 'off') && zoom >= 9 ? buildGrid(map, exaggeration) : null;
+        const grid = (contours || shade !== 'off') && zoom >= 9 ? buildGrid(map) : null;
         if ((contours || shade !== 'off') && zoom < 9) {
           clearOverlay(map, CONTOUR_SRC);
           clearOverlay(map, SHADE_SRC);
@@ -333,7 +366,7 @@ export default function TerrainStudio({
     const run = () => {
       const step = Math.max(30, terrariumCellMeters(map.getZoom(), points[0][1]));
       const path = resampleLine(points, step).slice(0, 500);
-      const elevations = path.map(([lng, lat]) => trueZ(map, lng, lat, exaggeration) ?? Number.NaN);
+      const elevations = path.map(([lng, lat]) => trueZ(map, lng, lat) ?? Number.NaN);
       const next = profileFromElevations(path, elevations);
       setProfile(next);
       tries += 1;
@@ -356,7 +389,7 @@ export default function TerrainStudio({
     if (!map || !active || !areaRing || areaRing.length < 4) return;
     let tries = 0;
     const run = () => {
-      const stats = measureArea(map, areaRing, exaggeration);
+      const stats = measureArea(map, areaRing);
       setArea(stats);
       tries += 1;
       if (stats.maxM > 1 || stats.cellCount === 0 || tries > 8) map.off('idle', run);
@@ -396,7 +429,14 @@ export default function TerrainStudio({
   return (
     <aside className={cls} aria-label="Terrain">
       <div className="tpl-terrain-studio-h">Terrain</div>
-      <p className="tpl-terrain-hint">Left-drag pans across the ground. Right-drag or Ctrl-drag orbits the point under the pointer. Scroll zooms toward the cursor.</p>
+      <p className={'tpl-terrain-status' + (terrainStatus === 'failed' ? ' is-failed' : terrainStatus === 'loading' ? ' is-loading' : '')}>
+        {terrainStatus === 'failed'
+          ? 'Terrain: failed — DEM tiles did not load'
+          : terrainStatus === 'loading'
+            ? 'Terrain: loading'
+            : `Terrain: on · ${meshEx.toFixed(1)}×`}
+      </p>
+      <p className="tpl-terrain-hint">Left-drag pans across the ground. Right-drag, Ctrl-drag, or middle-drag orbits the point under the pointer. Scroll zooms toward the cursor.</p>
       <div className="tpl-terrain-nav" role="group" aria-label="Orbit, tilt, and zoom">
         <button type="button" onClick={() => mapRef.current && orbitBy(mapRef.current, -18, 0, pivot())}>Orbit left</button>
         <button type="button" onClick={() => mapRef.current && orbitBy(mapRef.current, 18, 0, pivot())}>Orbit right</button>
@@ -407,7 +447,7 @@ export default function TerrainStudio({
         <button type="button" onClick={() => mapRef.current && resetOrbit(mapRef.current, pivot())}>Reset</button>
       </div>
       <label className="tpl-terrain-slider">
-        <span>Exaggeration {exaggeration.toFixed(1)}×</span>
+        <span>Close-in relief {exaggeration.toFixed(1)}× · {meshEx.toFixed(1)}× here</span>
         <input
           type="range"
           min={MIN_EXAGGERATION}
@@ -418,6 +458,12 @@ export default function TerrainStudio({
         />
       </label>
       <pre className="tpl-terrain-live">{readout || 'Move over the terrain'}</pre>
+      {onAnalysisColumns && (
+        <label className="tpl-terrain-row">
+          <input type="checkbox" checked={analysisColumns} onChange={(e) => onAnalysisColumns(e.target.checked)} />
+          Analysis view (capacity columns)
+        </label>
+      )}
       <div className="tpl-terrain-row">
         <label><input type="checkbox" checked={contours} onChange={(e) => setContours(e.target.checked)} /> Contours</label>
         <select value={intervalFt} onChange={(e) => setIntervalFt(Number(e.target.value))} aria-label="Contour interval">
@@ -579,14 +625,20 @@ function paintShade(map: Map, grid: Grid, shade: Shade): void {
         const slope = slopePercentFromNeighbors(east, west, north, south, grid.cellM);
         if (shade === 'aspect') {
           const aspect = aspectDegrees(east, west, north, south);
-          color = aspect == null ? [120, 120, 120, 90] : aspectColor(aspect);
+          color = aspect == null ? [120, 120, 120, 70] : aspectColor(aspect);
         } else color = slopeColor(slope);
       }
+      const cx = (cols - 1) / 2;
+      const cy = (rows - 1) / 2;
+      const dist = Math.hypot(c - cx, r - cy) / Math.hypot(cx, cy);
+      const edge = dist <= 0.5 ? 1 : dist >= 1 ? 0 : 1 - (dist - 0.5) / 0.5;
+      const pitchFade = 1 - Math.max(0, grid.pitch - 48) / 90;
+      const alpha = Math.round(color[3] * 0.4 * edge * edge * pitchFade);
       const i = (r * cols + c) * 4;
       image.data[i] = color[0];
       image.data[i + 1] = color[1];
       image.data[i + 2] = color[2];
-      image.data[i + 3] = color[3];
+      image.data[i + 3] = alpha;
     }
   }
   ctx.putImageData(image, 0, 0);
@@ -608,7 +660,7 @@ function paintShade(map: Map, grid: Grid, shade: Shade): void {
     id: `${SHADE_SRC}-raster`,
     type: 'raster',
     source: SHADE_SRC,
-    paint: { 'raster-opacity': 0.72, 'raster-fade-duration': 0 },
+    paint: { 'raster-opacity': 0.48, 'raster-fade-duration': 0 },
   }, beforeGrid(map));
 }
 

@@ -218,6 +218,11 @@
 .tpl-legend-row.is-off { color: #667384; }
 .tpl-legend-row.is-off .tpl-legend-swatch { opacity: 0.35; box-shadow: none; }
 .tpl-legend-name { flex: 1; }
+.tpl-legend-count {
+  color: #8b97a6;
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+}
 .tpl-legend-swatch { flex-shrink: 0; }
 .tpl-legend-dot {
   width: 8px;

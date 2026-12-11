@@ -6,6 +6,7 @@ import {
   profileStats,
   resampleLine,
   slopeBand,
+  exaggerationForZoom,
   slopePercentFromNeighbors,
   terrariumCellMeters,
 } from './analysis.ts';
@@ -91,6 +92,19 @@ function near(actual: number, expected: number, tol: number, msg: string): void 
   const fine = terrariumCellMeters(15, 40);
   assert(fine < coarse, 'finer zoom is a smaller cell');
   assert(terrariumCellMeters(20, 40) === terrariumCellMeters(15, 40), 'tiles cap at zoom 15');
+}
+
+{
+  near(exaggerationForZoom(4, 1.5), 4, 0.02, 'regional exaggeration');
+  near(exaggerationForZoom(5, 1.5), 4, 0.02, 'zoom 5');
+  near(exaggerationForZoom(8, 1.5), 3, 0.02, 'zoom 8');
+  near(exaggerationForZoom(12, 1.5), 1.5, 0.02, 'close zoom');
+  near(exaggerationForZoom(14, 1.5), 1.5, 0.02, 'closer than 12');
+  const mid = exaggerationForZoom(6.5, 1.5);
+  assert(mid < 4 && mid > 3, 'eases between zoom 5 and 8');
+  near(exaggerationForZoom(12, 3), 3, 0.02, 'slider scales the close-in value');
+  assert(exaggerationForZoom(5, 5) <= 5, 'exaggeration stays inside the slider cap');
+  assert(exaggerationForZoom(8, 1) > 1, 'a 1× close-in slider still lifts a regional view');
 }
 
 {

@@ -1,6 +1,7 @@
 import { useEffect, useState, type RefObject } from "react";
 import type { Map as MlMap } from "maplibre-gl";
 import { LiveLayerPanel, type LiveLayerRow } from "./LiveLayerPanel";
+import { syncDrapedSheets } from "../../../lib/terrain/mode3d";
 
 const EMPTY = { type: "FeatureCollection" as const, features: [] as unknown[] };
 
@@ -164,6 +165,7 @@ function ensureLayers(map: MlMap) {
       "circle-stroke-color": "#2a1608",
     },
   });
+  if (map.getTerrain()) syncDrapedSheets(map, true);
 }
 
 function stressSummary(feed: FeedPayload): string {
@@ -230,6 +232,7 @@ export function useLiveMapLayers(mapRef: RefObject<MlMap | null>, mapLoaded: boo
         pullOne(map, "live-stress", "/api/live/stress"),
       ]);
       if (stop) return;
+      if (map.getTerrain()) syncDrapedSheets(map, true);
       const [outages, alerts, fires, psps, drought, stress] = entries;
       setRows([
         toRow("outages", "Outages", "#F08A24", outages, featureSummary(outages, "No outage features in the feeds"), "ODIN, Xcel, and PG&E, about every 5 minutes. Blank areas are no data."),

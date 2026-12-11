@@ -3,24 +3,13 @@ import { Layers, Zap, Server, ChevronDown, ChevronRight, PanelLeftClose, Droplet
 import { announceLegendSheet, isPhonePanel, PhoneSheetBackdrop, PhoneSheetBar, useCloseForCardSheet, useCloseForOtherSheet, usePhonePanel } from './phonePanel';
 import type { LayerVisibility, TechFilter, TxBandFilter } from './InfrastructureMap';
 import { PLANT_SIZE_KEY, PLANT_TECH_COLORS, TX_BAND_DEFS } from '../../lib/gridTheme';
+import { FUEL_TYPES } from '../../lib/gridStyle';
 import { OutageLegendNote } from './outage-banner/OutageLegendNote';
 import { SearchBar, type MapSearchHit } from './SearchBar';
 import { TplMark } from './TplMark';
 import './legendSidebar.css';
 
-const TECH_ORDER = [
-  { id: 'Solar', label: 'Solar' },
-  { id: 'Wind', label: 'Wind' },
-  { id: 'Hydro', label: 'Hydro' },
-  { id: 'Nuclear', label: 'Nuclear' },
-  { id: 'Natural Gas', label: 'Gas' },
-  { id: 'Coal', label: 'Coal' },
-  { id: 'Storage', label: 'Storage' },
-  { id: 'Oil', label: 'Oil' },
-  { id: 'Geothermal', label: 'Geothermal' },
-  { id: 'Biomass', label: 'Biomass' },
-  { id: 'Other', label: 'Other' },
-];
+const TECH_ORDER = FUEL_TYPES;
 
 const DC_COLORS: { id: string; color: string }[] = [
   { id: 'Hyperscale', color: '#FFD166' },
@@ -38,17 +27,19 @@ interface FilterPanelProps {
   onToggleTxBand: (band: keyof TxBandFilter) => void;
   onSearchSelect?: (result: MapSearchHit) => void;
   relief?: boolean;
+  counts?: { voltage: Record<string, number>; fuel: Record<string, number> } | null;
 }
 
 function Check({ on }: { on: boolean }) {
   return <span className="tpl-legend-check" aria-hidden>{on ? <i /> : null}</span>;
 }
 
-function Row({ on, onClick, swatch, label }: { on: boolean; onClick: () => void; swatch: React.ReactNode; label: string }) {
+function Row({ on, onClick, swatch, label, count }: { on: boolean; onClick: () => void; swatch: React.ReactNode; label: string; count?: number | null }) {
   return (
     <button type="button" className={'tpl-legend-row' + (on ? '' : ' is-off')} onClick={onClick} aria-pressed={on}>
       {swatch}
       <span className="tpl-legend-name">{label}</span>
+      {count != null && <span className="tpl-legend-count">{count > 999 ? '999+' : count}</span>}
       <Check on={on} />
     </button>
   );
@@ -64,7 +55,7 @@ function Diamond({ color }: { color: string }) {
   return <span className="tpl-legend-swatch tpl-legend-diamond" style={{ background: color, color }} />;
 }
 
-export function FilterPanel({ layerVis, onToggleLayer, techFilter, onToggleTech, txBands, onToggleTxBand, onSearchSelect, relief = false }: FilterPanelProps) {
+export function FilterPanel({ layerVis, onToggleLayer, techFilter, onToggleTech, txBands, onToggleTxBand, onSearchSelect, relief = false, counts = null }: FilterPanelProps) {
   const phone = usePhonePanel();
   const [collapsed, setCollapsed] = useState(isPhonePanel);
   const [focusSearch, setFocusSearch] = useState(0);
@@ -146,11 +137,16 @@ export function FilterPanel({ layerVis, onToggleLayer, techFilter, onToggleTech,
               on={!!txBands[band.id]}
               onClick={() => onToggleTxBand(band.id)}
               label={band.label}
+              count={counts?.voltage[band.id]}
               swatch={<Line color={band.color} />}
             />
           ))}
-          {open.voltage && relief && (
-            <p className="tpl-legend-note">In 3D, lines follow the terrain. Color still marks the voltage class.</p>
+          {open.voltage && (
+            <p className="tpl-legend-note">
+              {relief
+                ? '345 kV and above from the regional view. Lower voltages appear as you zoom in. Lines follow the terrain.'
+                : '345 kV and above from the national view. 230 kV, then 100 kV, then under 100 kV appear as you zoom in.'}
+            </p>
           )}
         </section>
 
@@ -165,6 +161,7 @@ export function FilterPanel({ layerVis, onToggleLayer, techFilter, onToggleTech,
               on={techFilter[tech.id] ?? false}
               onClick={() => onToggleTech(tech.id)}
               label={tech.label}
+              count={counts?.fuel[tech.id]}
               swatch={<Dot color={PLANT_TECH_COLORS[tech.id]} />}
             />
           ))}
@@ -187,8 +184,8 @@ export function FilterPanel({ layerVis, onToggleLayer, techFilter, onToggleTech,
           </div>
           <p className="tpl-legend-note">
             {relief
-              ? 'Column height follows megawatts, up to 2,500 MW. Left-drag pans. Right-drag orbits the ground under the pointer.'
-              : 'Circle area follows megawatts, up to 2,500 MW. Smaller plants appear as you zoom in.'}
+              ? 'Marks follow the same fuel colors in 3D. Capacity columns are optional in the terrain panel. 500 MW and up at a national zoom; smaller plants appear closer in.'
+              : 'Circle area follows megawatts, up to 2,500 MW. 500 MW and up at a national zoom; smaller plants appear as you zoom in.'}
           </p>
         </section>
 
