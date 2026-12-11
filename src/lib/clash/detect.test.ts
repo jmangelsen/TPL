@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { intersectionAreaM2 } from './geometry';
+import { squareFootprint } from '../seating';
+import { offsetMeters } from '../grid3d/geo';
 import { loadThresholds } from './config';
 import {
   assetOverlapClash,
@@ -194,4 +197,21 @@ test('turbines and solar against buildings and roads, and structure overlap', ()
     cfg,
   });
   assert.equal(apart, null);
+});
+
+test('pad intersection uses one shared local frame', () => {
+  const origin: [number, number] = [-104.88, 40.09];
+  const a = squareFootprint(origin[0], origin[1], 48);
+  const beside = offsetMeters(origin[0], origin[1], 40, 0);
+  const b = squareFootprint(beside[0], beside[1], 48);
+  const self = intersectionAreaM2(a, a);
+  const area = intersectionAreaM2(a, b);
+  assert.ok(self > 2000 && self < 2400, String(self));
+  assert.ok(area > 50 && area < self * 0.5, String(area));
+  const farAt = offsetMeters(origin[0], origin[1], 200, 0);
+  assert.equal(intersectionAreaM2(a, squareFootprint(farAt[0], farAt[1], 48)), 0);
+  const inner = squareFootprint(origin[0], origin[1], 20);
+  const contained = intersectionAreaM2(a, inner);
+  const innerSelf = intersectionAreaM2(inner, inner);
+  assert.ok(Math.abs(contained - innerSelf) < 1, `${contained} vs ${innerSelf}`);
 });

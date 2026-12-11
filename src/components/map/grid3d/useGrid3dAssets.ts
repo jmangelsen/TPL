@@ -16,6 +16,7 @@ import { seatBuildingsUnderLines } from '../../../lib/terrain/mode3d';
 import { setModeledNightLights } from '../../../lib/terrain/nightPointLayer';
 import { plantSiteLights } from '../../../lib/terrain/modeledLights';
 import type { PlantPalette } from '../../../lib/grid3d/deckLayers';
+import { subscribeLighting } from '../../../lib/terrain/lighting';
 
 type Runtime = typeof import('../../../lib/grid3d/runtime');
 type BundleResult = Awaited<ReturnType<Runtime['loadBundle']>>;
@@ -65,6 +66,7 @@ export function useGrid3dAssets(opts: {
     let abort: AbortController | null = null;
     let loaded: BundleResult | null = null;
     let lastKey = '';
+    let lastScene: import('../../../lib/grid3d/scene').SeatedScene | null = null;
     let awaitingTerrain = true;
     let generation = 0;
     let sourcesPending = false;
@@ -283,6 +285,7 @@ export function useGrid3dAssets(opts: {
         })),
         scene.footprints.flatMap((foot) => foot.rings),
       ) : []);
+      lastScene = scene;
       if (scene.key !== lastKey) {
         runtime.syncDrape(live, scene);
         lastKey = scene.key;
@@ -387,6 +390,13 @@ export function useGrid3dAssets(opts: {
     };
     const onIdle = () => retrySeat();
 
+    const unsubLight = subscribeLighting(() => {
+      const live = opts.mapRef.current;
+      if (!live || !lastScene || dead) return;
+      refreshFallback(live);
+      void publish(lastScene, true);
+    });
+
     void fetchAndSeat();
     map.on('moveend', scheduleFetch);
     map.on('idle', onIdle);
@@ -395,6 +405,7 @@ export function useGrid3dAssets(opts: {
 
     return () => {
       dead = true;
+      unsubLight();
       window.clearTimeout(timer);
       window.clearInterval(terrainTimer);
       clearSpin();
