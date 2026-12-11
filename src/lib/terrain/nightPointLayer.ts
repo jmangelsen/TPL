@@ -73,23 +73,22 @@ let generation = 0;
 let needsSeat = false;
 let settledDigest = '';
 let seatTries = 0;
-let lampPhase: LampPhase = 'off';
-let lampCount = 0;
 let warnedZero = false;
 const lampListeners = new Set<() => void>();
 
 export type LampPhase = 'off' | 'building' | 'ready';
 export interface LampStatus { phase: LampPhase; count: number }
 
+let lampStatus: LampStatus = { phase: 'off', count: 0 };
+
 function setLampStatus(phase: LampPhase, count: number): void {
-  if (lampPhase === phase && lampCount === count) return;
-  lampPhase = phase;
-  lampCount = count;
+  if (lampStatus.phase === phase && lampStatus.count === count) return;
+  lampStatus = { phase, count };
   lampListeners.forEach((fn) => fn());
 }
 
 export function getLampStatus(): LampStatus {
-  return { phase: lampPhase, count: lampCount };
+  return lampStatus;
 }
 
 export function subscribeLampStatus(fn: () => void): () => void {
