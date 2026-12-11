@@ -14,6 +14,13 @@ import { ECHO_LAYER_ID, HUC_FILL_ID } from '../components/map/water/pollutionSty
 import { announceLegendSheet, isPhonePanel, PhoneLauncher, PhoneSheetBackdrop, PhoneSheetBar, useCloseForCardSheet, useCloseForOtherSheet, usePhonePanel } from '../components/map/phonePanel';
 import { inspectWater, loadWaterEnrich, hydroInBasin, buildPlantCard, buildDataCenterCard, type WaterEnrich } from '../lib/cardModels';
 import { fmtMW } from '../lib/gridGraph';
+import { NorthReset, View3dToggle } from '../components/map/terrain/View3dControl';
+import { useTerrainCamera } from '../components/map/terrain/useRelief';
+import { isTerrainDrawing } from '../lib/terrain/navigate';
+import { TERRAIN_SOURCE_ID } from '../lib/terrain/dem';
+
+const TerrainStudio = React.lazy(() => import('../components/map/terrain/TerrainStudio'));
+import { DockSkeleton, MapShortcuts } from '../components/map/terrain/shortcuts';
 
 const mapboxgl = maplibregl;
 
@@ -73,6 +80,8 @@ export function WaterStressMap() {
   const mapContainer = useRef<HTMLDivElement>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
   const [mapError, setMapError] = useState<string | null>(null);
+  const [mapReady, setMapReady] = useState(false);
+  const [mode3d, setMode3d] = useState(false);
   // OGW-style cards for water bodies + EIA-860 hydro plants; hydro totals per Aqueduct basin
   const [inspected, setInspected] = useState<InspectedFeature | null>(null);
   const phone = usePhonePanel();
@@ -126,17 +135,27 @@ export function WaterStressMap() {
       style: BASEMAP_STYLE,
       center: [-95, 38],
       zoom: 3.5,
+      pitch: 0,
+      bearing: 0,
+      maxPitch: 0,
+      dragRotate: false,
+      touchPitch: false,
+      canvasContextAttributes: { antialias: true },
+      fadeDuration: 300,
+      pixelRatio: Math.min(2, window.devicePixelRatio || 1),
     });
     installMissingStyleImages(map);
 
-    map.on('error', (event) => {
+    map.on('error', (event: any) => {
+      if (event?.sourceId === TERRAIN_SOURCE_ID) return;
       setMapError(event.error?.message || 'Basemap failed to load');
     });
 
     map.on('load', () => {
       map.resize();
       setMapError(null);
-      map.addControl(new mapboxgl.NavigationControl(), 'bottom-left');
+      setMapReady(true);
+      map.addControl(new mapboxgl.NavigationControl({ showCompass: false }), 'bottom-left');
       
       const loadData = async () => {
         try {
@@ -313,6 +332,7 @@ export function WaterStressMap() {
       loadData();
       
       map.on('click', (e) => {
+        if (isTerrainDrawing(map)) return;
         skipBasin.current = false;
         const box: [[number, number], [number, number]] = [[e.point.x - 4, e.point.y - 4], [e.point.x + 4, e.point.y + 4]];
         const vis = (ids: string[]) => ids.filter(id => map.getLayer(id) && map.getLayoutProperty(id, 'visibility') !== 'none');
@@ -366,7 +386,7 @@ export function WaterStressMap() {
       map.on('mouseleave', 'hydro-plants-layer', () => { map.getCanvas().style.cursor = ''; });
 
       map.on('click', 'water-stress-fill', (e) => {
-        if (skipBasin.current) return;
+        if (isTerrainDrawing(map) || skipBasin.current) return;
         const box: [[number, number], [number, number]] = [[e.point.x - 4, e.point.y - 4], [e.point.x + 4, e.point.y + 4]];
         const covering = [ECHO_LAYER_ID, HUC_FILL_ID, 'hydro-plants-layer', 'data-centers-context', 'water-lakes-fill', 'water-rivers-hit']
           .filter((id) => map.getLayer(id) && map.getLayoutProperty(id, 'visibility') !== 'none');
@@ -435,9 +455,19 @@ export function WaterStressMap() {
     }
   }, [filters]);
 
+  useTerrainCamera(mapRef, mapReady, mode3d);
+
   return (
     <MapLayoutShell>
       <div ref={mapContainer} className="absolute inset-0 w-full h-full" />
+      <MapShortcuts mapRef={mapRef} mode3d={mode3d} setMode3d={setMode3d} />
+      <View3dToggle on={mode3d} onChange={setMode3d} besidePanel />
+      <NorthReset mapRef={mapRef} active={mode3d} besidePanel />
+      {mode3d && (
+        <React.Suspense fallback={<DockSkeleton />}>
+          <TerrainStudio mapRef={mapRef} active={mode3d} besidePanel />
+        </React.Suspense>
+      )}
       {mapError && (
         <div className="absolute left-20 bottom-6 z-20 max-w-md px-3 py-2 text-sm" style={{ background: '#1a1212', color: '#f3d2d2', border: '1px solid #5c2a2a' }}>
           Map unavailable: {mapError}

@@ -175,6 +175,7 @@
 
 .tpl-legend-scroll {
   flex: 1;
+  min-height: 0;
   overflow-y: auto;
   padding: 2px 0 8px;
 }
@@ -217,6 +218,11 @@
 .tpl-legend-row.is-off { color: #667384; }
 .tpl-legend-row.is-off .tpl-legend-swatch { opacity: 0.35; box-shadow: none; }
 .tpl-legend-name { flex: 1; }
+.tpl-legend-count {
+  color: #8b97a6;
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+}
 .tpl-legend-swatch { flex-shrink: 0; }
 .tpl-legend-dot {
   width: 8px;
@@ -234,6 +240,12 @@
   width: 7px;
   height: 7px;
   transform: rotate(45deg);
+  box-shadow: 0 0 6px color-mix(in srgb, currentColor 55%, transparent);
+}
+.tpl-legend-hall {
+  width: 8px;
+  height: 10px;
+  border-radius: 1px 1px 0 0;
   box-shadow: 0 0 6px color-mix(in srgb, currentColor 55%, transparent);
 }
 .tpl-legend-check {
@@ -296,6 +308,15 @@
   font-size: 9px;
   letter-spacing: 0.04em;
   color: #5c6776;
+}
+
+/* Live feeds docks here on desktop so it cannot cover the voltage rows. */
+.tpl-legend-live-slot:empty { display: none; }
+.tpl-legend-live-slot {
+  flex: none;
+  min-height: 0;
+  border-top: 1px solid rgba(198, 161, 91, 0.35);
+  background: rgba(0, 0, 0, 0.22);
 }
 
 @media (max-width: 767px) {

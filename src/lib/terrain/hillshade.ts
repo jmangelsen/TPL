@@ -49,6 +49,10 @@ export function writeHillshade(on: boolean): void {
  */
 function beforeId(map: Map): string | undefined {
   const layers = map.getStyle()?.layers ?? [];
+  for (const layer of layers) {
+    if (layer.id === HILLSHADE_LAYER_ID || layer.id === 'tpl-usgs-imagery' || layer.id === 'tpl-night-veil' || layer.id === 'tpl-viirs') continue;
+    if (layer.type === 'symbol' && layer.id.startsWith('place_')) return layer.id;
+  }
   const imagery = layers.findIndex((layer) => layer.id === 'tpl-usgs-imagery');
   if (imagery >= 0) {
     for (let i = imagery + 1; i < layers.length; i++) {
@@ -61,10 +65,11 @@ function beforeId(map: Map): string | undefined {
   return undefined;
 }
 
-export function syncHillshade(map: Map, on: boolean): void {
+export function syncHillshade(map: Map, on: boolean, relief = false): void {
   if (!on && !map.getSource(TERRAIN_SOURCE_ID)) return;
   ensureTerrainSource(map);
   const before = beforeId(map);
+  const exaggeration = relief ? 0.32 : 0.55;
   if (!map.getLayer(HILLSHADE_LAYER_ID)) {
     map.addLayer(
       {
@@ -74,7 +79,7 @@ export function syncHillshade(map: Map, on: boolean): void {
         layout: { visibility: on ? 'visible' : 'none' },
         paint: {
           'hillshade-method': 'combined',
-          'hillshade-exaggeration': 0.7,
+          'hillshade-exaggeration': exaggeration,
           'hillshade-illumination-direction': 315,
           'hillshade-illumination-altitude': 40,
           'hillshade-shadow-color': '#02040a',
@@ -87,5 +92,17 @@ export function syncHillshade(map: Map, on: boolean): void {
     return;
   }
   map.setLayoutProperty(HILLSHADE_LAYER_ID, 'visibility', on ? 'visible' : 'none');
+  map.setPaintProperty(HILLSHADE_LAYER_ID, 'hillshade-exaggeration', exaggeration);
   if (before) map.moveLayer(HILLSHADE_LAYER_ID, before);
+}
+
+/** Point the relief hillshade at the same sun the deck lights use. */
+export function setHillshadeSun(map: Map, direction: number, altitude: number, night: number): void {
+  if (!map.getLayer(HILLSHADE_LAYER_ID)) return;
+  map.setPaintProperty(HILLSHADE_LAYER_ID, 'hillshade-illumination-direction', ((direction % 360) + 360) % 360);
+  map.setPaintProperty(HILLSHADE_LAYER_ID, 'hillshade-illumination-altitude', Math.max(0, Math.min(90, altitude)));
+  map.setPaintProperty(HILLSHADE_LAYER_ID, 'hillshade-shadow-color', night > 0.55 ? '#000204' : '#02040a');
+  map.setPaintProperty(HILLSHADE_LAYER_ID, 'hillshade-highlight-color', night > 0.55 ? '#1a2838' : '#e7eef6');
+  map.setPaintProperty(HILLSHADE_LAYER_ID, 'hillshade-accent-color', night > 0.55 ? '#101820' : '#9aa8b8');
+  map.setPaintProperty(HILLSHADE_LAYER_ID, 'hillshade-exaggeration', night > 0.55 ? 0.22 : 0.32);
 }
