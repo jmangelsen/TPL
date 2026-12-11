@@ -10,7 +10,7 @@ import { loadNationalSearchIndex } from '../../lib/searchIndex';
 import { isAddressSuggestion } from '../../lib/geocode/types';
 import { clearAddressPin, dropAddressPin } from './search/addressPin';
 import { TX_BAND_DEFS, PLANT_CAPACITY_FILTER, PLANT_HALO_EXTRA, plantLayerPaint, plantRadius, substationFillRadius, substationGlowRadius, substationFillOpacity, substationGlowOpacity, substationFillFilter, substationGlowFilter, substationHitRadius, dcFillIconSize, dcHaloIconSize, dcFillOpacity, dcHaloOpacity, restyleBasemap } from '../../lib/gridTheme';
-import { ensureFuelIcons, fuelIconExpression, PLANT_LABEL_FILTER, VOLTAGE_COLOR_EXPR } from '../../lib/gridStyle';
+import { ensureFuelIcons, fuelIconExpression, PLANT_LABEL_FILTER, tierCoreOpacity, VOLTAGE_COLOR_EXPR, zoomFade } from '../../lib/gridStyle';
 import { WATER_SOURCES, WATER_LAYERS, WATER_LAYER_IDS } from '../../lib/waterLayerConfig';
 import { buildPlantCard, buildSubstationCard, buildTransmissionCard, buildDataCenterCard, inspectWater } from '../../lib/cardModels';
 import { enrichDataCenterCard } from '../../lib/dcProfile';
@@ -28,10 +28,11 @@ import { usePlantColumns, useTerrainCamera, useVoltageLift } from './terrain/use
 import { TERRAIN_SOURCE_ID } from '../../lib/terrain/dem';
 import { readHillshade, syncHillshade, writeHillshade } from '../../lib/terrain/hillshade';
 import { columnFeature, pickPlantColumn } from '../../lib/terrain/plantColumns';
-import { isTerrainDrawing } from '../../lib/terrain/navigate';
+import { flyToFeature, isTerrainDrawing } from '../../lib/terrain/navigate';
 import { syncDrapedSheets } from '../../lib/terrain/mode3d';
 
 const TerrainStudio = React.lazy(() => import('./terrain/TerrainStudio'));
+import { DockSkeleton, MapShortcuts } from './terrain/shortcuts';
 import type { MapboxOverlay } from '@deck.gl/mapbox';
 import { GridViewToggle, type GridView } from './grid3d/GridViewToggle';
 import { useGrid3dAssets } from './grid3d/useGrid3dAssets';
@@ -239,6 +240,9 @@ const txColorExpr = (): ExpressionSpecification => [
       maxPitch: 0,
       dragRotate: false,
       touchPitch: false,
+      canvasContextAttributes: { antialias: true },
+      fadeDuration: 300,
+      pixelRatio: Math.min(2, window.devicePixelRatio || 1),
     });
     installMissingStyleImages(map);
 
@@ -285,6 +289,7 @@ const txColorExpr = (): ExpressionSpecification => [
             : null);
           const card = buildInspectedFromFeature(kind, f, map, true, e.lngLat);
           setInspected(card);
+          flyToFeature(map, lngLat, kind === 'transmission' ? 10 : 12);
           if (kind === 'dataCenter') {
             const token = ++dcReq.current;
             enrichDataCenterCard(f.properties || {}, { lngLat: card.lngLat, screenPoint: card.screenPoint, pinned: true }).then(next => {
@@ -308,6 +313,7 @@ const txColorExpr = (): ExpressionSpecification => [
             dcReq.current++;
             setSelection(null);
             setInspected(gridRecordCard(record, { x: e.point.x, y: e.point.y }));
+            flyToFeature(map, record.lngLat, 14);
             return;
           }
         }
@@ -431,7 +437,7 @@ const txColorExpr = (): ExpressionSpecification => [
         map.setLayoutProperty(id, 'visibility', (transmissionVisible && isBandVisible) ? 'visible' : 'none');
         const band = TX_BAND_DEFS.find((item) => item.id === bandKey);
         if (band) {
-          try { map.setLayerZoomRange(id, band.minZoom, 24); } catch { /* layer has no zoom range */ }
+          try { map.setLayerZoomRange(id, Math.max(0, band.minZoom - 0.5), 24); } catch { /* layer has no zoom range */ }
         }
       }
     });
@@ -471,8 +477,8 @@ const txColorExpr = (): ExpressionSpecification => [
     
     // Original opacity values (must match your addLayer definitions)
     const originalOpacity: Record<string, any> = {
-      ...Object.fromEntries(TX_BAND_DEFS.map(b => [`tx-${b.id}`, b.id === '69-99' ? 0.6 : (b.id === '100-229' || b.id === '230-344') ? 0.8 : 0.95])),
-      ...Object.fromEntries(TX_BAND_DEFS.map(b => [`tx-glow-${b.id}`, b.glow])),
+      ...Object.fromEntries(TX_BAND_DEFS.map(b => [`tx-${b.id}`, zoomFade(b.minZoom, tierCoreOpacity(b.id))])),
+      ...Object.fromEntries(TX_BAND_DEFS.map(b => [`tx-glow-${b.id}`, zoomFade(b.minZoom, b.glow)])),
       'substations-fill': substationFillOpacity,
       'substations-glow': substationGlowOpacity
     };
@@ -926,14 +932,15 @@ const txColorExpr = (): ExpressionSpecification => [
             type: 'line',
             source: 'tpl-power-tiles',
             'source-layer': 'transmission',
-            minzoom: b.minZoom,
+            minzoom: Math.max(0, b.minZoom - 0.5),
             filter: b.filter,
             layout: { 'line-cap': 'round', 'line-join': 'round' },
             paint: {
               'line-color': b.color,
               'line-width': txGlowWidth,
               'line-blur': txGlowBlur,
-              'line-opacity': b.glowOpacity
+              'line-opacity': zoomFade(b.minZoom, b.glowOpacity),
+              'line-opacity-transition': { duration: 450, delay: 0 },
             }
           } as any);
         }
@@ -943,13 +950,14 @@ const txColorExpr = (): ExpressionSpecification => [
             type: 'line',
             source: 'tpl-power-tiles',
             'source-layer': 'transmission',
-            minzoom: b.minZoom,
+            minzoom: Math.max(0, b.minZoom - 0.5),
             filter: b.filter,
             layout: { 'line-cap': 'round', 'line-join': 'round' },
             paint: {
               'line-color': b.color,
               'line-width': txCoreWidth,
-              'line-opacity': b.coreOpacity
+              'line-opacity': zoomFade(b.minZoom, b.coreOpacity),
+              'line-opacity-transition': { duration: 450, delay: 0 },
             }
           } as any);
           setupHandlers(map, coreId, 'transmission');
@@ -1258,7 +1266,7 @@ const txColorExpr = (): ExpressionSpecification => [
       )}
       <NorthReset mapRef={mapRef} active={mode3d} />
       {mode3d && (
-        <React.Suspense fallback={null}>
+        <React.Suspense fallback={<DockSkeleton />}>
           <TerrainStudio
             mapRef={mapRef}
             active={mode3d}
@@ -1266,12 +1274,16 @@ const txColorExpr = (): ExpressionSpecification => [
             selectedLineId={selection?.type === 'transmission' ? Number(selection.props?.OBJECTID) || null : null}
             analysisColumns={analysisColumns}
             onAnalysisColumns={setAnalysisColumns}
+            routePanel={routing.panel}
+            basemap={basemap}
+            onBasemap={setBasemap}
           />
         </React.Suspense>
       )}
       <BasemapToggle mode={basemap} onChange={setBasemap} />
       <TerrainToggle on={hillshade} onChange={setHillshade} />
       <TerrainReadout mapRef={mapRef} enabled={hillshade && mapLoaded && !mode3d} />
+      <MapShortcuts mapRef={mapRef} mode3d={mode3d} setMode3d={setMode3d} />
       <FilterPanel
         onSearchSelect={(result) => {
           const map = mapRef.current;
@@ -1346,7 +1358,7 @@ const txColorExpr = (): ExpressionSpecification => [
       {inspected && (
         <InfoCard
           inspected={inspected}
-          mapWidth={mapSize.width}
+          mapWidth={mode3d ? Math.max(320, mapSize.width - 320) : mapSize.width}
           mapHeight={mapSize.height}
           onClose={() => {
             waterReq.current++;
@@ -1354,7 +1366,7 @@ const txColorExpr = (): ExpressionSpecification => [
             setSelection(null);
           }}
         >
-          {inspected.pinned && (inspected.kind === 'transmission' || inspected.kind === 'substation') ? routing.panel : null}
+          {!mode3d && inspected.pinned && (inspected.kind === 'transmission' || inspected.kind === 'substation') ? routing.panel : null}
         </InfoCard>
       )}
     </div>

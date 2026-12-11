@@ -20,6 +20,7 @@ import { isTerrainDrawing } from '../lib/terrain/navigate';
 import { TERRAIN_SOURCE_ID } from '../lib/terrain/dem';
 
 const TerrainStudio = React.lazy(() => import('../components/map/terrain/TerrainStudio'));
+import { DockSkeleton, MapShortcuts } from '../components/map/terrain/shortcuts';
 
 const mapboxgl = maplibregl;
 
@@ -139,6 +140,9 @@ export function WaterStressMap() {
       maxPitch: 0,
       dragRotate: false,
       touchPitch: false,
+      canvasContextAttributes: { antialias: true },
+      fadeDuration: 300,
+      pixelRatio: Math.min(2, window.devicePixelRatio || 1),
     });
     installMissingStyleImages(map);
 
@@ -456,10 +460,11 @@ export function WaterStressMap() {
   return (
     <MapLayoutShell>
       <div ref={mapContainer} className="absolute inset-0 w-full h-full" />
+      <MapShortcuts mapRef={mapRef} mode3d={mode3d} setMode3d={setMode3d} />
       <View3dToggle on={mode3d} onChange={setMode3d} besidePanel />
       <NorthReset mapRef={mapRef} active={mode3d} besidePanel />
       {mode3d && (
-        <React.Suspense fallback={null}>
+        <React.Suspense fallback={<DockSkeleton />}>
           <TerrainStudio mapRef={mapRef} active={mode3d} besidePanel />
         </React.Suspense>
       )}
