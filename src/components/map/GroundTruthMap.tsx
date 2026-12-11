@@ -16,6 +16,12 @@ import { useContextLineStyle, usePlantColumns, useTerrainCamera } from './terrai
 import { columnFeature, pickPlantColumn } from '../../lib/terrain/plantColumns';
 import { TERRAIN_SOURCE_ID } from '../../lib/terrain/dem';
 import type { MapboxOverlay } from '@deck.gl/mapbox';
+import { GridViewToggle, type GridView } from './grid3d/GridViewToggle';
+import { useGrid3dAssets } from './grid3d/useGrid3dAssets';
+import { gridRecordCard } from '../../lib/grid3d/cards';
+import { GRID3D_MAP_LAYER_IDS } from '../../lib/grid3d/ids';
+import { pickGrid3dAsset } from '../../lib/grid3d/pick';
+import { lookupGridRecord } from '../../lib/grid3d/records';
 import type { FeatureCollection, Point } from 'geojson';
 
 const mapboxgl = maplibregl;
@@ -53,6 +59,10 @@ export const GroundTruthMap = () => {
   const [mode3d, setMode3d] = useState(false);
   const mode3dRef = useRef(false);
   mode3dRef.current = mode3d;
+  const [gridView, setGridView] = useState<GridView>('analysis');
+  const gridViewRef = useRef<GridView>('analysis');
+  gridViewRef.current = gridView;
+  const [spinBlades, setSpinBlades] = useState(true);
   const deckRef = useRef<MapboxOverlay | null>(null);
   const [plantColumns, setPlantColumns] = useState<FeatureCollection<Point> | null>(null);
   const [dataLoaded, setDataLoaded] = useState(false);
@@ -94,6 +104,18 @@ export const GroundTruthMap = () => {
   const waterReq = useRef(0);
   const dcReq = useRef(0);
   const routing = useGridRouting(mapRef, routeSel, mapLoaded && dataLoaded);
+  // GRID3D HOOK — same realistic towers, wires, and plant models as /map.
+  const grid3d = useGrid3dAssets({
+    mapRef,
+    ready: mapLoaded && dataLoaded,
+    enabled: mode3d && gridView === 'realistic',
+    plants: plantColumns,
+    techOn: null,
+    bands: null,
+    plantsVisible: layers.POWER_PLANTS,
+    transmissionVisible: layers.TRANSMISSION,
+    spin: spinBlades,
+  });
 
   useEffect(() => {
     const el = mapContainer.current;
@@ -142,6 +164,7 @@ export const GroundTruthMap = () => {
       map.resize();
       setMapError(null);
       setMapLoaded(true);
+      (window as unknown as { __tplMap?: typeof map }).__tplMap = map;
 
       // Load GT GeoJSON
       try {
@@ -352,7 +375,20 @@ export const GroundTruthMap = () => {
           ];
           const box: [[number, number], [number, number]] = [[e.point.x - 4, e.point.y - 4], [e.point.x + 4, e.point.y + 4]];
           for (const [ids, kind] of order) {
-            if (kind === 'plant' && mode3dRef.current) {
+            if (kind === 'plant' && mode3dRef.current && gridViewRef.current === 'realistic') {
+              // GRID3D HOOK — tower, wire, turbine, and plant-model clicks.
+              const asset = pickGrid3dAsset(deckRef.current, e.point.x, e.point.y);
+              const drapedIds = GRID3D_MAP_LAYER_IDS.filter((id) => map.getLayer(id));
+              const draped = !asset && drapedIds.length ? map.queryRenderedFeatures(box, { layers: drapedIds }) : [];
+              const record = asset || lookupGridRecord(String(draped[0]?.properties?.gid || ''));
+              if (record) {
+                waterReq.current++;
+                setRouteSel(null);
+                setInspected(gridRecordCard(record, { x: e.point.x, y: e.point.y }));
+                return;
+              }
+            }
+            if (kind === 'plant' && mode3dRef.current && gridViewRef.current === 'analysis') {
               const picked = pickPlantColumn(deckRef.current, e.point.x, e.point.y);
               if (picked) {
                 const feature = columnFeature(picked);
@@ -465,7 +501,8 @@ export const GroundTruthMap = () => {
       }
     });
     if (map.getLayer('context-plants-layer')) {
-      map.setLayoutProperty('context-plants-layer', 'visibility', layers.POWER_PLANTS && !mode3d ? 'visible' : 'none');
+      const plantCircles = layers.POWER_PLANTS && (!mode3d || gridView === 'realistic');
+      map.setLayoutProperty('context-plants-layer', 'visibility', plantCircles ? 'visible' : 'none');
     }
 
     const waterVis = layers.RIVERS ? 'visible' : 'none';
@@ -475,7 +512,7 @@ export const GroundTruthMap = () => {
       }
     });
     
-  }, [layers, filters, mapLoaded, dataLoaded, mode3d]);
+  }, [layers, filters, mapLoaded, dataLoaded, mode3d, gridView]);
 
   useEffect(() => {
     if (!mode3d || !layers.POWER_PLANTS || plantColumns) return;
@@ -488,8 +525,16 @@ export const GroundTruthMap = () => {
   }, [mode3d, layers.POWER_PLANTS, plantColumns]);
 
   useTerrainCamera(mapRef, mapLoaded, mode3d);
-  useContextLineStyle(mapRef, mapLoaded && dataLoaded, mode3d && layers.TRANSMISSION);
-  usePlantColumns(mapRef, mapLoaded && dataLoaded, mode3d && layers.POWER_PLANTS, plantColumns, null, deckRef);
+  useContextLineStyle(mapRef, mapLoaded && dataLoaded, mode3d && layers.TRANSMISSION && !(gridView === 'realistic' && grid3d.detail));
+  usePlantColumns(
+    mapRef,
+    mapLoaded && dataLoaded,
+    mode3d,
+    plantColumns,
+    null,
+    deckRef,
+    gridView === 'analysis' && layers.POWER_PLANTS,
+  );
 
   return (
     <>
@@ -500,6 +545,16 @@ export const GroundTruthMap = () => {
         </div>
       )}
       <View3dToggle on={mode3d} onChange={setMode3d} besidePanel />
+      {mode3d && (
+        <GridViewToggle
+          view={gridView}
+          onView={setGridView}
+          spin={spinBlades}
+          onSpin={setSpinBlades}
+          note={grid3d.note}
+          besidePanel
+        />
+      )}
       <NorthReset mapRef={mapRef} active={mode3d} besidePanel />
       <SearchBar onSelect={() => {}} />
       {routing.backControl}

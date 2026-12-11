@@ -29,6 +29,12 @@ import { readHillshade, syncHillshade, writeHillshade } from '../../lib/terrain/
 import { liftPxForVoltage } from '../../lib/terrain/mode3d';
 import { columnFeature, pickPlantColumn } from '../../lib/terrain/plantColumns';
 import type { MapboxOverlay } from '@deck.gl/mapbox';
+import { GridViewToggle, type GridView } from './grid3d/GridViewToggle';
+import { useGrid3dAssets } from './grid3d/useGrid3dAssets';
+import { gridRecordCard } from '../../lib/grid3d/cards';
+import { GRID3D_MAP_LAYER_IDS } from '../../lib/grid3d/ids';
+import { pickGrid3dAsset } from '../../lib/grid3d/pick';
+import { lookupGridRecord } from '../../lib/grid3d/records';
 
 const mapboxgl = maplibregl;
 
@@ -70,7 +76,23 @@ export const InfrastructureMap = () => {
   const [mode3d, setMode3d] = useState(false);
   const mode3dRef = useRef(false);
   mode3dRef.current = mode3d;
+  const [gridView, setGridView] = useState<GridView>('analysis');
+  const gridViewRef = useRef<GridView>('analysis');
+  gridViewRef.current = gridView;
+  const [spinBlades, setSpinBlades] = useState(true);
   const deckRef = useRef<MapboxOverlay | null>(null);
+  // GRID3D HOOK — realistic towers, wires, and plant models. 2D does not load them.
+  const grid3d = useGrid3dAssets({
+    mapRef,
+    ready: mapLoaded && layersAdded,
+    enabled: mode3d && gridView === 'realistic',
+    plants: mapData?.plants ?? null,
+    techOn: techVisibility,
+    bands: txBands,
+    plantsVisible,
+    transmissionVisible,
+    spin: spinBlades,
+  });
   const [mapError, setMapError] = useState<string | null>(null);
   const [mapSize, setMapSize] = useState({ width: 0, height: 0 });
 
@@ -225,6 +247,7 @@ const txColorExpr = (): ExpressionSpecification => [
       map.resize();
       setMapError(null);
       setMapLoaded(true);
+      (window as unknown as { __tplMap?: typeof map }).__tplMap = map;
 
       console.log('known-good-line source?', !!map.getSource('known-good-line'));
       console.log('known-good-line-layer?', !!map.getLayer('known-good-line-layer'));
@@ -263,7 +286,21 @@ const txColorExpr = (): ExpressionSpecification => [
             dcReq.current++;
           }
         };
-        if (mode3dRef.current) {
+        if (mode3dRef.current && gridViewRef.current === 'realistic') {
+          // GRID3D HOOK — tower, wire, turbine, and plant-model clicks.
+          const asset = pickGrid3dAsset(deckRef.current, e.point.x, e.point.y);
+          const drapedIds = GRID3D_MAP_LAYER_IDS.filter((id) => map.getLayer(id));
+          const draped = !asset && drapedIds.length ? map.queryRenderedFeatures(box, { layers: drapedIds }) : [];
+          const record = asset || lookupGridRecord(String(draped[0]?.properties?.gid || ''));
+          if (record) {
+            waterReq.current++;
+            dcReq.current++;
+            setSelection(null);
+            setInspected(gridRecordCard(record, { x: e.point.x, y: e.point.y }));
+            return;
+          }
+        }
+        if (mode3dRef.current && gridViewRef.current === 'analysis') {
           const picked = pickPlantColumn(deckRef.current, e.point.x, e.point.y);
           if (picked) {
             take('plant', columnFeature(picked) as GeoJSONFeature);
@@ -354,7 +391,7 @@ const txColorExpr = (): ExpressionSpecification => [
     if (map.getLayer('plants-fill')) {
       const plantVis = plantsVisible ? 'visible' : 'none';
       // Flat circles step aside while the columns are up. The hit target stays for taps on the base.
-      const circleVis = plantsVisible && !mode3d ? 'visible' : 'none';
+      const circleVis = plantsVisible && (!mode3d || (gridView === 'realistic' && !grid3d.detail)) ? 'visible' : 'none';
       for (const id of ['plants-fill', 'plants-halo']) {
         if (!map.getLayer(id)) continue;
         map.setLayoutProperty(id, 'visibility', circleVis);
@@ -401,7 +438,7 @@ const txColorExpr = (): ExpressionSpecification => [
       }
     });
 
-  }, [plantsVisible, transmissionVisible, techVisibility, txBands, dcsVisible, substationsVisible, waterVisible, mapLoaded, mapData, layersAdded, mode3d]);
+  }, [plantsVisible, transmissionVisible, techVisibility, txBands, dcsVisible, substationsVisible, waterVisible, mapLoaded, mapData, layersAdded, mode3d, gridView, grid3d.detail]);
 
   useEffect(() => {
     const map = mapRef.current;
@@ -1092,14 +1129,15 @@ const txColorExpr = (): ExpressionSpecification => [
       ? liftPxForVoltage(Number(selection.props?.VOLTAGE) || 0)
       : 14;
   useTerrainCamera(mapRef, mapLoaded, mode3d);
-  useVoltageLift(mapRef, mapLoaded && layersAdded, mode3d, highlightPx);
+  useVoltageLift(mapRef, mapLoaded && layersAdded, mode3d && !(gridView === 'realistic' && grid3d.detail), highlightPx);
   usePlantColumns(
     mapRef,
     mapLoaded && layersAdded,
-    mode3d && plantsVisible,
+    mode3d,
     mapData?.plants ?? null,
     techVisibility,
     deckRef,
+    gridView === 'analysis' && plantsVisible,
   );
 
   let routeSelection: { type: 'transmission' | 'substation'; props: any; lngLat?: [number, number] } | null = null;
@@ -1117,6 +1155,15 @@ const txColorExpr = (): ExpressionSpecification => [
       )}
       <OutageBanner mapRef={mapRef} mapReady={mapLoaded && layersAdded} />
       <View3dToggle on={mode3d} onChange={setMode3d} />
+      {mode3d && (
+        <GridViewToggle
+          view={gridView}
+          onView={setGridView}
+          spin={spinBlades}
+          onSpin={setSpinBlades}
+          note={grid3d.note}
+        />
+      )}
       <NorthReset mapRef={mapRef} active={mode3d} />
       <BasemapToggle mode={basemap} onChange={setBasemap} />
       <TerrainToggle on={hillshade} onChange={setHillshade} />

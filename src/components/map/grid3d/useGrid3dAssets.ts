@@ -1,0 +1,218 @@
+import { useEffect, useState, type RefObject } from 'react';
+import type { FeatureCollection, Point } from 'geojson';
+import type { Map } from 'maplibre-gl';
+import { groundBBox } from '../../../lib/grid3d/geo';
+import { GRID3D_DETAIL_MIN_ZOOM } from '../../../lib/grid3d/lod';
+import { clearGridRecords } from '../../../lib/grid3d/records';
+import { setGrid3dDeckLayers } from './bridge';
+
+type Runtime = typeof import('../../../lib/grid3d/runtime');
+type BundleResult = Awaited<ReturnType<Runtime['loadBundle']>>;
+
+export type Grid3dStatus = { detail: boolean; note: string };
+
+/**
+ * Loads realistic grid assets only while 3D realistic view is on.
+ * 2D never imports the model code. Deck layers go through the bridge in
+ * this folder; usePlantColumns appends them to the overlay.
+ */
+export function useGrid3dAssets(opts: {
+  mapRef: RefObject<Map | null>;
+  ready: boolean;
+  enabled: boolean;
+  plants: FeatureCollection<Point> | null | undefined;
+  techOn: Record<string, boolean> | null;
+  bands: Record<string, boolean> | null;
+  plantsVisible: boolean;
+  transmissionVisible: boolean;
+  spin: boolean;
+}): Grid3dStatus {
+  const [detail, setDetail] = useState(false);
+  const [note, setNote] = useState('');
+
+  useEffect(() => {
+    const map = opts.mapRef.current;
+    if (!opts.enabled || !opts.ready || !map) {
+      setDetail(false);
+      setNote('');
+      setGrid3dDeckLayers([]);
+      clearGridRecords();
+      return;
+    }
+
+    let dead = false;
+    let timer = 0;
+    let spinTimer = 0;
+    let spinDeg = 0;
+    let abort: AbortController | null = null;
+    let loaded: BundleResult | null = null;
+    let lastKey = '';
+    let awaitingTerrain = true;
+    const runtimePromise: Promise<Runtime> = import('../../../lib/grid3d/runtime');
+
+    const clearSpin = () => {
+      if (spinTimer) window.clearInterval(spinTimer);
+      spinTimer = 0;
+    };
+
+    const stop = async () => {
+      clearSpin();
+      const runtime = await runtimePromise;
+      if (dead) return;
+      runtime.resetLayers();
+      setGrid3dDeckLayers([]);
+      clearGridRecords();
+      const live = opts.mapRef.current;
+      if (live) runtime.clearDrape(live);
+      lastKey = '';
+    };
+
+    const publish = async (scene: import('../../../lib/grid3d/scene').SeatedScene, rebuild: boolean) => {
+      const runtime = await runtimePromise;
+      if (dead) return;
+      setGrid3dDeckLayers(runtime.layersFor(scene, spinDeg, rebuild));
+      clearSpin();
+      if (!opts.spin || !scene.turbines.some((row) => row.bladeScale > 0)) return;
+      spinTimer = window.setInterval(() => {
+        spinDeg = (spinDeg + 3) % 360;
+        void runtimePromise.then((mod) => {
+          if (!dead) setGrid3dDeckLayers(mod.layersFor(scene, spinDeg, false));
+        });
+      }, 125);
+    };
+
+    const seat = async (): Promise<boolean> => {
+      const live = opts.mapRef.current;
+      const runtime = await runtimePromise;
+      if (dead || !live || !loaded) return false;
+      const zoom = live.getZoom();
+      const detailNow = zoom >= GRID3D_DETAIL_MIN_ZOOM;
+      setDetail(detailNow);
+      if (!detailNow) {
+        await stop();
+        setNote('Zoom to 13 for towers, wires, and plant models.');
+        return false;
+      }
+      const terrain = (lng: number, lat: number) => {
+        try {
+          const z = live.queryTerrainElevation([lng, lat]);
+          return z == null || !Number.isFinite(z) ? null : z;
+        } catch {
+          return null;
+        }
+      };
+      const center = live.getCenter();
+      const bboxKey = `${center.lng.toFixed(3)}:${center.lat.toFixed(3)}:${zoom.toFixed(1)}:${opts.plantsVisible}:${opts.transmissionVisible}`;
+      const scene = runtime.seatBundle(loaded.bundle, {
+        bbox: groundBBox(center.lng, center.lat, zoom, 1, 1),
+        bands: opts.bands,
+        techOn: opts.techOn,
+        plantsVisible: opts.plantsVisible,
+        transmissionVisible: opts.transmissionVisible,
+        eia: opts.plants,
+      }, terrain, bboxKey);
+      if (!scene.ready) {
+        setNote('Waiting for terrain tiles…');
+        return false;
+      }
+      if (scene.key === lastKey) return true;
+      runtime.syncDrape(live, scene);
+      lastKey = scene.key;
+      await publish(scene, true);
+      const empty = scene.towers.length + scene.wires.length + scene.turbines.length + scene.solar.length + scene.plants.length === 0;
+      if (loaded.errors.length && empty) setNote('Asset sources did not respond. The flat lines stay.');
+      else if (loaded.errors.length) setNote('Some asset sources did not respond.');
+      else setNote('');
+      return true;
+    };
+
+    const fetchAndSeat = async () => {
+      const live = opts.mapRef.current;
+      const runtime = await runtimePromise;
+      if (dead || !live) return;
+      if (live.getZoom() < GRID3D_DETAIL_MIN_ZOOM) {
+        setDetail(false);
+        await stop();
+        setNote('Zoom to 13 for towers, wires, and plant models.');
+        return;
+      }
+      setDetail(true);
+      if (!opts.plantsVisible && !opts.transmissionVisible) {
+        await stop();
+        setNote('');
+        return;
+      }
+      const canvas = live.getCanvas();
+      const center = live.getCenter();
+      const bbox = groundBBox(center.lng, center.lat, live.getZoom(), canvas.clientWidth, canvas.clientHeight);
+      abort?.abort();
+      abort = new AbortController();
+      const signal = abort.signal;
+      setNote('Loading OpenStreetMap, USWTDB, and USPVDB…');
+      try {
+        const next = await runtime.loadBundle({
+          bbox,
+          bands: opts.bands,
+          techOn: opts.techOn,
+          plantsVisible: opts.plantsVisible,
+          transmissionVisible: opts.transmissionVisible,
+          eia: opts.plants,
+          signal,
+        });
+        if (dead || signal.aborted) return;
+        loaded = next;
+        await seat();
+      } catch (err) {
+        if (dead || signal.aborted) return;
+        console.warn('[grid3d]', err);
+        setNote('Asset sources did not respond. The flat lines stay.');
+      }
+    };
+
+    const scheduleFetch = () => {
+      awaitingTerrain = true;
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => { void fetchAndSeat(); }, 400);
+    };
+    const onIdle = () => {
+      if (!awaitingTerrain) return;
+      void seat().then((ready) => {
+        if (ready) awaitingTerrain = false;
+      });
+    };
+
+    void fetchAndSeat();
+    map.on('moveend', scheduleFetch);
+    map.on('idle', onIdle);
+
+    return () => {
+      dead = true;
+      window.clearTimeout(timer);
+      clearSpin();
+      abort?.abort();
+      map.off('moveend', scheduleFetch);
+      map.off('idle', onIdle);
+      void runtimePromise.then((runtime) => {
+        runtime.resetLayers();
+        const live = opts.mapRef.current;
+        if (live) runtime.clearDrape(live);
+      });
+      setGrid3dDeckLayers([]);
+      clearGridRecords();
+    };
+    // The idle listener is removed by the effect cleanup via the same map instance.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    opts.enabled,
+    opts.ready,
+    opts.mapRef,
+    opts.plants,
+    opts.techOn,
+    opts.bands,
+    opts.plantsVisible,
+    opts.transmissionVisible,
+    opts.spin,
+  ]);
+
+  return { detail: opts.enabled && detail, note: opts.enabled ? note : '' };
+}

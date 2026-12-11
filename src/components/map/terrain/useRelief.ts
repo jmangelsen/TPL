@@ -12,6 +12,8 @@ import {
   seatColumns,
   type ColumnDatum,
 } from '../../../lib/terrain/plantColumns';
+// GRID3D HOOK — realistic towers, wires, and plant models (src/components/map/grid3d).
+import { getGrid3dDeckLayers, subscribeGrid3dDeckLayers } from '../grid3d/bridge';
 
 type MapRef = RefObject<Map | null>;
 
@@ -91,13 +93,17 @@ export function usePlantColumns(
   plants: FeatureCollection<Point> | null | undefined,
   techOn: Record<string, boolean> | null,
   deckRef: MutableRefObject<MapboxOverlay | null>,
+  /** Analysis view. Realistic view passes false and supplies its own layers via the grid3d bridge. */
+  showColumns = true,
 ): void {
   const plantsRef = useRef(plants);
   const techRef = useRef(techOn);
   const activeRef = useRef(active);
+  const columnsRef = useRef(showColumns);
   plantsRef.current = plants;
   techRef.current = techOn;
   activeRef.current = active;
+  columnsRef.current = showColumns;
 
   useEffect(() => {
     return () => {
@@ -167,27 +173,29 @@ export function usePlantColumns(
       const nextBucket = minPlantMw(zoom);
       const bounds = viewBounds();
       const key = `${nextBucket}:${bounds.west.toFixed(1)}:${bounds.south.toFixed(1)}:${bounds.east.toFixed(1)}:${bounds.north.toFixed(1)}:${zoom.toFixed(1)}`;
-      if (nextBucket !== bucket || key !== seatKey || data.length === 0) {
+      if (columnsRef.current && (nextBucket !== bucket || key !== seatKey || data.length === 0)) {
         bucket = nextBucket;
         data = columnData(plantsRef.current, techRef.current, zoom, bounds);
         reseat = true;
       }
-      if (reseat && data.length) {
+      if (reseat && columnsRef.current && data.length) {
         if (key !== seatKey) {
           const missed = seatColumns(map, data);
           seatVersion += 1;
           // Terrain tiles are still loading. Keep the previous columns rather than planting them at sea level.
           if (missed >= data.length * 0.45) {
-            if (seatVersion === 1) overlay.setProps({ layers: [] });
+            if (seatVersion === 1) overlay.setProps({ layers: [...getGrid3dDeckLayers()] });
             return;
           }
           seatKey = key;
         }
       }
       const lat = map.getCenter().lat;
-      overlay.setProps({
-        layers: data.length ? [plantColumnLayer(data, columnElevationScale(zoom, lat), seatVersion)] : [],
-      });
+      // GRID3D HOOK — append realistic towers, wires, and plant models.
+      const columns = columnsRef.current && data.length
+        ? [plantColumnLayer(data, columnElevationScale(zoom, lat), seatVersion)]
+        : [];
+      overlay.setProps({ layers: [...columns, ...getGrid3dDeckLayers()] });
     };
 
     const onMove = () => {
@@ -205,6 +213,7 @@ export function usePlantColumns(
     push(true);
     map.on('move', onMove);
     map.on('idle', onIdle);
+    const unsubGrid = subscribeGrid3dDeckLayers(() => push(false));
 
     let wasColumn = false;
     const onMouse = (event: { point: { x: number; y: number } }) => {
@@ -220,11 +229,12 @@ export function usePlantColumns(
     map.on('mousemove', onMouse);
 
     return () => {
+      unsubGrid();
       if (raf) window.cancelAnimationFrame(raf);
       map.off('move', onMove);
       map.off('idle', onIdle);
       map.off('mousemove', onMouse);
       overlay.setProps({ layers: [] });
     };
-  }, [mapRef, ready, active, plants, techOn, deckRef]);
+  }, [mapRef, ready, active, plants, techOn, deckRef, showColumns]);
 }
