@@ -1,5 +1,4 @@
 import { PathLayer, PolygonLayer } from '@deck.gl/layers';
-import type { FeatureCollection, LineString } from 'geojson';
 import type { Map as MapLibreMap } from 'maplibre-gl';
 import { pointInRing, seatFootprint, seatOnTerrain, type LngLat } from '../seating';
 import { setCityDeckLayers } from './cityBridge';
@@ -16,14 +15,24 @@ import {
   curbOffsetMeters,
   buildingMaterial,
   edgeColor,
-  meterWidthExpression,
-  offsetPolyline,
-  pointNearPath,
-  roadWidthMeters,
+  ribbonWidthM,
+  ribbonWidthScale,
   roofColor,
   wallBands,
 } from './cityStyle';
 import { sampleSeatingTerrain } from './drawnElevation';
+import { reloadGradedTerrain, setTerrainCorridorGroup, type TerrainCorridor } from './gradeDem';
+import { reseatLamps } from './nightPointLayer';
+import {
+  ROAD_LIFT_M,
+  edgeSeats,
+  maxGradeForClass,
+  offsetProfile,
+  smoothRoadProfile,
+  type EdgeSeat,
+  type ProfileSample,
+} from './roadGrade';
+import { setRoadEdgeSeats } from './roadSeat';
 
 const STOCK_ROADS = [
   'highway_minor',
@@ -37,6 +46,12 @@ const STOCK_ROADS = [
 const STOCK_PATHS = ['highway_path'];
 const CURB_SOURCE = 'tpl-curbs';
 const BUILDING_FILL = 'building';
+const PIXEL_STREETS = [
+  'tpl-sidewalk',
+  CURB_SOURCE,
+  ...STREET_CLASSES.flatMap((group) => [`tpl-street-fill-${group.id}`, `tpl-street-edge-${group.id}`]),
+];
+const ROAD_CLASSES = STREET_CLASSES.flatMap((group) => group.classes);
 
 interface Slice {
   ring: [number, number, number][];
@@ -57,23 +72,21 @@ let sceneOn = false;
 let buildingsOn = true;
 let nightT = 0;
 let timer = 0;
-let latUsed = 999;
 let fillOpacity: unknown;
 let massStamp = '';
+let corridorRev = -1;
+let reloadBudget = 0;
+let reloadKey = '';
+let pendingResample = false;
+let waitingForDem = false;
+let emptyTries = 0;
+let seatStamp = '';
 
 function meters(aLng: number, aLat: number, bLng: number, bLat: number): number {
   const lat = ((aLat + bLat) / 2) * Math.PI / 180;
   const dx = (bLng - aLng) * 111320 * Math.cos(lat);
   const dy = (bLat - aLat) * 110540;
   return Math.hypot(dx, dy);
-}
-
-function labelAnchor(map: MapLibreMap): string | undefined {
-  const layers = map.getStyle()?.layers ?? [];
-  for (const id of ['highway_name_other', 'highway_name_motorway', 'place_suburb', 'place_city']) {
-    if (layers.some((layer) => layer.id === id)) return id;
-  }
-  return layers.find((layer) => layer.type === 'symbol' && (layer.id.includes('name') || layer.id.startsWith('place_')))?.id;
 }
 
 function rememberStock(map: MapLibreMap, id: string): void {
@@ -108,85 +121,217 @@ function restoreStock(map: MapLibreMap): void {
   }
 }
 
-function paintStreets(map: MapLibreMap, night: number, lat: number): void {
-  const edge = asphaltEdgeColor(night);
-  const fill = asphaltColor(night);
-  const walk = concreteColor(night);
-  for (const group of STREET_CLASSES) {
-    const edgeId = `tpl-street-edge-${group.id}`;
-    const fillId = `tpl-street-fill-${group.id}`;
-    if (map.getLayer(edgeId)) {
-      try { map.setPaintProperty(edgeId, 'line-color', edge); } catch { /* optional */ }
-      try { map.setPaintProperty(edgeId, 'line-width', meterWidthExpression(group.widthM + 1.5, lat) as never); } catch { /* optional */ }
-    }
-    if (map.getLayer(fillId)) {
-      try { map.setPaintProperty(fillId, 'line-color', fill); } catch { /* optional */ }
-      try { map.setPaintProperty(fillId, 'line-width', meterWidthExpression(group.widthM, lat) as never); } catch { /* optional */ }
-    }
+function dropPixelStreets(map: MapLibreMap): void {
+  for (const id of PIXEL_STREETS) {
+    try { if (map.getLayer(id)) map.removeLayer(id); } catch { /* already gone */ }
   }
-  if (map.getLayer('tpl-sidewalk')) {
-    try {
-      map.setPaintProperty('tpl-sidewalk', 'line-color', walk);
-      map.setPaintProperty('tpl-sidewalk', 'line-width', meterWidthExpression(SIDEWALK_WIDTH_M, lat) as never);
-    } catch { /* optional */ }
-  }
-  if (map.getLayer(CURB_SOURCE)) {
-    try {
-      map.setPaintProperty(CURB_SOURCE, 'line-color', walk);
-      map.setPaintProperty(CURB_SOURCE, 'line-width', meterWidthExpression(SIDEWALK_WIDTH_M, lat) as never);
-    } catch { /* optional */ }
-  }
-  latUsed = lat;
 }
 
-function ensureLine(
-  map: MapLibreMap,
-  id: string,
-  filter: unknown,
-  color: string,
-  width: unknown,
-  minzoom: number,
-  before: string | undefined,
-  source: string,
-  sourceLayer?: string,
+function meshExaggeration(map: MapLibreMap): number {
+  const ex = map.getTerrain()?.exaggeration;
+  return ex != null && ex > 0.05 ? ex : 1;
+}
+
+function roadRadius(zoom: number): number {
+  return Math.min(1600, Math.max(280, 7000 / 2 ** (zoom - 14)));
+}
+
+function hexRgba(hex: string): [number, number, number, number] {
+  const n = Number.parseInt(hex.slice(1), 16);
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255, 238];
+}
+
+interface RoadStroke {
+  path: [number, number, number][];
+  width: number;
+  color: [number, number, number, number];
+}
+
+interface RoadGeometry {
+  edges: RoadStroke[];
+  fills: RoadStroke[];
+  walks: RoadStroke[];
+  corridors: TerrainCorridor[];
+  seats: EdgeSeat[];
+  missedDem: boolean;
+}
+
+function emptyRoads(): RoadGeometry {
+  return { edges: [], fills: [], walks: [], corridors: [], seats: [], missedDem: false };
+}
+
+function wantsSidewalk(cls: string): boolean {
+  return cls !== 'motorway' && cls !== 'trunk';
+}
+
+function buildRoads(map: MapLibreMap, night: number, exaggeration: number, camLng: number, camLat: number): RoadGeometry {
+  const out = emptyRoads();
+  const zoom = map.getZoom();
+  const radius = roadRadius(zoom);
+  const ex = exaggeration > 0.05 ? exaggeration : 1;
+  const sampleTrue = (lng: number, lat: number): number | null => {
+    const drawn = sampleSeatingTerrain(map, lng, lat);
+    if (drawn == null || !Number.isFinite(drawn)) return null;
+    return drawn / ex;
+  };
+  const edgeColorHex = hexRgba(asphaltEdgeColor(night));
+  const fillColor = hexRgba(asphaltColor(night));
+  const walkColor = hexRgba(concreteColor(night));
+  const seen = new Set<string>();
+  const ranked: { dist: number; cls: string; line: [number, number][] }[] = [];
+  let attempted = 0;
+  let missed = 0;
+  for (const feature of query(map, 'transportation', ['match', ['get', 'class'], ROAD_CLASSES, true, false])) {
+    const cls = String(feature.properties?.class ?? '');
+    if (ribbonWidthM(cls, zoom, ex) == null) continue;
+    for (const line of asLines(feature.geometry)) {
+      if (line.length < 2) continue;
+      const mid = line[Math.floor(line.length / 2)];
+      const end = line[line.length - 1];
+      const dist = Math.min(
+        meters(camLng, camLat, mid[0], mid[1]),
+        meters(camLng, camLat, line[0][0], line[0][1]),
+        meters(camLng, camLat, end[0], end[1]),
+      );
+      if (dist > radius) continue;
+      const key = `${cls}:${line[0][0].toFixed(5)}:${line[0][1].toFixed(5)}:${end[0].toFixed(5)}:${end[1].toFixed(5)}:${line.length}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      ranked.push({ dist, cls, line });
+    }
+  }
+  ranked.sort((a, b) => a.dist - b.dist);
+  for (const item of ranked.slice(0, 240)) {
+    const width = ribbonWidthM(item.cls, zoom, ex);
+    if (width == null) continue;
+    attempted += 1;
+    const profile = smoothRoadProfile(item.line, sampleTrue, maxGradeForClass(item.cls));
+    if (!profile) {
+      missed += 1;
+      continue;
+    }
+    pushRoad(out, profile, width, item.cls, zoom, ex, edgeColorHex, fillColor, walkColor);
+  }
+  out.missedDem = attempted > 0 && out.fills.length === 0 && missed > 0;
+  return out;
+}
+
+function roadPath(samples: ProfileSample[], exaggeration: number): [number, number, number][] {
+  const ex = exaggeration > 0.05 ? exaggeration : 1;
+  return samples.map((sample) => [sample.lng, sample.lat, sample.z * ex + ROAD_LIFT_M]);
+}
+
+function pushRoad(
+  out: RoadGeometry,
+  profile: ProfileSample[],
+  width: number,
+  cls: string,
+  zoom: number,
+  exaggeration: number,
+  edgeColorHex: [number, number, number, number],
+  fillColor: [number, number, number, number],
+  walkColor: [number, number, number, number],
 ): void {
-  if (map.getLayer(id)) return;
-  map.addLayer({
-    id,
-    type: 'line',
-    source,
-    ...(sourceLayer ? { 'source-layer': sourceLayer } : {}),
-    minzoom,
-    filter: filter as never,
-    layout: { 'line-cap': 'round', 'line-join': 'round' },
-    paint: {
-      'line-color': color,
-      'line-width': width as never,
-      'line-opacity': 0.96,
-    },
-  }, before);
+  const path = roadPath(profile, exaggeration);
+  const half = width / 2;
+  out.edges.push({ path, width: width + 1.4, color: edgeColorHex });
+  out.fills.push({ path, width, color: fillColor });
+  const sidewalk = zoom >= SIDEWALK_MIN_ZOOM && wantsSidewalk(cls);
+  if (sidewalk) {
+    const shift = curbOffsetMeters(width);
+    for (const side of [shift, -shift]) {
+      out.walks.push({ path: roadPath(offsetProfile(profile, side), exaggeration), width: SIDEWALK_WIDTH_M, color: walkColor });
+    }
+  }
+  const bed = half + (sidewalk ? SIDEWALK_WIDTH_M + 1 : 0);
+  out.corridors.push({
+    id: `${cls}:${profile[0].lng.toFixed(5)}:${profile[0].lat.toFixed(5)}:${profile[profile.length - 1].lng.toFixed(5)}:${profile.length}`,
+    samples: profile.map((s) => ({ lng: s.lng, lat: s.lat, z: s.z })),
+    halfWidthM: bed,
+  });
+  out.seats.push(...edgeSeats(profile, half, exaggeration));
 }
 
-function ensureStreets(map: MapLibreMap, night: number, lat: number): void {
-  if (!map.getSource('openmaptiles')) return;
-  const before = labelAnchor(map);
-  const edge = asphaltEdgeColor(night);
-  const fill = asphaltColor(night);
-  for (const group of [...STREET_CLASSES].reverse()) {
-    const filter = ['match', ['get', 'class'], group.classes, true, false];
-    ensureLine(map, `tpl-street-edge-${group.id}`, filter, edge, meterWidthExpression(group.widthM + 1.5, lat), STREET_MIN_ZOOM, before, 'openmaptiles', 'transportation');
-    ensureLine(map, `tpl-street-fill-${group.id}`, filter, fill, meterWidthExpression(group.widthM, lat), STREET_MIN_ZOOM, before, 'openmaptiles', 'transportation');
+function roadLayers(roads: RoadGeometry, lat: number): PathLayer<RoadStroke>[] {
+  const common = {
+    widthUnits: 'meters' as const,
+    widthScale: ribbonWidthScale(lat),
+    widthMinPixels: 0,
+    capRounded: true,
+    jointRounded: true,
+    pickable: false,
+  };
+  const layers: PathLayer<RoadStroke>[] = [];
+  if (roads.edges.length) {
+    layers.push(new PathLayer<RoadStroke>({
+      ...common,
+      id: 'tpl-road-edge',
+      data: roads.edges,
+      getPath: (row) => row.path,
+      getColor: (row) => row.color,
+      getWidth: (row) => row.width,
+    }));
   }
-  const walkFilter = ['all',
-    ['==', ['get', 'class'], 'path'],
-    ['match', ['get', 'subclass'], ['footway', 'sidewalk', 'pedestrian'], true, false],
-  ];
-  ensureLine(map, 'tpl-sidewalk', walkFilter, concreteColor(night), meterWidthExpression(SIDEWALK_WIDTH_M, lat), SIDEWALK_MIN_ZOOM, before, 'openmaptiles', 'transportation');
-  if (!map.getSource(CURB_SOURCE)) {
-    map.addSource(CURB_SOURCE, { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
+  if (roads.fills.length) {
+    layers.push(new PathLayer<RoadStroke>({
+      ...common,
+      id: 'tpl-road-fill',
+      data: roads.fills,
+      getPath: (row) => row.path,
+      getColor: (row) => row.color,
+      getWidth: (row) => row.width,
+    }));
   }
-  ensureLine(map, CURB_SOURCE, ['==', ['geometry-type'], 'LineString'], concreteColor(night), meterWidthExpression(SIDEWALK_WIDTH_M, lat), SIDEWALK_MIN_ZOOM, before, CURB_SOURCE);
-  latUsed = lat;
+  if (roads.walks.length) {
+    layers.push(new PathLayer<RoadStroke>({
+      ...common,
+      id: 'tpl-road-walk',
+      data: roads.walks,
+      getPath: (row) => row.path,
+      getColor: (row) => row.color,
+      getWidth: (row) => row.width,
+    }));
+  }
+  return layers;
+}
+
+function syncCorridors(map: MapLibreMap, zoom: number, corridors: TerrainCorridor[], camLng: number, camLat: number): void {
+  if (zoom < STREET_MIN_ZOOM) {
+    const rev = setTerrainCorridorGroup('roads', []);
+    if (rev !== corridorRev) {
+      corridorRev = rev;
+      reloadGradedTerrain(map);
+    }
+    return;
+  }
+  const rev = setTerrainCorridorGroup('roads', corridors);
+  const key = `${camLng.toFixed(2)}|${camLat.toFixed(2)}|${zoom.toFixed(0)}`;
+  if (key !== reloadKey) {
+    reloadKey = key;
+    reloadBudget = 0;
+  }
+  if (rev === corridorRev) return;
+  corridorRev = rev;
+  if (reloadBudget >= 3) return;
+  reloadBudget += 1;
+  pendingResample = true;
+  reloadGradedTerrain(map);
+}
+
+function seatKey(seats: EdgeSeat[]): string {
+  if (!seats.length) return '0';
+  let acc = seats.length;
+  const step = Math.max(1, Math.floor(seats.length / 12));
+  for (let i = 0; i < seats.length; i += step) acc += Math.round(seats[i].z);
+  return String(acc);
+}
+
+function syncSeats(map: MapLibreMap, seats: EdgeSeat[]): void {
+  const key = seatKey(seats);
+  if (key === seatStamp) return;
+  seatStamp = key;
+  setRoadEdgeSeats(seats);
+  reseatLamps(map);
 }
 
 function hideFlatFootprints(map: MapLibreMap, hide: boolean): void {
@@ -281,44 +426,42 @@ function heightOf(props: Record<string, unknown> | null | undefined): { lift: nu
   return { lift, height: Math.max(2.4, crown - lift) };
 }
 
-function buildCurbs(map: MapLibreMap): FeatureCollection<LineString> {
-  const empty: FeatureCollection<LineString> = { type: 'FeatureCollection', features: [] };
-  if (map.getZoom() < SIDEWALK_MIN_ZOOM) return empty;
-  const paths = query(map, 'transportation', ['==', ['get', 'class'], 'path']).flatMap((feature) => asLines(feature.geometry));
-  const features: FeatureCollection<LineString>['features'] = [];
-  const roads = query(map, 'transportation', ['match', ['get', 'class'], ['residential', 'living_street', 'minor'], true, false]);
-  for (const feature of roads) {
-    const width = roadWidthMeters(String(feature.properties?.class ?? '')) ?? 9;
-    const offset = curbOffsetMeters(width);
-    for (const line of asLines(feature.geometry)) {
-      if (line.length < 2) continue;
-      const mid = line[Math.floor(line.length / 2)];
-      if (pointNearPath(mid[0], mid[1], paths, 14, meters)) continue;
-      for (const side of [offset, -offset]) {
-        const shifted = offsetPolyline(line, side);
-        features.push({
-          type: 'Feature',
-          properties: {},
-          geometry: { type: 'LineString', coordinates: shifted },
-        });
-        if (features.length > 4000) return { type: 'FeatureCollection', features };
-      }
-    }
-  }
-  return { type: 'FeatureCollection', features };
-}
-
 function publishMasses(map: MapLibreMap, night: number): void {
-  if (!sceneOn || !buildingsOn || map.getZoom() < MASS_MIN_ZOOM || BUILDING_FACADE_TEXTURE) {
+  if (!sceneOn) {
     if (massStamp !== 'off') setCityDeckLayers([]);
     massStamp = 'off';
-    hideFlatFootprints(map, false);
     return;
   }
   const center = map.getCenter();
-  const viewKey = `${center.lng.toFixed(3)}|${center.lat.toFixed(3)}|${map.getZoom().toFixed(1)}|${night.toFixed(2)}|${map.getTerrain()?.exaggeration?.toFixed(2) ?? '1'}`;
+  const zoom = map.getZoom();
+  const ex = meshExaggeration(map);
+  const viewKey = `${center.lng.toFixed(3)}|${center.lat.toFixed(3)}|${zoom.toFixed(1)}|${night.toFixed(2)}|${ex.toFixed(2)}|${buildingsOn ? 1 : 0}`;
   if (viewKey === massStamp) return;
-  const radius = massRadius(map.getZoom());
+  const roads = zoom >= STREET_MIN_ZOOM ? buildRoads(map, night, ex, center.lng, center.lat) : emptyRoads();
+  if (zoom < STREET_MIN_ZOOM) {
+    syncCorridors(map, zoom, [], center.lng, center.lat);
+    syncSeats(map, []);
+    waitingForDem = false;
+  } else if (!roads.missedDem) {
+    syncCorridors(map, zoom, roads.corridors, center.lng, center.lat);
+    syncSeats(map, roads.seats);
+    waitingForDem = false;
+  } else waitingForDem = true;
+  const showMasses = buildingsOn && zoom >= MASS_MIN_ZOOM && !BUILDING_FACADE_TEXTURE;
+  if (!showMasses) {
+    hideFlatFootprints(map, false);
+    const layers = roadLayers(roads, center.lat);
+    if (!layers.length && emptyTries < 8) {
+      emptyTries += 1;
+      massStamp = '';
+    } else {
+      if (layers.length) emptyTries = 0;
+      massStamp = viewKey;
+    }
+    setCityDeckLayers(layers);
+    return;
+  }
+  const radius = massRadius(zoom);
   const terrain = (lng: number, lat: number) => sampleSeatingTerrain(map, lng, lat);
   const roadPts: [number, number][] = [];
   for (const feature of query(map, 'transportation', ['match', ['get', 'class'], ['motorway', 'trunk', 'primary', 'secondary', 'tertiary', 'residential', 'living_street', 'minor', 'service'], true, false])) {
@@ -403,13 +546,16 @@ function publishMasses(map: MapLibreMap, night: number): void {
     edges.push(roofRing);
   }
   hideFlatFootprints(map, slices.length > 0);
-  if (!slices.length) {
-    setCityDeckLayers([]);
+  const bare = roads.fills.length === 0 && slices.length === 0;
+  if (bare && emptyTries < 8) {
+    emptyTries += 1;
     massStamp = '';
-    return;
+  } else {
+    if (!bare) emptyTries = 0;
+    massStamp = viewKey;
   }
-  massStamp = viewKey;
   setCityDeckLayers([
+    ...roadLayers(roads, center.lat),
     new PolygonLayer<Slice>({
       id: 'tpl-building-mass',
       data: slices,
@@ -454,12 +600,8 @@ function publishMasses(map: MapLibreMap, night: number): void {
 function refresh(map: MapLibreMap): void {
   if (!sceneOn || !map.getStyle()) return;
   try {
-    const lat = map.getCenter().lat;
-    ensureStreets(map, nightT, lat);
+    dropPixelStreets(map);
     suppressStock(map, map.getZoom());
-    paintStreets(map, nightT, lat);
-    const curbs = map.getSource(CURB_SOURCE) as { setData?: (data: FeatureCollection) => void } | undefined;
-    curbs?.setData?.(buildCurbs(map));
     publishMasses(map, nightT);
   } catch (err) {
     console.warn('[city] scene update failed', err);
@@ -485,8 +627,18 @@ function hook(map: MapLibreMap): void {
   map.on('sourcedata', (event) => {
     if (!sceneOn) return;
     const update = event as { sourceId?: string; sourceDataType?: string };
-    if (update.sourceId !== 'openmaptiles' && update.sourceId !== 'tpl-grid3d-plant-foot') return;
+    const terrainId = map.getTerrain()?.source;
+    if (
+      update.sourceId !== 'openmaptiles'
+      && update.sourceId !== 'tpl-grid3d-plant-foot'
+      && update.sourceId !== terrainId
+    ) return;
     if (update.sourceId === 'tpl-grid3d-plant-foot') massStamp = '';
+    if (update.sourceId === terrainId && (pendingResample || waitingForDem)) {
+      pendingResample = false;
+      waitingForDem = false;
+      massStamp = '';
+    }
     if (update.sourceDataType && update.sourceDataType !== 'content') return;
     schedule(map, 180);
   });
@@ -498,12 +650,9 @@ export function syncCityScene(map: MapLibreMap, night = nightT): void {
   nightT = Math.max(0, Math.min(1, night));
   if (!map.getStyle()) return;
   hook(map);
-  const lat = map.getCenter().lat;
   try {
-    ensureStreets(map, nightT, lat);
+    dropPixelStreets(map);
     suppressStock(map, map.getZoom());
-    if (Math.abs(lat - latUsed) > 0.4) paintStreets(map, nightT, lat);
-    else paintStreets(map, nightT, latUsed === 999 ? lat : latUsed);
   } catch (err) {
     console.warn('[city] streets skipped', err);
   }
@@ -522,17 +671,20 @@ export function clearCityScene(map: MapLibreMap): void {
   if (timer) window.clearTimeout(timer);
   timer = 0;
   massStamp = '';
+  corridorRev = -1;
+  pendingResample = false;
+  waitingForDem = false;
+  emptyTries = 0;
+  seatStamp = '';
   setCityDeckLayers([]);
+  setRoadEdgeSeats([]);
+  try { reseatLamps(map); } catch { /* lamps follow the next night pass */ }
   try { restoreStock(map); } catch { /* style already gone */ }
   try { hideFlatFootprints(map, false); } catch { /* optional */ }
-  const ids = [
-    CURB_SOURCE,
-    'tpl-sidewalk',
-    ...STREET_CLASSES.flatMap((group) => [`tpl-street-fill-${group.id}`, `tpl-street-edge-${group.id}`]),
-  ];
-  for (const id of ids) {
-    try { if (map.getLayer(id)) map.removeLayer(id); } catch { /* already gone */ }
-  }
+  try { dropPixelStreets(map); } catch { /* style already gone */ }
   try { if (map.getSource(CURB_SOURCE)) map.removeSource(CURB_SOURCE); } catch { /* already gone */ }
-  latUsed = 999;
+  try {
+    setTerrainCorridorGroup('roads', []);
+    reloadGradedTerrain(map);
+  } catch { /* terrain source already gone */ }
 }

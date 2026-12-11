@@ -1,0 +1,267 @@
+/**
+ * True-meter road ribbons. Width comes from the street class and does not
+ * change with zoom, pitch, or relief. The profile is sampled along the
+ * centerline, low-pass filtered, and clamped to a realistic grade. The drawn
+ * height is that true elevation times the same exaggeration as the mesh.
+ */
+import { offsetPolyline } from './cityStyle';
+
+export const ROAD_SAMPLE_M = 15;
+export const HIGHWAY_MAX_GRADE = 0.07;
+export const STREET_MAX_GRADE = 0.12;
+/** Flat bed past the asphalt (and sidewalk, when the caller included it). */
+export const CORRIDOR_SHOULDER_M = 3;
+/** Minimum ramp back to the DEM, in true meters. */
+export const CORRIDOR_BLEND_M = 6;
+/**
+ * Longest cut/fill ramp. A taller step spreads across more of this distance so
+ * the shoulder stays near the street grade instead of a vertical face. 5× relief
+ * then draws that same gentle grade, not a wall.
+ */
+export const CORRIDOR_BLEND_MAX_M = 180;
+/** Sits just above the flattened mesh. */
+export const ROAD_LIFT_M = 0.55;
+
+export function maxGradeForClass(cls: string): number {
+  if (cls === 'motorway' || cls === 'trunk' || cls === 'primary') return HIGHWAY_MAX_GRADE;
+  return STREET_MAX_GRADE;
+}
+
+export function groundMeters(aLng: number, aLat: number, bLng: number, bLat: number): number {
+  const lat = ((aLat + bLat) / 2) * Math.PI / 180;
+  const dx = (bLng - aLng) * 111320 * Math.cos(lat);
+  const dy = (bLat - aLat) * 110540;
+  return Math.hypot(dx, dy);
+}
+
+export interface ProfileSample {
+  lng: number;
+  lat: number;
+  /** True meters, exaggeration not applied. */
+  z: number;
+}
+
+export interface EdgeSeat {
+  lng: number;
+  lat: number;
+  /** Drawn road surface: true z × exaggeration + lift. */
+  z: number;
+  side: 1 | -1;
+}
+
+export function resampleCenterline(
+  line: [number, number][],
+  stepM = ROAD_SAMPLE_M,
+  maxPoints = 80,
+): [number, number][] {
+  if (line.length < 2) return line.map((p) => [p[0], p[1]]);
+  let length = 0;
+  for (let i = 1; i < line.length; i++) {
+    length += groundMeters(line[i - 1][0], line[i - 1][1], line[i][0], line[i][1]);
+  }
+  const step = length > stepM * (maxPoints - 1) ? length / (maxPoints - 1) : stepM;
+  const out: [number, number][] = [[line[0][0], line[0][1]]];
+  if (length < 0.5) {
+    const last = line[line.length - 1];
+    out.push([last[0], last[1]]);
+    return out;
+  }
+  let next = step;
+  let walked = 0;
+  for (let i = 1; i < line.length; i++) {
+    const a = line[i - 1];
+    const b = line[i];
+    const dist = groundMeters(a[0], a[1], b[0], b[1]);
+    if (dist < 0.05) continue;
+    while (next <= walked + dist && out.length < maxPoints - 1) {
+      const t = (next - walked) / dist;
+      out.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]);
+      next += step;
+    }
+    walked += dist;
+  }
+  const last = line[line.length - 1];
+  const prev = out[out.length - 1];
+  if (groundMeters(prev[0], prev[1], last[0], last[1]) > 0.4) out.push([last[0], last[1]]);
+  return out;
+}
+
+function median3(a: number, b: number, c: number): number {
+  if (a > b) return b > c ? b : (a > c ? c : a);
+  return a > c ? a : (b > c ? c : b);
+}
+
+/** Interior median, plus an endpoint snap only when that end is a one-sample spike. */
+export function lowPassElevations(zs: number[], runs: number[], maxGrade: number): number[] {
+  if (zs.length < 3) return zs.slice();
+  const out = zs.slice();
+  for (let i = 1; i < zs.length - 1; i++) out[i] = median3(zs[i - 1], zs[i], zs[i + 1]);
+  const startLimit = maxGrade * runs[0] + 0.05;
+  const startJump = zs[0] - zs[1];
+  const startRamp = zs[2] - zs[1];
+  if (Math.abs(startJump) > startLimit && Math.abs(startJump) > Math.abs(startRamp) + startLimit) out[0] = zs[1];
+  const end = zs.length - 1;
+  const endLimit = maxGrade * runs[runs.length - 1] + 0.05;
+  const endJump = zs[end] - zs[end - 1];
+  const endRamp = zs[end - 2] - zs[end - 1];
+  if (Math.abs(endJump) > endLimit && Math.abs(endJump) > Math.abs(endRamp) + endLimit) out[end] = zs[end - 1];
+  return out;
+}
+
+function clampFrom(zs: number[], runs: number[], maxGrade: number, reverse: boolean): number[] {
+  const out = zs.slice();
+  const n = out.length;
+  if (!reverse) {
+    for (let i = 1; i < n; i++) {
+      const limit = maxGrade * runs[i - 1];
+      const dz = out[i] - out[i - 1];
+      if (dz > limit) out[i] = out[i - 1] + limit;
+      else if (dz < -limit) out[i] = out[i - 1] - limit;
+    }
+    return out;
+  }
+  for (let i = n - 2; i >= 0; i--) {
+    const limit = maxGrade * runs[i];
+    const dz = out[i] - out[i + 1];
+    if (dz > limit) out[i] = out[i + 1] + limit;
+    else if (dz < -limit) out[i] = out[i + 1] - limit;
+  }
+  return out;
+}
+
+/**
+ * Average of a forward clamp and a backward clamp. Each pass is grade-limited,
+ * and the average of two grade-limited profiles stays inside the same limit,
+ * without preferring the direction the line was digitized.
+ */
+export function clampGradeProfile(samples: ProfileSample[], maxGrade: number): ProfileSample[] {
+  if (samples.length < 2) return samples.map((s) => ({ ...s }));
+  const runs: number[] = [];
+  for (let i = 1; i < samples.length; i++) {
+    runs.push(Math.max(0.5, groundMeters(samples[i - 1].lng, samples[i - 1].lat, samples[i].lng, samples[i].lat)));
+  }
+  const raw = samples.map((s) => s.z);
+  const filtered = lowPassElevations(raw, runs, maxGrade);
+  const forward = clampFrom(filtered, runs, maxGrade, false);
+  const backward = clampFrom(filtered, runs, maxGrade, true);
+  return samples.map((s, i) => ({ lng: s.lng, lat: s.lat, z: (forward[i] + backward[i]) / 2 }));
+}
+
+function fillGaps(raw: (number | null)[]): number[] | null {
+  const out: (number | null)[] = raw.slice();
+  let last: number | null = null;
+  for (let i = 0; i < out.length; i++) {
+    const z = out[i];
+    if (z == null || !Number.isFinite(z)) out[i] = last;
+    else last = z;
+  }
+  let next: number | null = null;
+  for (let i = out.length - 1; i >= 0; i--) {
+    const z = out[i];
+    if (z == null || !Number.isFinite(z)) out[i] = next;
+    else next = z;
+  }
+  if (out.some((z) => z == null || !Number.isFinite(z))) return null;
+  return out as number[];
+}
+
+/** Sample, filter, and clamp. Null when the DEM cannot cover the line. */
+export function smoothRoadProfile(
+  line: [number, number][],
+  sampleTrue: (lng: number, lat: number) => number | null,
+  maxGrade: number,
+  stepM = ROAD_SAMPLE_M,
+): ProfileSample[] | null {
+  const pts = resampleCenterline(line, stepM);
+  if (pts.length < 2) return null;
+  const raw = pts.map(([lng, lat]) => sampleTrue(lng, lat));
+  let known = 0;
+  for (const z of raw) if (z != null && Number.isFinite(z)) known += 1;
+  if (known < 2 || known / pts.length < 0.6) return null;
+  const filled = fillGaps(raw);
+  if (!filled) return null;
+  const samples = pts.map((p, i) => ({ lng: p[0], lat: p[1], z: filled[i] }));
+  return clampGradeProfile(samples, maxGrade);
+}
+
+/** Steepest drawn grade. Drawn relief is the true grade times exaggeration. */
+export function maxDrawnGrade(samples: ProfileSample[], exaggeration: number): number {
+  const ex = Number.isFinite(exaggeration) && exaggeration > 0 ? exaggeration : 1;
+  let max = 0;
+  for (let i = 1; i < samples.length; i++) {
+    const run = groundMeters(samples[i - 1].lng, samples[i - 1].lat, samples[i].lng, samples[i].lat);
+    if (run < 0.25) continue;
+    const grade = (Math.abs(samples[i].z - samples[i - 1].z) * ex) / run;
+    if (grade > max) max = grade;
+  }
+  return max;
+}
+
+export function offsetProfile(samples: ProfileSample[], meters: number): ProfileSample[] {
+  const shifted = offsetPolyline(samples.map((s) => [s.lng, s.lat]), meters);
+  return samples.map((s, i) => ({ lng: shifted[i][0], lat: shifted[i][1], z: s.z }));
+}
+
+/**
+ * One quad per segment. A single polygon for the whole road fills the loops
+ * where a corner's offsets cross, which reads as a slab much wider than the street.
+ */
+export function ribbonQuads(
+  samples: ProfileSample[],
+  halfWidthM: number,
+  exaggeration: number,
+  liftM = ROAD_LIFT_M,
+): [number, number, number][][] {
+  if (samples.length < 2 || halfWidthM <= 0) return [];
+  const ex = Number.isFinite(exaggeration) && exaggeration > 0 ? exaggeration : 1;
+  const left = offsetPolyline(samples.map((s) => [s.lng, s.lat]), halfWidthM);
+  const right = offsetPolyline(samples.map((s) => [s.lng, s.lat]), -halfWidthM);
+  const quads: [number, number, number][][] = [];
+  for (let i = 1; i < samples.length; i++) {
+    const z0 = samples[i - 1].z * ex + liftM;
+    const z1 = samples[i].z * ex + liftM;
+    quads.push([
+      [left[i - 1][0], left[i - 1][1], z0],
+      [left[i][0], left[i][1], z1],
+      [right[i][0], right[i][1], z1],
+      [right[i - 1][0], right[i - 1][1], z0],
+      [left[i - 1][0], left[i - 1][1], z0],
+    ]);
+  }
+  return quads;
+}
+
+/** Closed ring, left side then right side, z = true elevation × exaggeration + lift. */
+export function ribbonRing(
+  samples: ProfileSample[],
+  halfWidthM: number,
+  exaggeration: number,
+  liftM = ROAD_LIFT_M,
+): [number, number, number][] | null {
+  if (samples.length < 2 || halfWidthM <= 0) return null;
+  const ex = Number.isFinite(exaggeration) && exaggeration > 0 ? exaggeration : 1;
+  const left = offsetPolyline(samples.map((s) => [s.lng, s.lat]), halfWidthM);
+  const right = offsetPolyline(samples.map((s) => [s.lng, s.lat]), -halfWidthM);
+  const ring: [number, number, number][] = [];
+  for (let i = 0; i < samples.length; i++) {
+    ring.push([left[i][0], left[i][1], samples[i].z * ex + liftM]);
+  }
+  for (let i = samples.length - 1; i >= 0; i--) {
+    ring.push([right[i][0], right[i][1], samples[i].z * ex + liftM]);
+  }
+  ring.push(ring[0]);
+  return ring;
+}
+
+export function edgeSeats(samples: ProfileSample[], halfWidthM: number, exaggeration: number, liftM = ROAD_LIFT_M): EdgeSeat[] {
+  const ex = Number.isFinite(exaggeration) && exaggeration > 0 ? exaggeration : 1;
+  const left = offsetPolyline(samples.map((s) => [s.lng, s.lat]), halfWidthM);
+  const right = offsetPolyline(samples.map((s) => [s.lng, s.lat]), -halfWidthM);
+  const out: EdgeSeat[] = [];
+  for (let i = 0; i < samples.length; i++) {
+    const z = samples[i].z * ex + liftM;
+    out.push({ lng: left[i][0], lat: left[i][1], z, side: 1 });
+    out.push({ lng: right[i][0], lat: right[i][1], z, side: -1 });
+  }
+  return out;
+}

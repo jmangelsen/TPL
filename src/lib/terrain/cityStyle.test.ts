@@ -4,10 +4,11 @@ import {
   buildingMaterial,
   edgeColor,
   curbOffsetMeters,
-  meterWidthExpression,
   offsetPolyline,
   pointNearPath,
   ribbonPixels,
+  ribbonWidthM,
+  ribbonWidthScale,
   roadWidthMeters,
   roofColor,
   wallBands,
@@ -32,23 +33,33 @@ function near(actual: number, expected: number, tol: number, msg: string): void 
 
 {
   assert(BUILDING_FACADE_TEXTURE === false, 'buildings stay untextured');
-  assert(roadWidthMeters('motorway') === 25, 'motorway is about 25 m');
-  assert(roadWidthMeters('primary') === 16, 'primary is about 16 m');
-  assert(roadWidthMeters('residential') === 9, 'residential is about 9 m');
-  assert(roadWidthMeters('minor') === 9, 'minor streets use the residential width');
+  assert(roadWidthMeters('motorway') === 13, 'a motorway carriageway is about 13 m');
+  assert(roadWidthMeters('trunk') === 16, 'a trunk road is about 16 m');
+  assert(roadWidthMeters('primary') === 14, 'a primary road is about 14 m');
+  assert(roadWidthMeters('secondary') === 12, 'a secondary road is about 12 m');
+  assert(roadWidthMeters('residential') === 8, 'residential is about 8 m');
+  assert(roadWidthMeters('minor') === 8, 'minor streets use the residential width');
+  assert(roadWidthMeters('service') === 6, 'a service road stays a driveway');
   assert(roadWidthMeters('path') === null, 'paths are sidewalks, not asphalt');
-  near(curbOffsetMeters(9), 6.5, 1e-9, 'the curb sits 2 m outside a 9 m street');
-  const px = ribbonPixels(25, 39.82, 14);
-  near(px, 25 / (156543.03392 * Math.cos(39.82 * Math.PI / 180) / 2 ** 14), 1e-6, 'ribbon pixels match meters');
-  const expr = meterWidthExpression(25, 39.82) as [string, unknown, unknown, number, number, number, number];
-  assert(expr[0] === 'interpolate' && expr[3] === 14 && expr[5] === 18, 'street width tracks zoom 14 to 18');
-  assert(expr[4] < expr[6], 'the ribbon grows as the camera zooms in');
+  assert(ribbonWidthM('residential', 14, 1) === 8, 'width is meters at a far zoom');
+  assert(ribbonWidthM('residential', 18, 5) === ribbonWidthM('residential', 14, 1), 'width ignores zoom and relief');
+  assert(ribbonWidthM('motorway', 16.4, 5) === 13, 'a motorway stays 13 m at 5× relief');
+  assert(ribbonWidthM('primary', 12, 1) === 14, 'an arterial stays in meters when the camera is close');
+  near(curbOffsetMeters(8), 6, 1e-9, 'the curb sits 2 m outside an 8 m street');
+  const px = ribbonPixels(8, 39.75, 14);
+  near(px, 8 / (156543.03392 * Math.cos(39.75 * Math.PI / 180) / 2 ** 14), 1e-6, 'nadir pixels match meters');
+  assert(px < 2, 'a residential street is under two pixels at z14 and still 8 m');
+  assert(ribbonPixels(8, 39.75, 18) > px * 8, 'pixels grow with zoom; the meter width does not');
+  const scale = ribbonWidthScale(39.75);
+  near(scale, Math.cos(39.75 * Math.PI / 180), 1e-9, 'the stroke scale cancels the extra latitude factor');
+  assert(scale > 0.7 && scale < 1, 'Denver latitude only narrows the stroke');
+  assert(Math.abs(ribbonWidthScale(0) - 1) < 1e-9, 'the equator needs no latitude correction');
 
   const line: [number, number][] = [[-104.98, 39.816], [-104.98, 39.818]];
-  const shifted = offsetPolyline(line, curbOffsetMeters(9));
+  const shifted = offsetPolyline(line, curbOffsetMeters(8));
   const lat = 39.817 * Math.PI / 180;
   const dx = (shifted[0][0] - line[0][0]) * 111320 * Math.cos(lat);
-  near(Math.abs(dx), 6.5, 0.35, 'a north-south street offsets its curb sideways');
+  near(Math.abs(dx), 6, 0.35, 'a north-south street offsets its curb sideways');
   assert(pointNearPath(-104.98, 39.816, [[[-104.98005, 39.81602]]], 12, (aLng, aLat, bLng, bLat) => {
     const dy = (bLat - aLat) * 110540;
     const dxm = (bLng - aLng) * 111320 * Math.cos(aLat * Math.PI / 180);
