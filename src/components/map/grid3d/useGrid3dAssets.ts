@@ -121,7 +121,7 @@ export function useGrid3dAssets(opts: {
         plantsVisible: opts.plantsVisible,
         transmissionVisible: opts.transmissionVisible,
         eia: opts.plants,
-      }, terrain, bboxKey);
+      }, terrain, bboxKey, zoom);
       if (dead || token !== generation) return false;
       if (!scene.ready) {
         setNote('Waiting for terrain tiles…');

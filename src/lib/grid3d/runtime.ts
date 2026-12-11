@@ -101,7 +101,7 @@ export async function loadBundle(
   return { bundle, errors };
 }
 
-export function seatBundle(bundle: Bundle, input: Omit<GridLoadInput, 'signal'>, terrain: (lng: number, lat: number) => number | null, bboxKey: string): SeatedScene {
+export function seatBundle(bundle: Bundle, input: Omit<GridLoadInput, 'signal'>, terrain: (lng: number, lat: number) => number | null, bboxKey: string, zoom?: number): SeatedScene {
   return seatScene({
     towers: bundle.assembled.towers,
     spans: bundle.assembled.spans,
@@ -114,6 +114,7 @@ export function seatBundle(bundle: Bundle, input: Omit<GridLoadInput, 'signal'>,
     transmissionVisible: input.transmissionVisible,
     terrain,
     bboxKey,
+    zoom,
   });
 }
 

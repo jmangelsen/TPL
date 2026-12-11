@@ -4,7 +4,7 @@
  */
 
 import type { Feature, FeatureCollection, Point } from 'geojson';
-import { plantHex, plantRgba, voltageRgba } from './styleAdapter';
+import { plantHex, plantRgba, voltageRgba, voltageShownAtZoom } from './styleAdapter';
 import { sagMeters, spanElevations } from './catenary';
 import { plantRecord, solarRecord, towerRecord, turbineRecord, wireRecord } from './cards';
 import { haversineM, offsetPolyline, resamplePolyline, type LngLat } from './geo';
@@ -83,6 +83,7 @@ export function seatScene(opts: {
   transmissionVisible: boolean;
   terrain: TerrainFn;
   bboxKey: string;
+  zoom?: number;
 }): SeatedScene {
   const records: GridRecord[] = [];
   const towers: SeatedTower[] = [];
@@ -96,6 +97,7 @@ export function seatScene(opts: {
 
   if (opts.transmissionVisible) {
     for (const tower of opts.towers) {
+      if (opts.zoom != null && !voltageShownAtZoom(tower.voltageKv, opts.zoom)) continue;
       attempted += 1;
       const z = opts.terrain(tower.lng, tower.lat);
       if (z == null) {
@@ -114,6 +116,7 @@ export function seatScene(opts: {
       });
     }
     for (const span of opts.spans) {
+      if (opts.zoom != null && !voltageShownAtZoom(span.voltageKv, opts.zoom)) continue;
       const built = seatSpan(span, opts.terrain);
       attempted += 1;
       if (!built) {

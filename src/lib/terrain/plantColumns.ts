@@ -1,7 +1,7 @@
 import { ColumnLayer } from '@deck.gl/layers';
 import type { MapboxOverlay } from '@deck.gl/mapbox';
 import type { Feature, FeatureCollection, Point } from 'geojson';
-import { PLANT_TECH_COLORS } from '../gridTheme';
+import { FUEL_PALETTE, plantMinMw } from '../gridStyle';
 
 export const COLUMN_LAYER_ID = 'tpl-plant-columns';
 
@@ -17,25 +17,18 @@ export type ColumnDatum = {
 };
 
 const TECH_COLOR: Record<string, [number, number, number, number]> = {};
-for (const [tech, hex] of Object.entries(PLANT_TECH_COLORS)) {
+for (const [tech, hex] of Object.entries(FUEL_PALETTE)) {
   TECH_COLOR[tech] = hexRgba(hex);
 }
 
 function hexRgba(hex: string): [number, number, number, number] {
   const h = hex.replace('#', '');
-  const r = parseInt(h.slice(0, 2), 16);
-  const g = parseInt(h.slice(2, 4), 16);
-  const b = parseInt(h.slice(4, 6), 16);
-  // Pull toward white so the unlit face stays readable on the dark basemap.
-  const lift = (c: number) => Math.round(c + (255 - c) * 0.24);
-  return [lift(r), lift(g), lift(b), 235];
+  return [parseInt(h.slice(0, 2), 16), parseInt(h.slice(2, 4), 16), parseInt(h.slice(4, 6), 16), 230];
 }
 
-/** Same gates as the flat circles: 100 MW below z5, 20 MW below z7, then everything. */
+/** Same gates as the flat marks: 500 MW nationally, then 200, 50, 10, then every plant. */
 export function minPlantMw(zoom: number): number {
-  if (zoom < 5) return 100;
-  if (zoom < 7) return 20;
-  return 0;
+  return plantMinMw(zoom);
 }
 
 /** Screen pixels of column height before the zoom scale. 8 at 0 MW, 48 at 2,500 MW. */
@@ -95,8 +88,8 @@ export function plantColumnLayer(data: ColumnDatum[], elevationScale: number, se
   return new ColumnLayer<ColumnDatum>({
     id: COLUMN_LAYER_ID,
     data,
-    diskResolution: 12,
-    radius: 6,
+    diskResolution: 8,
+    radius: 3.2,
     radiusUnits: 'pixels',
     extruded: true,
     filled: true,

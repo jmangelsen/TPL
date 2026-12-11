@@ -60,6 +60,7 @@ export const GroundTruthMap = () => {
   const [mapLoaded, setMapLoaded] = useState(false);
   const [mapError, setMapError] = useState<string | null>(null);
   const [mode3d, setMode3d] = useState(false);
+  const [analysisColumns, setAnalysisColumns] = useState(false);
   const mode3dRef = useRef(false);
   mode3dRef.current = mode3d;
   const [gridView, setGridView] = useState<GridView>('analysis');
@@ -505,7 +506,9 @@ export const GroundTruthMap = () => {
       }
     });
     if (map.getLayer('context-plants-layer')) {
-      const plantCircles = layers.POWER_PLANTS && (!mode3d || gridView === 'realistic');
+      const columnsOn = mode3d && gridView === 'analysis' && analysisColumns;
+      const modelsOn = mode3d && gridView === 'realistic' && grid3d.detail;
+      const plantCircles = layers.POWER_PLANTS && !columnsOn && !modelsOn;
       map.setLayoutProperty('context-plants-layer', 'visibility', plantCircles ? 'visible' : 'none');
     }
 
@@ -516,17 +519,17 @@ export const GroundTruthMap = () => {
       }
     });
     
-  }, [layers, filters, mapLoaded, dataLoaded, mode3d, gridView]);
+  }, [layers, filters, mapLoaded, dataLoaded, mode3d, gridView, grid3d.detail, analysisColumns]);
 
   useEffect(() => {
-    if (!mode3d || !layers.POWER_PLANTS || plantColumns) return;
+    if (!mode3d || !analysisColumns || !layers.POWER_PLANTS || plantColumns) return;
     let cancel = false;
     fetch('/data/plants.geojson')
       .then((r) => (r.ok ? r.json() : Promise.reject(new Error(String(r.status)))))
       .then((data) => { if (!cancel) setPlantColumns(data); })
       .catch(() => { /* columns stay off; the flat layer returns when 3D is off */ });
     return () => { cancel = true; };
-  }, [mode3d, layers.POWER_PLANTS, plantColumns]);
+  }, [mode3d, analysisColumns, layers.POWER_PLANTS, plantColumns]);
 
   useTerrainCamera(mapRef, mapLoaded, mode3d);
   useContextLineStyle(mapRef, mapLoaded && dataLoaded, mode3d && layers.TRANSMISSION);
@@ -537,7 +540,7 @@ export const GroundTruthMap = () => {
     plantColumns,
     null,
     deckRef,
-    gridView === 'analysis' && layers.POWER_PLANTS,
+    gridView === 'analysis' && analysisColumns && layers.POWER_PLANTS,
   );
 
   return (
@@ -568,6 +571,8 @@ export const GroundTruthMap = () => {
             besidePanel
             selectedLngLat={routeSel?.lngLat ?? null}
             selectedLineId={routeSel?.type === 'transmission' ? Number(routeSel.props?.OBJECTID) || null : null}
+            analysisColumns={analysisColumns}
+            onAnalysisColumns={setAnalysisColumns}
           />
         </React.Suspense>
       )}

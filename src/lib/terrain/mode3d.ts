@@ -1,7 +1,16 @@
 import type { ExpressionSpecification, Map } from 'maplibre-gl';
 import { TX_BAND_DEFS } from '../gridTheme';
+import { VOLTAGE_COLOR_EXPR } from '../gridStyle';
+import { exaggerationForZoom } from './analysis';
 import { ensureTerrainSource, TERRAIN_SOURCE_ID } from './dem';
 import { syncHillshade } from './hillshade';
+
+type TerrainMap = Map & {
+  __tplCloseExaggeration?: number;
+  __tplExaggeration?: number;
+  __tplTerrainError?: string;
+  __tplFillOpacity?: Record<string, unknown>;
+};
 
 /** Keyless Terrarium DEM. Same source as hillshade. No env var. */
 export const DEFAULT_EXAGGERATION = 1.5;
@@ -102,18 +111,7 @@ export function syncContextLines(map: Map, on: boolean): void {
     map.setPaintProperty(
       core,
       'line-color',
-      on
-        ? ([
-            'step',
-            ['coalesce', ['to-number', ['get', 'VOLTAGE']], 0],
-            '#6B4FA8',
-            100, '#4B55B8',
-            230, '#5B63C9',
-            345, '#22C7C9',
-            500, '#3DE8D0',
-            735, '#F4F7FA',
-          ] as ExpressionSpecification)
-        : '#C4CBD3',
+      on ? (VOLTAGE_COLOR_EXPR as ExpressionSpecification) : '#C4CBD3',
     );
   }
   if (map.getLayer(glow)) {
@@ -130,6 +128,77 @@ function lockFlat(map: Map): void {
   map.touchZoomRotate.disableRotation();
   map.touchPitch.disable();
   map.keyboard.disableRotation();
+}
+
+/** Close-in exaggeration from the terrain slider. The mesh multiplies the zoom curve by this. */
+export function setCloseInExaggeration(map: Map, closeIn: number): void {
+  (map as TerrainMap).__tplCloseExaggeration = closeIn;
+}
+
+/**
+ * Apply the zoom curve. Skips setTerrain when the mesh is already within 0.02×
+ * so a scroll-zoom does not rebuild the terrain every frame.
+ */
+export function syncMeshExaggeration(map: Map, reapply = false): number {
+  const host = map as TerrainMap;
+  const closeIn = host.__tplCloseExaggeration ?? DEFAULT_EXAGGERATION;
+  const next = exaggerationForZoom(map.getZoom(), closeIn);
+  host.__tplExaggeration = next;
+  const current = map.getTerrain()?.exaggeration;
+  if (reapply || (map.getTerrain() && (current == null || Math.abs(current - next) > 0.02))) {
+    try {
+      map.setTerrain({ source: TERRAIN_SOURCE_ID, exaggeration: next });
+      host.__tplTerrainError = '';
+    } catch (err) {
+      host.__tplTerrainError = err instanceof Error ? err.message : 'terrain failed';
+      console.warn('[terrain] exaggeration update failed', err);
+    }
+  }
+  return next;
+}
+
+const SHEET_IDS = new Set(['water-lakes-fill', 'water-stress-fill']);
+
+/**
+ * In 3D, lake and basin fills and the basemap landcover become a muddy sheet over the mesh.
+ * Drop them to a trace and restore the previous opacity in 2D. Outlines stay.
+ */
+export function syncDrapedSheets(map: Map, on: boolean): void {
+  const host = map as TerrainMap;
+  host.__tplFillOpacity = host.__tplFillOpacity || {};
+  const ids = new Set<string>();
+  for (const layer of map.getStyle()?.layers ?? []) {
+    if (layer.type === 'fill') ids.add(layer.id);
+  }
+  for (const id of ['water-lakes-fill', 'water-stress-fill', 'live-drought-fill', 'live-stress-fill', 'live-alerts-fill', 'live-fires-fill', 'live-psps-fill', 'live-outages-fill']) {
+    if (map.getLayer(id)) ids.add(id);
+  }
+  for (const id of ids) {
+    if (!map.getLayer(id)) continue;
+    const sheet = SHEET_IDS.has(id) || id.startsWith('landcover') || id.startsWith('landuse') || id.startsWith('live-');
+    if (!sheet) continue;
+    if (on) {
+      if (host.__tplFillOpacity[id] === undefined) {
+        try { host.__tplFillOpacity[id] = map.getPaintProperty(id, 'fill-opacity'); }
+        catch { host.__tplFillOpacity[id] = 1; }
+      }
+      const faded = id === 'water-stress-fill' ? 0.08
+        : id === 'water-lakes-fill' ? 0.12
+        : id.startsWith('live-') ? 0.06
+        : 0.02;
+      try {
+        if (map.getPaintProperty(id, 'fill-opacity') !== faded) map.setPaintProperty(id, 'fill-opacity', faded);
+      } catch (err) { console.warn('[terrain] sheet opacity', id, err); }
+    } else if (host.__tplFillOpacity[id] !== undefined) {
+      try { map.setPaintProperty(id, 'fill-opacity', host.__tplFillOpacity[id] as never); } catch { /* already gone */ }
+    }
+  }
+  if (map.getLayer('water-lakes-outline')) {
+    try { map.setPaintProperty('water-lakes-outline', 'line-opacity', on ? 0.85 : 1); } catch { /* optional */ }
+  }
+  if (map.getLayer('water-stress-outline')) {
+    try { map.setPaintProperty('water-stress-outline', 'line-opacity', on ? 0.75 : 0.4); } catch { /* optional */ }
+  }
 }
 
 const BUILDING_LAYER = 'tpl-buildings-3d';
@@ -199,9 +268,15 @@ export function applyCamera3d(map: Map, on: boolean, animate: boolean): () => vo
   if (on) {
     ensureTerrainSource(map);
     unlockTilt(map);
+    const host = map as TerrainMap;
+    if (host.__tplCloseExaggeration == null) host.__tplCloseExaggeration = DEFAULT_EXAGGERATION;
     try {
-      map.setTerrain({ source: TERRAIN_SOURCE_ID, exaggeration: DEFAULT_EXAGGERATION });
+      const exaggeration = exaggerationForZoom(map.getZoom(), host.__tplCloseExaggeration);
+      host.__tplExaggeration = exaggeration;
+      map.setTerrain({ source: TERRAIN_SOURCE_ID, exaggeration });
+      host.__tplTerrainError = '';
     } catch (err) {
+      host.__tplTerrainError = err instanceof Error ? err.message : 'terrain failed';
       console.warn('[3d] terrain unavailable', err);
     }
     try {
@@ -211,25 +286,32 @@ export function applyCamera3d(map: Map, on: boolean, animate: boolean): () => vo
     }
     try { syncHillshade(map, true, true); } catch { /* hillshade is optional */ }
     try { syncBuildings(map, true); } catch { /* buildings are optional */ }
+    try { syncDrapedSheets(map, true); } catch { /* fills are optional */ }
     const onStyle = () => {
       if (!map.getStyle()) return;
       ensureTerrainSource(map);
-      const exaggeration = (map as Map & { __tplExaggeration?: number }).__tplExaggeration
-        ?? map.getTerrain()?.exaggeration
-        ?? DEFAULT_EXAGGERATION;
-      try { map.setTerrain({ source: TERRAIN_SOURCE_ID, exaggeration }); } catch { /* style still settling */ }
+      try { syncMeshExaggeration(map, true); } catch { /* style still settling */ }
       try { map.setSky(SKY_ON); } catch { /* sky is optional */ }
       try { syncHillshade(map, true, true); } catch { /* hillshade is optional */ }
       try { syncBuildings(map, true); } catch { /* buildings are optional */ }
+      try { syncDrapedSheets(map, true); } catch { /* fills are optional */ }
     };
+    const onZoom = () => { syncMeshExaggeration(map); };
+    const onIdle = () => { try { syncDrapedSheets(map, true); } catch { /* fills are optional */ } };
     map.on('style.load', onStyle);
+    map.on('zoom', onZoom);
+    map.on('idle', onIdle);
     if (animate && map.getPitch() < 18) {
       map.easeTo({ pitch: VIEW3D_PITCH, duration: 800 });
     }
     return () => {
       map.off('style.load', onStyle);
+      map.off('zoom', onZoom);
+      map.off('idle', onIdle);
     };
   }
+
+  try { syncDrapedSheets(map, false); } catch { /* already flat */ }
 
   try { syncBuildings(map, false); } catch { /* already flat */ }
   try {

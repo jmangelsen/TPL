@@ -1,15 +1,21 @@
 /**
  * The only color and voltage-tier lookup for 3D towers, wires, and plants.
- *
- * Values come from the live map theme in src/lib/gridTheme.ts, the same
- * bands and fuel colors the 2D layers already draw. When the 3D layout
- * branch publishes src/lib/gridStyle.ts, swap the import in this file.
- * Nothing else in grid3d should name a hex color for voltage or fuel.
+ * Colors and zoom tiers come from src/lib/gridStyle.ts, the same module the
+ * 2D lines, fuel icons, and legend use. Nothing else in grid3d names a hex
+ * color for voltage or fuel.
  */
-import { PLANT_TECH_COLORS, TX_BAND_DEFS } from '../gridTheme';
+import { FUEL_PALETTE, VOLTAGE_TIERS } from '../gridStyle';
 
-export const VOLTAGE_BANDS = TX_BAND_DEFS;
-export const PLANT_COLORS = PLANT_TECH_COLORS;
+export const VOLTAGE_BANDS = VOLTAGE_TIERS.map((tier) => ({
+  id: tier.id,
+  color: tier.color,
+  label: tier.label,
+  min: tier.minKv,
+  max: tier.maxKv,
+  minZoom: tier.minZoom,
+}));
+
+export const PLANT_COLORS: Record<string, string> = { ...FUEL_PALETTE };
 
 /** Lines and towers with no voltage tag. Not a voltage class. */
 const UNTAGGED_VOLTAGE = '#9AA4B2';
@@ -28,6 +34,13 @@ export function voltageHex(kv: number | null): string {
   if (kv == null) return UNTAGGED_VOLTAGE;
   const band = VOLTAGE_BANDS.find((item) => kv >= item.min && kv < item.max);
   return band?.color ?? UNTAGGED_VOLTAGE;
+}
+
+/** A voltage class stays out of the model pass until its gridStyle zoom tier. */
+export function voltageShownAtZoom(kv: number | null, zoom: number): boolean {
+  if (kv == null) return zoom >= VOLTAGE_BANDS[VOLTAGE_BANDS.length - 1].minZoom;
+  const band = VOLTAGE_BANDS.find((item) => kv >= item.min && kv < item.max);
+  return band ? zoom >= band.minZoom : true;
 }
 
 export function voltageRgba(kv: number | null, alpha = 230): [number, number, number, number] {
