@@ -1,4 +1,5 @@
 import type { Map } from 'maplibre-gl';
+import { gradedTerrainTiles, installGradedDemProtocol } from './gradeDem';
 
 /** AWS Open Data copy of the Mapzen / Tilezen terrarium tiles. No key. */
 export const TERRAIN_SOURCE_ID = 'tpl-terrarium';
@@ -22,29 +23,23 @@ export const TERRAIN_ATTRIBUTION =
   'New Zealand Crown copyright. Norway © Kartverket. UK © Environment Agency.';
 
 export function ensureTerrainSource(map: Map): void {
+  installGradedDemProtocol();
   if (map.getSource(TERRAIN_SOURCE_ID)) return;
   map.addSource(TERRAIN_SOURCE_ID, {
     type: 'raster-dem',
-    tiles: [TERRAIN_TILES],
+    tiles: [gradedTerrainTiles()],
     encoding: 'terrarium',
     tileSize: 256,
+    // Tiles exist from z0. The mesh still samples a coarser LOD than the visual zoom
+    // (MapLibre builds the skirt from a lower zoom), so regional relief needs extra exaggeration.
+    minzoom: 0,
     maxzoom: TERRAIN_MAX_ZOOM,
     attribution: TERRAIN_ATTRIBUTION,
   });
 }
 
-/*
-Unused. The source above is the whole DEM. A later 3D view can turn it on
-without adding another tileset:
-
-export function enableTerrain3D(map: Map): void {
-  ensureTerrainSource(map);
-  map.setTerrain({ source: TERRAIN_SOURCE_ID, exaggeration: 1.4 });
-  map.easeTo({ pitch: 60, duration: 800 });
-}
-
-Buildings and data centers would then be fill-extrusion layers, with height
-taken from building levels or from data-center capacity scaled to meters.
-map.queryTerrainElevation returns a height only after setTerrain is on.
-Do not call this from the public map. Hillshade stays a flat raster layer.
-*/
+/**
+ * The 3D view calls map.setTerrain({ source: TERRAIN_SOURCE_ID }) on this
+ * same keyless raster-dem. Hillshade and the mesh share one tileset.
+ * No API key and no env var. See src/lib/terrain/mode3d.ts.
+ */

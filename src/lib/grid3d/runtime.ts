@@ -1,0 +1,121 @@
+import type { FeatureCollection, Point } from 'geojson';
+import type { Map } from 'maplibre-gl';
+import type { Layer } from '@deck.gl/core';
+import type { PlantDraft, SpanDraft, TowerDraft } from './assemble';
+import { bladeLayer, staticGridLayers } from './deckLayers';
+import { clearDrapedLayers, syncDrapedLayers } from './drape';
+import type { BBox } from './geo';
+import { rememberGridRecords } from './records';
+import { seatScene, type SeatedScene } from './scene';
+import { loadGridTiles } from './tileSource';
+import type { SolarArray, WindTurbine } from './usgs';
+import { voltageAllowed } from './voltage';
+
+export type GridLoadInput = {
+  bbox: BBox;
+  bands: Record<string, boolean> | null;
+  techOn: Record<string, boolean> | null;
+  plantsVisible: boolean;
+  transmissionVisible: boolean;
+  eia: FeatureCollection<Point> | null | undefined;
+  signal: AbortSignal;
+};
+
+type Bundle = {
+  assembled: { towers: TowerDraft[]; spans: SpanDraft[]; plants: PlantDraft[] };
+  turbines: WindTurbine[];
+  solar: SolarArray[];
+};
+
+const emptyAssembled = (): Bundle['assembled'] => ({ towers: [], spans: [], plants: [] });
+
+let staticKey = '';
+let staticLayers: Layer[] = [];
+
+const wantTech = (techOn: Record<string, boolean> | null, tech: string) => techOn == null || techOn[tech] !== false;
+
+/**
+ * Towers, spans, turbines, and solar arrays come from the static PMTiles
+ * archive. The bundle object is reused, so callers copy what they need.
+ */
+export async function loadBundle(
+  input: GridLoadInput,
+  onPartial?: (bundle: Bundle, errors: string[], pending: boolean) => void,
+): Promise<{ bundle: Bundle; errors: string[] }> {
+  const errors: string[] = [];
+  const bundle: Bundle = { assembled: emptyAssembled(), turbines: [], solar: [] };
+  const needTiles = input.transmissionVisible || input.plantsVisible;
+  if (!needTiles) {
+    onPartial?.(bundle, errors, false);
+    return { bundle, errors };
+  }
+  try {
+    const tiles = await loadGridTiles(input.bbox, input.signal);
+    if (!input.signal.aborted) {
+      const bands = input.transmissionVisible ? input.bands : null;
+      bundle.assembled = {
+        towers: input.transmissionVisible
+          ? tiles.towers.filter((tower) => voltageAllowed(tower.voltageKv, bands)).slice(0, 4000)
+          : [],
+        spans: input.transmissionVisible
+          ? tiles.spans.filter((span) => voltageAllowed(span.voltageKv, bands)).slice(0, 6000)
+          : [],
+        plants: input.plantsVisible ? tiles.plants : [],
+      };
+      bundle.turbines = input.plantsVisible && wantTech(input.techOn, 'Wind') ? tiles.turbines : [];
+      bundle.solar = input.plantsVisible && wantTech(input.techOn, 'Solar') ? tiles.solar : [];
+      onPartial?.(bundle, errors, false);
+    }
+  } catch (err) {
+    if (!input.signal.aborted) {
+      errors.push(err instanceof Error ? err.message : '3D grid tiles failed');
+      onPartial?.(bundle, errors, false);
+    }
+  }
+  return { bundle, errors };
+}
+
+export function seatBundle(bundle: Bundle, input: Omit<GridLoadInput, 'signal'>, terrain: (lng: number, lat: number) => number | null, bboxKey: string, zoom?: number): SeatedScene {
+  return seatScene({
+    towers: bundle.assembled.towers,
+    spans: bundle.assembled.spans,
+    plants: bundle.assembled.plants,
+    turbines: bundle.turbines,
+    solar: bundle.solar,
+    eia: input.eia,
+    techOn: input.techOn,
+    plantsVisible: input.plantsVisible,
+    transmissionVisible: input.transmissionVisible,
+    terrain,
+    bboxKey,
+    zoom,
+  });
+}
+
+/** Deck layers for one scene. Blade orientation is the only thing that changes while spinning. */
+export function layersFor(scene: SeatedScene, spinDeg: number, rebuildStatic: boolean): Layer[] {
+  if (rebuildStatic || scene.key !== staticKey) {
+    staticLayers = staticGridLayers(scene);
+    staticKey = scene.key;
+    rememberGridRecords(scene.records);
+  }
+  const blades = bladeLayer(scene.turbines, spinDeg);
+  return blades ? [...staticLayers, blades] : staticLayers;
+}
+
+export function resetLayers(): void {
+  staticKey = '';
+  staticLayers = [];
+}
+
+export function syncDrape(map: Map, scene: SeatedScene): void {
+  syncDrapedLayers(map, scene.solar, scene.footprints);
+}
+
+export function clearDrape(map: Map): void {
+  try {
+    clearDrapedLayers(map);
+  } catch {
+    /* style already gone */
+  }
+}
