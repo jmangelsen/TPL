@@ -14,10 +14,11 @@ import { useGridRouting, type RouteSelection } from './useGridRouting';
 import { NorthReset, View3dToggle } from './terrain/View3dControl';
 import { useContextLineStyle, usePlantColumns, useTerrainCamera } from './terrain/useRelief';
 import { columnFeature, pickPlantColumn } from '../../lib/terrain/plantColumns';
-import { isTerrainDrawing } from '../../lib/terrain/navigate';
+import { flyToFeature, isTerrainDrawing } from '../../lib/terrain/navigate';
 import { TERRAIN_SOURCE_ID } from '../../lib/terrain/dem';
 
 const TerrainStudio = React.lazy(() => import('./terrain/TerrainStudio'));
+import { DockSkeleton, MapShortcuts } from './terrain/shortcuts';
 import type { MapboxOverlay } from '@deck.gl/mapbox';
 import { GridViewToggle, type GridView } from './grid3d/GridViewToggle';
 import { useGrid3dAssets } from './grid3d/useGrid3dAssets';
@@ -157,6 +158,9 @@ export const GroundTruthMap = () => {
       maxPitch: 0,
       dragRotate: false,
       touchPitch: false,
+      canvasContextAttributes: { antialias: true },
+      fadeDuration: 300,
+      pixelRatio: Math.min(2, window.devicePixelRatio || 1),
     });
     installMissingStyleImages(map);
 
@@ -391,6 +395,7 @@ export const GroundTruthMap = () => {
                 waterReq.current++;
                 setRouteSel(null);
                 setInspected(gridRecordCard(record, { x: e.point.x, y: e.point.y }));
+                flyToFeature(map, record.lngLat, 14);
                 return;
               }
             }
@@ -403,6 +408,7 @@ export const GroundTruthMap = () => {
                 const pt = map.project(ll);
                 setRouteSel(null);
                 setInspected(buildPlantCard(feature.properties, { lngLat: ll, screenPoint: { x: pt.x, y: pt.y }, pinned: true }));
+                flyToFeature(map, ll, 12);
                 return;
               }
             }
@@ -416,6 +422,7 @@ export const GroundTruthMap = () => {
             const ll: [number, number] = f.geometry.type === 'Point' ? (f.geometry as any).coordinates : [e.lngLat.lng, e.lngLat.lat];
             const pt = map.project(ll);
             const base = { lngLat: ll, screenPoint: { x: pt.x, y: pt.y }, pinned: true };
+            flyToFeature(map, ll, kind === 'transmission' ? 10 : 12);
             if (kind === 'dataCenter') {
               setSelection(f.properties); setRouteSel(null);
               const card = buildDataCenterCard(f.properties, base);
@@ -576,7 +583,7 @@ export const GroundTruthMap = () => {
       )}
       <NorthReset mapRef={mapRef} active={mode3d} besidePanel />
       {mode3d && (
-        <React.Suspense fallback={null}>
+        <React.Suspense fallback={<DockSkeleton />}>
           <TerrainStudio
             mapRef={mapRef}
             active={mode3d}
@@ -585,9 +592,11 @@ export const GroundTruthMap = () => {
             selectedLineId={routeSel?.type === 'transmission' ? Number(routeSel.props?.OBJECTID) || null : null}
             analysisColumns={analysisColumns}
             onAnalysisColumns={setAnalysisColumns}
+            routePanel={routing.panel}
           />
         </React.Suspense>
       )}
+      <MapShortcuts mapRef={mapRef} mode3d={mode3d} setMode3d={setMode3d} />
       <SearchBar onSelect={() => {}} />
       {routing.backControl}
       <GroundTruthMapPanel layers={layers} setLayers={setLayers} filters={filters} setFilters={setFilters} />
@@ -595,9 +604,9 @@ export const GroundTruthMap = () => {
         <GroundTruthInfoPanel selection={selection} onClose={() => setSelection(null)} />
       )}
       {inspected && (
-        <InfoCard inspected={inspected} mapWidth={mapSize.width} mapHeight={mapSize.height}
+        <InfoCard inspected={inspected} mapWidth={mode3d ? Math.max(320, mapSize.width - 320) : mapSize.width} mapHeight={mapSize.height}
           onClose={() => { waterReq.current++; setInspected(null); setRouteSel(null); }}>
-          {inspected.pinned && inspected.kind === 'transmission' ? routing.panel : null}
+          {!mode3d && inspected.pinned && inspected.kind === 'transmission' ? routing.panel : null}
         </InfoCard>
       )}
     </>

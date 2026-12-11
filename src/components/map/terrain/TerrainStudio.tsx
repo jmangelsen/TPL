@@ -1,6 +1,9 @@
-import { useEffect, useRef, useState, type RefObject } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from 'react';
 import type { GeoJSONSource, Map } from 'maplibre-gl';
 import type { FeatureCollection } from 'geojson';
+import { Layers, Mountain, PanelRightClose, PanelRightOpen, Ruler, Sun } from 'lucide-react';
+import { syncImagery, type BasemapMode } from '../basemap/imagery';
+import { analyzeTerrain } from '../../../lib/terrain/analysisClient';
 import { TERRAIN_SOURCE_ID, ensureTerrainSource } from '../../../lib/terrain/dem';
 import {
   areaStats,
@@ -19,8 +22,12 @@ import {
   type ProfileSample,
 } from '../../../lib/terrain/analysis';
 import { contourGeoJSON } from '../../../lib/terrain/contours';
-import { DEFAULT_EXAGGERATION, MAX_EXAGGERATION, MIN_EXAGGERATION, setCloseInExaggeration, syncMeshExaggeration } from '../../../lib/terrain/mode3d';
+import { shadePixels } from '../../../lib/terrain/shade';
+import { cachedTrueElevation } from '../../../lib/terrain/sampleCache';
+import { DEFAULT_EXAGGERATION, MAX_EXAGGERATION, MIN_EXAGGERATION, setCloseInExaggeration, syncBuildings, syncMeshExaggeration } from '../../../lib/terrain/mode3d';
+import { cameraSun, getLighting, setLighting, subscribeLighting } from '../../../lib/terrain/lighting';
 import { orbitBy, resetOrbit, setTerrainDrawing, zoomBy } from '../../../lib/terrain/navigate';
+import { readContours, subscribeContours, writeContours } from '../../../lib/terrain/uiBus';
 import './terrain.css';
 
 const CONTOUR_SRC = 'tpl-contour';
@@ -39,24 +46,6 @@ const SLOPE_RGBA: { max: number; color: [number, number, number, number] }[] = [
   { max: Infinity, color: [150, 36, 52, 195] },
 ];
 
-function slopeColor(pct: number): [number, number, number, number] {
-  for (const stop of SLOPE_RGBA) if (pct < stop.max) return stop.color;
-  return SLOPE_RGBA[SLOPE_RGBA.length - 1].color;
-}
-
-function aspectColor(deg: number): [number, number, number, number] {
-  const h = ((deg % 360) + 360) % 360;
-  const x = 1 - Math.abs(((h / 60) % 2) - 1);
-  let r = 0, g = 0, b = 0;
-  if (h < 60) [r, g, b] = [1, x, 0];
-  else if (h < 120) [r, g, b] = [x, 1, 0];
-  else if (h < 180) [r, g, b] = [0, 1, x];
-  else if (h < 240) [r, g, b] = [0, x, 1];
-  else if (h < 300) [r, g, b] = [x, 0, 1];
-  else [r, g, b] = [1, 0, x];
-  return [Math.round(40 + r * 180), Math.round(40 + g * 180), Math.round(40 + b * 180), 170];
-}
-
 function fmtM(m: number): string {
   const feet = Math.round(metersToFeet(m));
   return `${Math.round(m).toLocaleString('en-US')} m · ${feet.toLocaleString('en-US')} ft`;
@@ -69,11 +58,23 @@ function fmtDeg(lng: number, lat: number): string {
 }
 
 function trueZ(map: Map, lng: number, lat: number): number | null {
-  const z = map.queryTerrainElevation([lng, lat]);
-  if (z == null || !Number.isFinite(z)) return null;
-  const exaggeration = map.getTerrain()?.exaggeration || 1;
-  return z / exaggeration;
+  return cachedTrueElevation(map, lng, lat);
 }
+
+function remembered(key: string, fallback: boolean): boolean {
+  try {
+    const value = localStorage.getItem(key);
+    if (value === 'on') return true;
+    if (value === 'off') return false;
+  } catch { /* private mode */ }
+  return fallback;
+}
+
+function remember(key: string, on: boolean): void {
+  try { localStorage.setItem(key, on ? 'on' : 'off'); } catch { /* private mode */ }
+}
+
+type DockTab = 'terrain' | 'analysis' | 'lighting' | 'layers';
 
 function beforeGrid(map: Map): string | undefined {
   const ids = ['tx-glow-69-99', 'tx-69-99', 'context-transmission-glow', 'context-transmission-layer', 'water-rivers-hit', 'gt-markers'];
@@ -190,6 +191,9 @@ export default function TerrainStudio({
   selectedLineId = null,
   analysisColumns = false,
   onAnalysisColumns,
+  routePanel = null,
+  basemap,
+  onBasemap,
 }: {
   mapRef: RefObject<Map | null>;
   active: boolean;
@@ -198,12 +202,21 @@ export default function TerrainStudio({
   selectedLineId?: number | null;
   analysisColumns?: boolean;
   onAnalysisColumns?: (on: boolean) => void;
+  routePanel?: ReactNode;
+  basemap?: BasemapMode;
+  onBasemap?: (mode: BasemapMode) => void;
 }) {
   const [exaggeration, setExaggeration] = useState(DEFAULT_EXAGGERATION);
   const [meshEx, setMeshEx] = useState(DEFAULT_EXAGGERATION);
   const [terrainStatus, setTerrainStatus] = useState<'loading' | 'on' | 'failed'>('loading');
   const [intervalFt, setIntervalFt] = useState(50);
-  const [contours, setContours] = useState(true);
+  const [contours, setContours] = useState(readContours);
+  const [tab, setTab] = useState<DockTab>('terrain');
+  const [collapsed, setCollapsed] = useState(() => remembered('tpl.dock.collapsed', false));
+  const [compact, setCompact] = useState(() => remembered('tpl.dock.compact', false));
+  const [buildingsOn, setBuildingsOn] = useState(true);
+  const [localBasemap, setLocalBasemap] = useState<BasemapMode>(basemap ?? 'map');
+  const light = useSyncExternalStore(subscribeLighting, getLighting, getLighting);
   const [shade, setShade] = useState<Shade>('slope');
   const [tool, setTool] = useState<Tool>('none');
   const [points, setPoints] = useState<[number, number][]>([]);
@@ -213,8 +226,17 @@ export default function TerrainStudio({
   const [readout, setReadout] = useState<string>('');
   const [note, setNote] = useState('');
   const cursor = useRef<[number, number] | null>(null);
+  const readoutRef = useRef('');
   const pointsRef = useRef(points);
   pointsRef.current = points;
+
+  useEffect(() => subscribeContours(() => setContours(readContours())), []);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !active) return;
+    try { syncBuildings(map, buildingsOn); } catch { /* buildings are optional */ }
+  }, [mapRef, active, buildingsOn]);
 
   useEffect(() => {
     const map = mapRef.current;
@@ -289,11 +311,17 @@ export default function TerrainStudio({
         const z = trueZ(map, lng, lat);
         const slope = slopeAt(map, lng, lat);
         if (z == null) {
-          setReadout(`${fmtDeg(lng, lat)}\nElevation loading`);
+          const text = `${fmtDeg(lng, lat)}\nElevation loading`;
+          if (text === readoutRef.current) return;
+          readoutRef.current = text;
+          setReadout(text);
           return;
         }
         const grade = slope ? `${slope.slope.toFixed(1)}% · ${slopeBand(slope.slope)}` : 'slope loading';
-        setReadout(`${fmtDeg(lng, lat)}\n${fmtM(z)}\nSlope ${grade}`);
+        const text = `${fmtDeg(lng, lat)}\n${fmtM(z)}\nSlope ${grade}`;
+        if (text === readoutRef.current) return;
+        readoutRef.current = text;
+        setReadout(text);
       });
     };
     map.on('mousemove', onMove);
@@ -308,6 +336,7 @@ export default function TerrainStudio({
     if (!map || !active) return;
     let timer = 0;
     let paintedKey = '';
+    let job = 0;
     const paint = () => {
       try {
         const zoom = map.getZoom();
@@ -321,13 +350,34 @@ export default function TerrainStudio({
           clearOverlay(map, CONTOUR_SRC);
           clearOverlay(map, SHADE_SRC);
         }
-        if (contours && grid) {
-          const geo = contourGeoJSON(grid.values, grid.origin, grid.cellM, intervalFt);
-          upsertGeo(map, CONTOUR_SRC, geo, beforeGrid(map), 'line');
-        } else if (!contours) clearOverlay(map, CONTOUR_SRC);
-        if (shade !== 'off' && grid) paintShade(map, grid, shade);
-        else if (shade === 'off') clearOverlay(map, SHADE_SRC);
-        if (grid || zoom < 9 || (!contours && shade === 'off')) paintedKey = key;
+        if (!grid) {
+          if (!contours) clearOverlay(map, CONTOUR_SRC);
+          if (shade === 'off') clearOverlay(map, SHADE_SRC);
+          if (zoom < 9 || (!contours && shade === 'off')) paintedKey = key;
+          return;
+        }
+        const token = ++job;
+        const draw = (contoursGeo: FeatureCollection, pixels: Uint8ClampedArray | null) => {
+          if (token !== job) return;
+          if (contours) upsertGeo(map, CONTOUR_SRC, contoursGeo, beforeGrid(map), 'line');
+          else clearOverlay(map, CONTOUR_SRC);
+          if (shade !== 'off' && pixels) paintShade(map, grid, pixels);
+          else clearOverlay(map, SHADE_SRC);
+          paintedKey = key;
+        };
+        analyzeTerrain({
+          values: grid.values,
+          origin: grid.origin,
+          cellM: grid.cellM,
+          intervalFt,
+          shade,
+          pitch: grid.pitch,
+        }).then((result) => draw(result.contours, result.pixels)).catch(() => {
+          draw(
+            contourGeoJSON(grid.values, grid.origin, grid.cellM, intervalFt),
+            shade === 'off' ? null : shadePixels(grid.values, grid.cellM, grid.pitch, shade),
+          );
+        });
       } catch (err) {
         console.warn('[terrain] overlay', err);
       }
@@ -424,107 +474,226 @@ export default function TerrainStudio({
 
   if (!active) return null;
   const stats = profile && profile.length > 1 ? profileStats(profile) : null;
-  const cls = 'tpl-terrain-studio' + (besidePanel ? ' is-panel-right' : '');
+  const sunNow = mapRef.current ? cameraSun(mapRef.current) : null;
+  const hourShown = light.preset === 'hour' ? light.hour : (sunNow?.hour ?? light.hour);
+  const imagery = basemap ?? localBasemap;
+  const chooseImagery = (mode: BasemapMode) => {
+    setLocalBasemap(mode);
+    if (onBasemap) onBasemap(mode);
+    else if (mapRef.current) syncImagery(mapRef.current, mode === 'satellite');
+  };
+  const cls = [
+    'tpl-dock',
+    'tpl-terrain-studio',
+    besidePanel ? 'is-panel-right' : '',
+    collapsed ? 'is-collapsed' : '',
+    compact ? 'is-compact' : '',
+  ].filter(Boolean).join(' ');
+  const tabs: { id: DockTab; label: string; Icon: typeof Sun }[] = [
+    { id: 'terrain', label: 'Terrain', Icon: Mountain },
+    { id: 'analysis', label: 'Analysis', Icon: Ruler },
+    { id: 'lighting', label: 'Lighting', Icon: Sun },
+    { id: 'layers', label: 'Layers', Icon: Layers },
+  ];
 
   return (
-    <aside className={cls} aria-label="Terrain">
-      <div className="tpl-terrain-studio-h">Terrain</div>
-      <p className={'tpl-terrain-status' + (terrainStatus === 'failed' ? ' is-failed' : terrainStatus === 'loading' ? ' is-loading' : '')}>
-        {terrainStatus === 'failed'
-          ? 'Terrain: failed — DEM tiles did not load'
-          : terrainStatus === 'loading'
-            ? 'Terrain: loading'
-            : `Terrain: on · ${meshEx.toFixed(1)}×`}
-      </p>
-      <p className="tpl-terrain-hint">Left-drag pans across the ground. Right-drag, Ctrl-drag, or middle-drag orbits the point under the pointer. Scroll zooms toward the cursor.</p>
-      <div className="tpl-terrain-nav" role="group" aria-label="Orbit, tilt, and zoom">
-        <button type="button" onClick={() => mapRef.current && orbitBy(mapRef.current, -18, 0, pivot())}>Orbit left</button>
-        <button type="button" onClick={() => mapRef.current && orbitBy(mapRef.current, 18, 0, pivot())}>Orbit right</button>
-        <button type="button" onClick={() => mapRef.current && orbitBy(mapRef.current, 0, 8, pivot())}>Tilt up</button>
-        <button type="button" onClick={() => mapRef.current && orbitBy(mapRef.current, 0, -8, pivot())}>Tilt down</button>
-        <button type="button" onClick={() => mapRef.current && zoomBy(mapRef.current, 0.6, pivot())}>Zoom in</button>
-        <button type="button" onClick={() => mapRef.current && zoomBy(mapRef.current, -0.6, pivot())}>Zoom out</button>
-        <button type="button" onClick={() => mapRef.current && resetOrbit(mapRef.current, pivot())}>Reset</button>
-      </div>
-      <label className="tpl-terrain-slider">
-        <span>Close-in relief {exaggeration.toFixed(1)}× · {meshEx.toFixed(1)}× here</span>
-        <input
-          type="range"
-          min={MIN_EXAGGERATION}
-          max={MAX_EXAGGERATION}
-          step={0.1}
-          value={exaggeration}
-          onChange={(event) => setExaggeration(Number(event.target.value))}
-        />
-      </label>
-      <pre className="tpl-terrain-live">{readout || 'Move over the terrain'}</pre>
-      {onAnalysisColumns && (
-        <label className="tpl-terrain-row">
-          <input type="checkbox" checked={analysisColumns} onChange={(e) => onAnalysisColumns(e.target.checked)} />
-          Analysis view (capacity columns)
-        </label>
-      )}
-      <div className="tpl-terrain-row">
-        <label><input type="checkbox" checked={contours} onChange={(e) => setContours(e.target.checked)} /> Contours</label>
-        <select value={intervalFt} onChange={(e) => setIntervalFt(Number(e.target.value))} aria-label="Contour interval">
-          {INTERVALS.map((ft) => <option key={ft} value={ft}>{ft} ft</option>)}
-        </select>
-      </div>
-      <div className="tpl-terrain-row" role="group" aria-label="Slope shading">
-        {(['off', 'slope', 'aspect'] as Shade[]).map((id) => (
-          <button key={id} type="button" aria-pressed={shade === id} onClick={() => setShade(id)}>
-            {id === 'off' ? 'No shade' : id === 'slope' ? 'Slope' : 'Aspect'}
+    <aside className={cls} aria-label="Map tools">
+      <div className="tpl-dock-bar" role="tablist" aria-label="Map tools">
+        {tabs.map(({ id, label, Icon }) => (
+          <button
+            key={id}
+            type="button"
+            role="tab"
+            aria-selected={tab === id && !collapsed}
+            title={label}
+            onClick={() => {
+              if (collapsed || tab !== id) {
+                setCollapsed(false);
+                remember('tpl.dock.collapsed', false);
+                setTab(id);
+              }
+            }}
+          >
+            <Icon size={15} strokeWidth={1.75} />
+            <span>{label}</span>
           </button>
         ))}
+        <button
+          type="button"
+          title={compact ? 'Roomy' : 'Compact'}
+          aria-pressed={compact}
+          onClick={() => { const next = !compact; setCompact(next); remember('tpl.dock.compact', next); }}
+        >
+          <span className="tpl-dock-compact">Aa</span>
+        </button>
+        <button
+          type="button"
+          title={collapsed ? 'Expand' : 'Collapse'}
+          aria-expanded={!collapsed}
+          onClick={() => { const next = !collapsed; setCollapsed(next); remember('tpl.dock.collapsed', next); }}
+        >
+          {collapsed ? <PanelRightOpen size={15} /> : <PanelRightClose size={15} />}
+        </button>
       </div>
-      {shade === 'slope' && (
-        <ul className="tpl-slope-legend">
-          {SLOPE_RGBA.map((stop, i) => (
-            <li key={stop.max}>
-              <i style={{ background: `rgba(${stop.color.slice(0, 3).join(',')},${stop.color[3] / 255})` }} />
-              {['0–2%', '2–5%', '5–10%', '10–15%', 'Over 15%'][i]}
-            </li>
-          ))}
-        </ul>
-      )}
-      <div className="tpl-terrain-row">
-        <button type="button" aria-pressed={tool === 'profile'} onClick={() => { setTool(tool === 'profile' ? 'none' : 'profile'); setPoints([]); }}>Profile</button>
-        <button type="button" aria-pressed={tool === 'area'} onClick={() => { setTool(tool === 'area' ? 'none' : 'area'); setPoints([]); }}>Area</button>
-        <button type="button" onClick={() => { setPoints([]); setProfile(null); setArea(null); setAreaRing(null); }}>Clear</button>
-      </div>
-      {tool === 'profile' && <p className="tpl-terrain-hint">Click two or more points. The chart uses the ground between them.</p>}
-      {tool === 'area' && (
-        <div className="tpl-terrain-row">
-          <p className="tpl-terrain-hint">Click a polygon. These maps have no parcel layer, so the outline is the area.</p>
-          <button type="button" onClick={finishArea} disabled={points.length < 3}>Close shape</button>
+      {!collapsed && (
+        <div className="tpl-dock-body" role="tabpanel">
+          {tab === 'terrain' && (
+            <>
+              <p className={'tpl-terrain-status' + (terrainStatus === 'failed' ? ' is-failed' : terrainStatus === 'loading' ? ' is-loading' : '')}>
+                {terrainStatus === 'failed'
+                  ? 'Terrain: failed — DEM tiles did not load'
+                  : terrainStatus === 'loading'
+                    ? 'Terrain: loading'
+                    : `Terrain: on · ${meshEx.toFixed(1)}×`}
+              </p>
+              {terrainStatus === 'loading' ? (
+                <div className="tpl-skel" aria-hidden="true"><span /><span /><span /></div>
+              ) : (
+                <pre className="tpl-terrain-live">{readout || 'Move over the terrain'}</pre>
+              )}
+              <p className="tpl-terrain-hint">Left-drag pans. Right-drag, Ctrl-drag, or middle-drag orbits the point under the pointer. Scroll zooms toward the cursor.</p>
+              <div className="tpl-terrain-nav" role="group" aria-label="Orbit, tilt, and zoom">
+                <button type="button" onClick={() => mapRef.current && orbitBy(mapRef.current, -18, 0, pivot())}>Orbit left</button>
+                <button type="button" onClick={() => mapRef.current && orbitBy(mapRef.current, 18, 0, pivot())}>Orbit right</button>
+                <button type="button" onClick={() => mapRef.current && orbitBy(mapRef.current, 0, 8, pivot())}>Tilt up</button>
+                <button type="button" onClick={() => mapRef.current && orbitBy(mapRef.current, 0, -8, pivot())}>Tilt down</button>
+                <button type="button" onClick={() => mapRef.current && zoomBy(mapRef.current, 0.6, pivot())}>Zoom in</button>
+                <button type="button" onClick={() => mapRef.current && zoomBy(mapRef.current, -0.6, pivot())}>Zoom out</button>
+                <button type="button" onClick={() => mapRef.current && resetOrbit(mapRef.current, pivot())}>Reset</button>
+              </div>
+              <label className="tpl-terrain-slider">
+                <span>Close-in relief {exaggeration.toFixed(1)}× · {meshEx.toFixed(1)}× here</span>
+                <input
+                  type="range"
+                  min={MIN_EXAGGERATION}
+                  max={MAX_EXAGGERATION}
+                  step={0.1}
+                  value={exaggeration}
+                  onChange={(event) => setExaggeration(Number(event.target.value))}
+                />
+              </label>
+            </>
+          )}
+          {tab === 'analysis' && (
+            <>
+              <div className="tpl-terrain-row">
+                <label><input type="checkbox" checked={contours} onChange={(e) => writeContours(e.target.checked)} /> Contours</label>
+                <select value={intervalFt} onChange={(e) => setIntervalFt(Number(e.target.value))} aria-label="Contour interval">
+                  {INTERVALS.map((ft) => <option key={ft} value={ft}>{ft} ft</option>)}
+                </select>
+              </div>
+              <div className="tpl-terrain-row" role="group" aria-label="Slope shading">
+                {(['off', 'slope', 'aspect'] as Shade[]).map((id) => (
+                  <button key={id} type="button" aria-pressed={shade === id} onClick={() => setShade(id)}>
+                    {id === 'off' ? 'No shade' : id === 'slope' ? 'Slope' : 'Aspect'}
+                  </button>
+                ))}
+              </div>
+              {shade === 'slope' && (
+                <ul className="tpl-slope-legend">
+                  {SLOPE_RGBA.map((stop, i) => (
+                    <li key={stop.max}>
+                      <i style={{ background: `rgba(${stop.color.slice(0, 3).join(',')},${stop.color[3] / 255})` }} />
+                      {['0–2%', '2–5%', '5–10%', '10–15%', 'Over 15%'][i]}
+                    </li>
+                  ))}
+                </ul>
+              )}
+              <div className="tpl-terrain-row">
+                <button type="button" aria-pressed={tool === 'profile'} onClick={() => { setTool(tool === 'profile' ? 'none' : 'profile'); setPoints([]); }}>Profile</button>
+                <button type="button" aria-pressed={tool === 'area'} onClick={() => { setTool(tool === 'area' ? 'none' : 'area'); setPoints([]); }}>Area</button>
+                <button type="button" onClick={() => { setPoints([]); setProfile(null); setArea(null); setAreaRing(null); }}>Clear</button>
+              </div>
+              {tool === 'profile' && <p className="tpl-terrain-hint">Click two or more points. The chart uses the ground between them.</p>}
+              {tool === 'area' && (
+                <div className="tpl-terrain-row">
+                  <p className="tpl-terrain-hint">Click a polygon. These maps have no parcel layer, so the outline is the area.</p>
+                  <button type="button" onClick={finishArea} disabled={points.length < 3}>Close shape</button>
+                </div>
+              )}
+              <button type="button" className="tpl-terrain-line" onClick={useSelectedLine} disabled={selectedLineId == null}>
+                Profile selected line
+              </button>
+              {stats && (
+                <div className="tpl-terrain-stats">
+                  <ProfileChart samples={profile ?? []} />
+                  <p>Distance {(stats.distanceM / 1000).toFixed(2)} km</p>
+                  <p>Min {fmtM(stats.minM)}</p>
+                  <p>Max {fmtM(stats.maxM)}</p>
+                  <p>Gain {fmtM(stats.gainM)} · loss {fmtM(stats.lossM)}</p>
+                  <p>Max grade {stats.maxGradePct.toFixed(1)}%</p>
+                </div>
+              )}
+              {area && area.cellCount > 0 && (
+                <div className="tpl-terrain-stats">
+                  <p>Samples {area.cellCount} · cell {Math.round(Math.sqrt(area.cellAreaM2))} m</p>
+                  <p>Min {fmtM(area.minM)}</p>
+                  <p>Max {fmtM(area.maxM)} · relief {fmtM(area.reliefM)}</p>
+                  <p>Mean {fmtM(area.meanM)}</p>
+                  <p>Mean slope {area.meanSlopePct.toFixed(1)}% · max {area.maxSlopePct.toFixed(1)}%</p>
+                  <p>Under 5% slope {area.pctUnder5.toFixed(0)}% of samples</p>
+                  <p>Cut {Math.round(area.cutM3).toLocaleString('en-US')} m³ · fill {Math.round(area.fillM3).toLocaleString('en-US')} m³</p>
+                  <p className="tpl-terrain-hint">Rule-of-thumb pad at the mean elevation. Not a survey or a grading plan.</p>
+                </div>
+              )}
+              {routePanel ?? <p className="tpl-terrain-hint">Pin a line or substation to trace the plants it can reach.</p>}
+              <p className="tpl-terrain-hint">{note}</p>
+            </>
+          )}
+          {tab === 'lighting' && (
+            <>
+              <div className="tpl-terrain-row" role="group" aria-label="Time of day">
+                {(['day', 'dusk', 'night'] as const).map((preset) => (
+                  <button key={preset} type="button" aria-pressed={light.preset === preset} onClick={() => setLighting({ preset })}>
+                    {preset[0].toUpperCase() + preset.slice(1)}
+                  </button>
+                ))}
+                <button type="button" aria-pressed={light.preset === 'now'} onClick={() => setLighting({ preset: 'now' })}>Now</button>
+              </div>
+              <label className="tpl-terrain-slider">
+                <span>Hour {hourShown.toFixed(1)} · sun {sunNow ? `${Math.round(sunNow.pose.altitudeDeg)}°` : '—'}</span>
+                <input
+                  type="range"
+                  min={0}
+                  max={24}
+                  step={0.25}
+                  value={Math.max(0, Math.min(24, hourShown))}
+                  aria-label="Time of day"
+                  onChange={(event) => setLighting({ preset: 'hour', hour: Number(event.target.value) })}
+                />
+              </label>
+              <label className="tpl-terrain-row">
+                <input type="checkbox" checked={light.cityLights} onChange={(e) => setLighting({ cityLights: e.target.checked })} />
+                City lights
+              </label>
+              <label className="tpl-terrain-row">
+                <input type="checkbox" checked={light.shadows} onChange={(e) => setLighting({ shadows: e.target.checked })} />
+                Shadows
+              </label>
+              <p className="tpl-terrain-hint">The sun follows this clock and the camera. Day, dusk, and night use today’s solar noon, sunset, and midnight. Night aerial view uses NASA Black Marble. Street level adds windows, lamps, and yard lights.</p>
+            </>
+          )}
+          {tab === 'layers' && (
+            <>
+              <label className="tpl-terrain-row">
+                <input type="checkbox" checked={imagery === 'satellite'} onChange={(e) => chooseImagery(e.target.checked ? 'satellite' : 'map')} />
+                USGS imagery
+              </label>
+              <label className="tpl-terrain-row">
+                <input type="checkbox" checked={buildingsOn} onChange={(e) => setBuildingsOn(e.target.checked)} />
+                Buildings
+              </label>
+              {onAnalysisColumns && (
+                <label className="tpl-terrain-row">
+                  <input type="checkbox" checked={analysisColumns} onChange={(e) => onAnalysisColumns(e.target.checked)} />
+                  Analysis columns
+                </label>
+              )}
+              <p className="tpl-terrain-hint">USGS Imagery is public-domain aerial photography for the United States, draped on the terrain. It is the close-zoom satellite. No other imagery provider is used.</p>
+            </>
+          )}
         </div>
       )}
-      <button type="button" className="tpl-terrain-line" onClick={useSelectedLine} disabled={selectedLineId == null}>
-        Profile selected line
-      </button>
-      {stats && (
-        <div className="tpl-terrain-stats">
-          <ProfileChart samples={profile ?? []} />
-          <p>Distance {(stats.distanceM / 1000).toFixed(2)} km</p>
-          <p>Min {fmtM(stats.minM)}</p>
-          <p>Max {fmtM(stats.maxM)}</p>
-          <p>Gain {fmtM(stats.gainM)} · loss {fmtM(stats.lossM)}</p>
-          <p>Max grade {stats.maxGradePct.toFixed(1)}%</p>
-        </div>
-      )}
-      {area && area.cellCount > 0 && (
-        <div className="tpl-terrain-stats">
-          <p>Samples {area.cellCount} · cell {Math.round(Math.sqrt(area.cellAreaM2))} m</p>
-          <p>Min {fmtM(area.minM)}</p>
-          <p>Max {fmtM(area.maxM)} · relief {fmtM(area.reliefM)}</p>
-          <p>Mean {fmtM(area.meanM)}</p>
-          <p>Mean slope {area.meanSlopePct.toFixed(1)}% · max {area.maxSlopePct.toFixed(1)}%</p>
-          <p>Under 5% slope {area.pctUnder5.toFixed(0)}% of samples</p>
-          <p>Cut {Math.round(area.cutM3).toLocaleString('en-US')} m³ · fill {Math.round(area.fillM3).toLocaleString('en-US')} m³</p>
-          <p className="tpl-terrain-hint">Rule-of-thumb pad at the mean elevation. Not a survey or a grading plan.</p>
-        </div>
-      )}
-      <p className="tpl-terrain-hint">{note}</p>
     </aside>
   );
 }
@@ -604,43 +773,16 @@ function upsertGeo(map: Map, id: string, data: FeatureCollection, before: string
   });
 }
 
-function paintShade(map: Map, grid: Grid, shade: Shade): void {
+function paintShade(map: Map, grid: Grid, pixels: Uint8ClampedArray): void {
   const rows = grid.values.length;
   const cols = grid.values[0]?.length ?? 0;
-  if (rows < 2 || cols < 2) return;
+  if (rows < 2 || cols < 2 || pixels.length < rows * cols * 4) return;
   const canvas = document.createElement('canvas');
   canvas.width = cols;
   canvas.height = rows;
   const ctx = canvas.getContext('2d');
   if (!ctx) return;
-  const image = ctx.createImageData(cols, rows);
-  for (let r = 0; r < rows; r++) {
-    for (let c = 0; c < cols; c++) {
-      const east = grid.values[r][Math.min(cols - 1, c + 1)];
-      const west = grid.values[r][Math.max(0, c - 1)];
-      const north = grid.values[Math.max(0, r - 1)][c];
-      const south = grid.values[Math.min(rows - 1, r + 1)][c];
-      let color: [number, number, number, number] = [0, 0, 0, 0];
-      if ([east, west, north, south].every((n) => Number.isFinite(n))) {
-        const slope = slopePercentFromNeighbors(east, west, north, south, grid.cellM);
-        if (shade === 'aspect') {
-          const aspect = aspectDegrees(east, west, north, south);
-          color = aspect == null ? [120, 120, 120, 70] : aspectColor(aspect);
-        } else color = slopeColor(slope);
-      }
-      const cx = (cols - 1) / 2;
-      const cy = (rows - 1) / 2;
-      const dist = Math.hypot(c - cx, r - cy) / Math.hypot(cx, cy);
-      const edge = dist <= 0.5 ? 1 : dist >= 1 ? 0 : 1 - (dist - 0.5) / 0.5;
-      const pitchFade = 1 - Math.max(0, grid.pitch - 48) / 90;
-      const alpha = Math.round(color[3] * 0.4 * edge * edge * pitchFade);
-      const i = (r * cols + c) * 4;
-      image.data[i] = color[0];
-      image.data[i + 1] = color[1];
-      image.data[i + 2] = color[2];
-      image.data[i + 3] = alpha;
-    }
-  }
+  const image = new ImageData(new Uint8ClampedArray(pixels), cols, rows);
   ctx.putImageData(image, 0, 0);
   const east = offsetMeters(grid.origin[0], grid.origin[1], (cols - 1) * grid.cellM, 0);
   const south = offsetMeters(grid.origin[0], grid.origin[1], 0, -((rows - 1) * grid.cellM));

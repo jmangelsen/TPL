@@ -11,6 +11,7 @@ import {
   terrariumCellMeters,
 } from './analysis.ts';
 import { contourGeoJSON } from './contours.ts';
+import { duskFactor, effectiveDate, nightFactor, sunPose } from './sun.ts';
 
 function assert(cond: boolean, msg: string): void {
   if (!cond) throw new Error(msg);
@@ -110,6 +111,22 @@ function near(actual: number, expected: number, tol: number, msg: string): void 
 {
   const lines = contourGeoJSON([[0, 0], [20, 20]], [-105, 40], 50, 10);
   assert(lines.features.length > 0, 'a ramp produces contours');
+}
+
+{
+  // 19:00 UTC on the June solstice is about solar noon at 105°W.
+  const noon = sunPose(new Date('2026-06-21T19:00:00Z'), 39.74, -104.99);
+  assert(noon.altitudeDeg > 60, 'Denver solar noon is high');
+  assert(noon.azimuthDeg > 150 && noon.azimuthDeg < 210, 'noon sun is in the south');
+  assert(noon.direction[2] < 0, 'daylight rays travel downward');
+  assert(nightFactor(noon.altitudeDeg) === 0, 'noon is day');
+  const night = sunPose(new Date('2026-06-21T08:00:00Z'), 39.74, -104.99);
+  assert(night.altitudeDeg < 0, 'Denver at 02:00 MDT is night');
+  assert(nightFactor(night.altitudeDeg) === 1, 'night factor saturates below the horizon');
+  assert(duskFactor(2) > 0.5, 'dusk peaks near the horizon');
+  const solar = effectiveDate('day', 0, 39.74, -104.99, new Date('2026-06-21T12:00:00Z'));
+  const posed = sunPose(solar, 39.74, -104.99);
+  assert(posed.altitudeDeg > 60, 'the day preset uses solar noon');
 }
 
 console.log('terrain analysis tests passed');

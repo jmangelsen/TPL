@@ -3,6 +3,7 @@ import type { IControl, Map } from 'maplibre-gl';
 import type { FeatureCollection, Point } from 'geojson';
 import { MapboxOverlay } from '@deck.gl/mapbox';
 import { offsetMeters } from '../../../lib/terrain/analysis';
+import { getLighting, sceneEffects, subscribeLighting } from '../../../lib/terrain/lighting';
 import { applyCamera3d, syncContextLines, syncVoltageLift } from '../../../lib/terrain/mode3d';
 import { attachMiddleOrbit, detachMiddleOrbit } from '../../../lib/terrain/navigate';
 import {
@@ -136,7 +137,11 @@ export function usePlantColumns(
       if (deckRef.current) return deckRef.current;
       try {
         shimDeckTransform(map);
-        const overlay = new MapboxOverlay({ interleaved: true, layers: [] });
+        const overlay = new MapboxOverlay({
+          interleaved: true,
+          layers: [],
+          useDevicePixels: Math.min(2, window.devicePixelRatio || 1),
+        });
         map.addControl(overlay as unknown as IControl);
         deckRef.current = overlay;
         return overlay;
@@ -153,6 +158,22 @@ export function usePlantColumns(
 
     const overlay = ensure();
     if (!overlay) return;
+    let lightKey = '';
+    let lights = sceneEffects(map);
+    const paint = (layers: unknown[]) => {
+      const center = map.getCenter();
+      const light = getLighting();
+      const nextKey = `${light.preset}|${light.hour.toFixed(2)}|${light.shadows ? 1 : 0}|${center.lng.toFixed(1)}|${center.lat.toFixed(1)}|${map.getZoom().toFixed(0)}`;
+      if (nextKey !== lightKey) {
+        lightKey = nextKey;
+        lights = sceneEffects(map);
+      }
+      overlay.setProps({
+        layers: layers as never,
+        effects: lights,
+        useDevicePixels: Math.min(2, window.devicePixelRatio || 1),
+      });
+    };
     let data: ColumnDatum[] = [];
     let seatVersion = 0;
     let bucket = -1;
@@ -174,13 +195,13 @@ export function usePlantColumns(
 
     const push = (reseat: boolean) => {
       if (!activeRef.current) {
-        overlay.setProps({ layers: [] });
+        overlay.setProps({ layers: [], effects: [] });
         return;
       }
       const zoom = map.getZoom();
       const nextBucket = minPlantMw(zoom);
       const bounds = viewBounds();
-const ex = map.getTerrain()?.exaggeration ?? 1;
+      const ex = map.getTerrain()?.exaggeration ?? 1;
       const key = `${ex.toFixed(2)}:${nextBucket}:${bounds.west.toFixed(1)}:${bounds.south.toFixed(1)}:${bounds.east.toFixed(1)}:${bounds.north.toFixed(1)}:${zoom.toFixed(1)}`;
       if (columnsRef.current && (nextBucket !== bucket || key !== seatKey || data.length === 0)) {
         bucket = nextBucket;
@@ -193,7 +214,7 @@ const ex = map.getTerrain()?.exaggeration ?? 1;
           seatVersion += 1;
           // Terrain tiles are still loading. Keep the previous columns rather than planting them at sea level.
           if (missed >= data.length * 0.45) {
-            if (seatVersion === 1) overlay.setProps({ layers: [...getGrid3dDeckLayers(), ...getDc3dDeckLayers()] });
+            if (seatVersion === 1) paint([...getGrid3dDeckLayers(), ...getDc3dDeckLayers()]);
             return;
           }
           seatKey = key;
@@ -204,7 +225,7 @@ const ex = map.getTerrain()?.exaggeration ?? 1;
       const columns = columnsRef.current && data.length
         ? [plantColumnLayer(data, columnElevationScale(zoom, lat), seatVersion)]
         : [];
-      overlay.setProps({ layers: [...columns, ...getGrid3dDeckLayers(), ...getDc3dDeckLayers()] });
+      paint([...columns, ...getGrid3dDeckLayers(), ...getDc3dDeckLayers()]);
     };
 
     const onMove = () => {
@@ -225,6 +246,10 @@ const ex = map.getTerrain()?.exaggeration ?? 1;
     map.on('terrain', onIdle);
     const unsubGrid = subscribeGrid3dDeckLayers(() => push(false));
     const unsubDc = subscribeDc3dDeckLayers(() => push(false));
+    const unsubLight = subscribeLighting(() => {
+      lightKey = '';
+      push(false);
+    });
 
     let wasColumn = false;
     const onMouse = (event: { point: { x: number; y: number } }) => {
@@ -243,6 +268,7 @@ const ex = map.getTerrain()?.exaggeration ?? 1;
     return () => {
       unsubGrid();
       unsubDc();
+      unsubLight();
       if (raf) window.cancelAnimationFrame(raf);
       map.off('move', onMove);
       map.off('idle', onIdle);
