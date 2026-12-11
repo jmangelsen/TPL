@@ -21,7 +21,7 @@ export interface LightState {
   cityLights: boolean;
 }
 
-let state: LightState = { preset: 'now', hour: 12, shadows: false, cityLights: true };
+let state: LightState = { preset: 'day', hour: 12, shadows: false, cityLights: true };
 const listeners = new Set<() => void>();
 
 export function getLighting(): LightState {
@@ -55,7 +55,7 @@ export function skyFor(altitudeDeg: number, pitch: number): SkySpecification {
   const dusk = duskFactor(altitudeDeg);
   const day = { sky: '#061018', horizon: '#24344a', fog: '#121a24' };
   const warm = { sky: '#2a1424', horizon: '#c46a3a', fog: '#3a221c' };
-  const dark = { sky: '#020308', horizon: '#0c1420', fog: '#05070c' };
+  const dark = { sky: '#010206', horizon: '#060a10', fog: '#02040a' };
   const sky = mixHex(mixHex(day.sky, warm.sky, dusk), dark.sky, night);
   const horizon = mixHex(mixHex(day.horizon, warm.horizon, dusk), dark.horizon, night);
   const fog = mixHex(mixHex(day.fog, warm.fog, dusk), dark.fog, night);
@@ -64,10 +64,10 @@ export function skyFor(altitudeDeg: number, pitch: number): SkySpecification {
     'sky-color': sky,
     'horizon-color': horizon,
     'fog-color': fog,
-    'sky-horizon-blend': 0.62 + night * 0.12,
-    'horizon-fog-blend': 0.42 + pitched * 0.28,
-    'fog-ground-blend': 0.12 + pitched * 0.38 + night * 0.06,
-    'atmosphere-blend': 0.55 + (1 - night) * 0.15,
+    'sky-horizon-blend': 0.58 + night * 0.08,
+    'horizon-fog-blend': 0.36 + pitched * 0.2,
+    'fog-ground-blend': 0.08 + pitched * 0.34 * (1 - night * 0.55),
+    'atmosphere-blend': 0.5 + (1 - night) * 0.18,
   };
 }
 

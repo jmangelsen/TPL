@@ -670,7 +670,7 @@ export default function TerrainStudio({
                 <input type="checkbox" checked={light.shadows} onChange={(e) => setLighting({ shadows: e.target.checked })} />
                 Shadows
               </label>
-              <p className="tpl-terrain-hint">The sun follows this clock and the camera. Day, dusk, and night use today’s solar noon, sunset, and midnight. Night aerial view uses NASA Black Marble. Street level adds windows, lamps, and yard lights.</p>
+              <p className="tpl-terrain-hint">The map opens in Day. Dusk, Night, and the hour slider are opt-in; Now follows the clock. At night, zoomed-out views add a faint additive Black Marble glow that is gone by zoom 10. Closer in, roads, buildings, plants, and substations pick up small point lights, and street level adds windows.</p>
             </>
           )}
           {tab === 'layers' && (

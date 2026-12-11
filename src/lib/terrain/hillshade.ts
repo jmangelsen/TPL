@@ -49,6 +49,10 @@ export function writeHillshade(on: boolean): void {
  */
 function beforeId(map: Map): string | undefined {
   const layers = map.getStyle()?.layers ?? [];
+  for (const layer of layers) {
+    if (layer.id === HILLSHADE_LAYER_ID || layer.id === 'tpl-usgs-imagery' || layer.id === 'tpl-night-veil' || layer.id === 'tpl-viirs') continue;
+    if (layer.type === 'symbol' && layer.id.startsWith('place_')) return layer.id;
+  }
   const imagery = layers.findIndex((layer) => layer.id === 'tpl-usgs-imagery');
   if (imagery >= 0) {
     for (let i = imagery + 1; i < layers.length; i++) {
@@ -97,8 +101,8 @@ export function setHillshadeSun(map: Map, direction: number, altitude: number, n
   if (!map.getLayer(HILLSHADE_LAYER_ID)) return;
   map.setPaintProperty(HILLSHADE_LAYER_ID, 'hillshade-illumination-direction', ((direction % 360) + 360) % 360);
   map.setPaintProperty(HILLSHADE_LAYER_ID, 'hillshade-illumination-altitude', Math.max(0, Math.min(90, altitude)));
-  map.setPaintProperty(HILLSHADE_LAYER_ID, 'hillshade-shadow-color', night > 0.55 ? '#010204' : '#02040a');
-  map.setPaintProperty(HILLSHADE_LAYER_ID, 'hillshade-highlight-color', night > 0.55 ? '#243040' : '#e7eef6');
-  map.setPaintProperty(HILLSHADE_LAYER_ID, 'hillshade-accent-color', night > 0.55 ? '#1a2430' : '#9aa8b8');
-  map.setPaintProperty(HILLSHADE_LAYER_ID, 'hillshade-exaggeration', night > 0.55 ? 0.16 : 0.32);
+  map.setPaintProperty(HILLSHADE_LAYER_ID, 'hillshade-shadow-color', night > 0.55 ? '#000204' : '#02040a');
+  map.setPaintProperty(HILLSHADE_LAYER_ID, 'hillshade-highlight-color', night > 0.55 ? '#1a2838' : '#e7eef6');
+  map.setPaintProperty(HILLSHADE_LAYER_ID, 'hillshade-accent-color', night > 0.55 ? '#101820' : '#9aa8b8');
+  map.setPaintProperty(HILLSHADE_LAYER_ID, 'hillshade-exaggeration', night > 0.55 ? 0.22 : 0.32);
 }
