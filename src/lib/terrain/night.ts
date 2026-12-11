@@ -1,38 +1,63 @@
-import type { GeoJSONSource, Map } from 'maplibre-gl';
-import { DC3D_CAMPUSES } from '../../data/dc3d/campuses';
+import type { Map } from 'maplibre-gl';
+import { GRID_BASEMAP, TX_BAND_DEFS } from '../gridTheme';
+import {
+  emissiveLineColor,
+  mixHex,
+  nightVeilOpacity,
+  viirsLayerOpacity,
+} from './blackMarble';
+import { installBlackMarbleProtocol } from './blackMarbleProtocol';
+import { syncNightPoints } from './nightPointLayer';
 import { nightFactor, type SunPose } from './sun';
 
 const VIIRS_SOURCE = 'tpl-viirs';
 const VIIRS_LAYER = 'tpl-viirs';
-const STREET_LAYER = 'tpl-streetlights';
+const VEIL_SOURCE = 'tpl-night-veil';
+const VEIL_LAYER = 'tpl-night-veil';
 const WINDOW_IMAGE = 'tpl-windows';
 const BUILDING_LAYER = 'tpl-buildings-3d';
-const SUB_LAYER = 'tpl-substation-night';
-const CAMPUS_SOURCE = 'tpl-campus-lights';
-const CAMPUS_LAYER = 'tpl-campus-lights';
+const IMAGERY_LAYER = 'tpl-usgs-imagery';
+const HILLSHADE_LAYER = 'tpl-hillshade';
 
-/** Public-domain NASA Black Marble. Level 8 is the native zoom of this WMTS layer. */
-export const VIIRS_TILES = [
-  'https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/VIIRS_Black_Marble/default/GoogleMapsCompatible_Level8/{z}/{y}/{x}.png',
-];
+/**
+ * Tone-mapped Black Marble. The protocol upsamples and recolors each tile.
+ * Level 8 is the native zoom; MapLibre overzooms it with linear resampling.
+ */
+export const VIIRS_TILES = ['tplmarble://blackmarble/{z}/{y}/{x}'];
 
-function beforeOverlay(map: Map): string | undefined {
+const WORLD_VEIL = {
+  type: 'Feature' as const,
+  properties: {},
+  geometry: {
+    type: 'Polygon' as const,
+    coordinates: [[[-180, -85], [180, -85], [180, 85], [-180, 85], [-180, -85]]],
+  },
+};
+
+/** First place label, so the drape sits under names, grid lines, plants, and substations. */
+function drapeAnchor(map: Map): string | undefined {
   const layers = map.getStyle()?.layers ?? [];
-  const hill = layers.findIndex((layer) => layer.id === 'tpl-hillshade');
-  if (hill >= 0) {
-    for (let i = hill + 1; i < layers.length; i++) {
-      if (layers[i].id !== VIIRS_LAYER) return layers[i].id;
-    }
+  for (const layer of layers) {
+    if (layer.id === VEIL_LAYER || layer.id === VIIRS_LAYER || layer.id === IMAGERY_LAYER || layer.id === HILLSHADE_LAYER) continue;
+    if (layer.type === 'symbol' && layer.id.startsWith('place_')) return layer.id;
   }
-  const anchors = ['water-lakes-fill', 'tx-glow-735plus', 'plants-halo', 'context-transmission-glow'];
-  for (const id of anchors) if (map.getLayer(id)) return id;
+  for (const layer of layers) {
+    if (layer.id.startsWith('tx-') || layer.id.startsWith('plants-') || layer.id.startsWith('substations-')) return layer.id;
+  }
   return undefined;
 }
 
-function viirsOpacity(zoom: number, night: number, on: boolean): number {
-  if (!on || night < 0.04) return 0;
-  const fade = zoom <= 12 ? 1 : zoom >= 14.5 ? 0 : 1 - (zoom - 12) / 2.5;
-  return Math.max(0, Math.min(1, night * fade));
+/**
+ * Imagery, a dark veil, hillshade, then city lights, all immediately under the anchor.
+ * Later moveLayer calls sit closer to the labels, so the lights stay on top of the veil.
+ */
+function stackDrape(map: Map): void {
+  const anchor = drapeAnchor(map);
+  if (!anchor) return;
+  for (const id of [IMAGERY_LAYER, VEIL_LAYER, HILLSHADE_LAYER, VIIRS_LAYER]) {
+    if (!map.getLayer(id) || id === anchor) continue;
+    try { map.moveLayer(id, anchor); } catch { /* layer was removed mid-update */ }
+  }
 }
 
 function ensureWindows(map: Map): void {
@@ -55,12 +80,28 @@ function ensureWindows(map: Map): void {
   map.addImage(WINDOW_IMAGE, image, { pixelRatio: 2 });
 }
 
+function ensureVeil(map: Map): void {
+  if (!map.getSource(VEIL_SOURCE)) map.addSource(VEIL_SOURCE, { type: 'geojson', data: WORLD_VEIL });
+  if (map.getLayer(VEIL_LAYER)) return;
+  map.addLayer({
+    id: VEIL_LAYER,
+    type: 'fill',
+    source: VEIL_SOURCE,
+    paint: {
+      'fill-color': '#02060f',
+      'fill-opacity': 0,
+      'fill-opacity-transition': { duration: 500, delay: 0 },
+    },
+  }, drapeAnchor(map));
+}
+
 function ensureViirs(map: Map): void {
+  installBlackMarbleProtocol();
   if (!map.getSource(VIIRS_SOURCE)) {
     map.addSource(VIIRS_SOURCE, {
       type: 'raster',
       tiles: VIIRS_TILES,
-      tileSize: 256,
+      tileSize: 512,
       maxzoom: 8,
       attribution: 'Night lights: NASA Black Marble (VIIRS), public domain',
     });
@@ -74,84 +115,71 @@ function ensureViirs(map: Map): void {
         'raster-opacity': 0,
         'raster-fade-duration': 400,
         'raster-resampling': 'linear',
-        'raster-contrast': 0.35,
-        'raster-saturation': 0.15,
+        'raster-layer-blend': 'plus-lighter',
+        'raster-contrast': 0,
+        'raster-saturation': 0,
         'raster-brightness-min': 0,
         'raster-brightness-max': 1,
       },
-    }, beforeOverlay(map));
+    }, drapeAnchor(map));
   }
 }
 
-function ensureStreets(map: Map): void {
-  if (!map.getSource('openmaptiles') || map.getLayer(STREET_LAYER)) return;
-  map.addLayer({
-    id: STREET_LAYER,
-    type: 'line',
-    source: 'openmaptiles',
-    'source-layer': 'transportation',
-    minzoom: 14,
-    filter: ['match', ['get', 'class'], ['motorway', 'trunk', 'primary', 'secondary', 'tertiary'], true, false],
-    layout: { 'line-cap': 'round', 'line-join': 'round' },
-    paint: {
-      'line-color': [
-        'match', ['get', 'class'],
-        ['motorway', 'trunk'], '#fff1d0',
-        'primary', '#ffe0a8',
-        '#ffb15a',
-      ],
-      'line-width': ['interpolate', ['linear'], ['zoom'], 14, 1.2, 15, 2.2, 17, 4.5],
-      'line-blur': ['interpolate', ['linear'], ['zoom'], 14, 1.4, 16, 3.2],
-      'line-opacity': 0,
-      'line-opacity-transition': { duration: 450, delay: 0 },
-    },
-  });
+function satelliteOn(map: Map): boolean {
+  if (!map.getLayer(IMAGERY_LAYER)) return false;
+  try {
+    return map.getLayoutProperty(IMAGERY_LAYER, 'visibility') !== 'none';
+  } catch {
+    return false;
+  }
 }
 
-function ensureSubstations(map: Map): void {
-  if (!map.getSource('tpl-power-tiles') || map.getLayer(SUB_LAYER)) return;
-  map.addLayer({
-    id: SUB_LAYER,
-    type: 'circle',
-    source: 'tpl-power-tiles',
-    'source-layer': 'substations',
-    minzoom: 13,
-    paint: {
-      'circle-radius': ['interpolate', ['linear'], ['zoom'], 13, 10, 15, 22, 17, 40],
-      'circle-color': '#ffe1a8',
-      'circle-blur': 1,
-      'circle-opacity': 0,
-      'circle-opacity-transition': { duration: 450, delay: 0 },
-    },
-  });
-}
-
-function ensureCampuses(map: Map): void {
-  const data = {
-    type: 'FeatureCollection' as const,
-    features: DC3D_CAMPUSES.map((campus) => ({
-      type: 'Feature' as const,
-      properties: { id: campus.id },
-      geometry: { type: 'Point' as const, coordinates: [campus.lon, campus.lat] },
-    })),
-  };
-  const existing = map.getSource(CAMPUS_SOURCE) as GeoJSONSource | undefined;
-  if (!existing) map.addSource(CAMPUS_SOURCE, { type: 'geojson', data });
-  else existing.setData(data);
-  if (map.getLayer(CAMPUS_LAYER)) return;
-  map.addLayer({
-    id: CAMPUS_LAYER,
-    type: 'circle',
-    source: CAMPUS_SOURCE,
-    minzoom: 13,
-    paint: {
-      'circle-radius': ['interpolate', ['linear'], ['zoom'], 13, 14, 15, 36, 17, 70],
-      'circle-color': '#d5e4ff',
-      'circle-blur': 0.85,
-      'circle-opacity': 0,
-      'circle-opacity-transition': { duration: 450, delay: 0 },
-    },
-  });
+/** Dim land and imagery, and lift line and label paint so they stay readable on the glow. */
+function applyNightReadability(map: Map, night: number): void {
+  const depth = Math.max(0, Math.min(1, night));
+  const satellite = satelliteOn(map);
+  for (const band of TX_BAND_DEFS) {
+    const core = `tx-${band.id}`;
+    const glow = `tx-glow-${band.id}`;
+    if (map.getLayer(core)) {
+      try { map.setPaintProperty(core, 'line-color', depth > 0.04 ? emissiveLineColor(band.color, depth) : band.color); }
+      catch { /* layer has no line color */ }
+    }
+    if (map.getLayer(glow)) {
+      const day = satellite ? '#061018' : band.color;
+      const lit = mixHex(band.color, '#fff6e8', 0.45);
+      try { map.setPaintProperty(glow, 'line-color', depth > 0.04 ? mixHex(day, lit, depth) : day); }
+      catch { /* optional */ }
+    }
+  }
+  const label = depth > 0.2 ? mixHex(GRID_BASEMAP.label, '#e8eef6', depth) : GRID_BASEMAP.label;
+  for (const layer of map.getStyle()?.layers ?? []) {
+    if (layer.type !== 'symbol' || !layer.id.startsWith('place_')) continue;
+    try {
+      map.setPaintProperty(layer.id, 'text-color', label);
+      map.setPaintProperty(layer.id, 'text-halo-color', '#000000');
+      map.setPaintProperty(layer.id, 'text-halo-width', depth > 0.2 ? 1.45 : 1);
+    } catch { /* icon-only symbol */ }
+  }
+  if (map.getLayer('plants-labels')) {
+    try {
+      map.setPaintProperty('plants-labels', 'text-color', depth > 0.2 ? '#f7fbff' : '#E8EEF4');
+      map.setPaintProperty('plants-labels', 'text-halo-color', '#000000');
+      map.setPaintProperty('plants-labels', 'text-halo-width', depth > 0.2 ? 1.7 : 1.25);
+    } catch { /* optional */ }
+  }
+  if (map.getLayer('tx-voltage-labels')) {
+    try {
+      map.setPaintProperty('tx-voltage-labels', 'text-halo-color', '#000000');
+      map.setPaintProperty('tx-voltage-labels', 'text-halo-width', depth > 0.2 ? 1.9 : 1.5);
+    } catch { /* optional */ }
+  }
+  if (map.getLayer(IMAGERY_LAYER)) {
+    try {
+      map.setPaintProperty(IMAGERY_LAYER, 'raster-brightness-max', 1 - depth * 0.88);
+      map.setPaintProperty(IMAGERY_LAYER, 'raster-saturation', depth > 0.45 ? -0.45 : 0);
+    } catch { /* imagery is optional */ }
+  }
 }
 
 function syncWindows(map: Map, night: number, zoom: number): void {
@@ -182,29 +210,34 @@ function syncWindows(map: Map, night: number, zoom: number): void {
   }
 }
 
-/** Draped city lights, and street-level windows, lamps, and security glow. */
+/** Regional Black Marble under the labels, and point lights from zoom 10. */
 export function syncNightLayers(map: Map, pose: SunPose, cityLights: boolean): void {
   const night = nightFactor(pose.altitudeDeg);
   const zoom = map.getZoom();
+  ensureVeil(map);
   ensureViirs(map);
-  ensureStreets(map);
-  ensureSubstations(map);
-  ensureCampuses(map);
-  const aerial = viirsOpacity(zoom, night, cityLights);
-  if (map.getLayer(VIIRS_LAYER)) map.setPaintProperty(VIIRS_LAYER, 'raster-opacity', aerial);
-  const street = !cityLights || zoom < 14.2 ? 0 : Math.max(0, Math.min(0.85, (night - 0.25) / 0.75));
-  if (map.getLayer(STREET_LAYER)) map.setPaintProperty(STREET_LAYER, 'line-opacity', street);
-  const yard = !cityLights || zoom < 13 ? 0 : Math.max(0, Math.min(0.55, night * 0.7));
-  if (map.getLayer(SUB_LAYER)) map.setPaintProperty(SUB_LAYER, 'circle-opacity', yard);
-  if (map.getLayer(CAMPUS_LAYER)) map.setPaintProperty(CAMPUS_LAYER, 'circle-opacity', yard * 0.9);
+  stackDrape(map);
+  if (map.getLayer(VEIL_LAYER)) map.setPaintProperty(VEIL_LAYER, 'fill-opacity', nightVeilOpacity(night));
+  if (map.getLayer(VIIRS_LAYER)) {
+    map.setPaintProperty(VIIRS_LAYER, 'raster-opacity', viirsLayerOpacity(zoom, night, cityLights));
+    map.setPaintProperty(VIIRS_LAYER, 'raster-layer-blend', 'plus-lighter');
+    map.setPaintProperty(VIIRS_LAYER, 'raster-resampling', 'linear');
+    map.setPaintProperty(VIIRS_LAYER, 'raster-contrast', 0);
+    map.setPaintProperty(VIIRS_LAYER, 'raster-saturation', 0);
+    map.setPaintProperty(VIIRS_LAYER, 'raster-brightness-min', 0);
+    map.setPaintProperty(VIIRS_LAYER, 'raster-brightness-max', 1);
+  }
+  syncNightPoints(map, night, cityLights);
+  applyNightReadability(map, night);
   syncWindows(map, cityLights ? night : 0, zoom);
 }
 
 export function clearNightLayers(map: Map): void {
   syncWindows(map, 0, 0);
-  for (const id of [VIIRS_LAYER, STREET_LAYER, SUB_LAYER, CAMPUS_LAYER]) {
+  applyNightReadability(map, 0);
+  syncNightPoints(map, 0, false);
+  for (const id of [VIIRS_LAYER, VEIL_LAYER]) {
     if (!map.getLayer(id)) continue;
-    const prop = id === VIIRS_LAYER ? 'raster-opacity' : id === STREET_LAYER ? 'line-opacity' : 'circle-opacity';
-    try { map.setPaintProperty(id, prop, 0); } catch { /* layer gone */ }
+    try { map.setPaintProperty(id, id === VIIRS_LAYER ? 'raster-opacity' : 'fill-opacity', 0); } catch { /* layer gone */ }
   }
 }

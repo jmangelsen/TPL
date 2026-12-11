@@ -18,6 +18,7 @@ import {
 // GRID3D HOOK — realistic towers, wires, and plant models (src/components/map/grid3d).
 import { getGrid3dDeckLayers, subscribeGrid3dDeckLayers } from '../grid3d/bridge';
 import { getDc3dDeckLayers, subscribeDc3dDeckLayers } from '../dc3d/bridge';
+import { getNightDeckLayers, subscribeNightDeckLayers } from '../../../lib/terrain/nightBridge';
 
 type MapRef = RefObject<Map | null>;
 
@@ -214,7 +215,7 @@ export function usePlantColumns(
           seatVersion += 1;
           // Terrain tiles are still loading. Keep the previous columns rather than planting them at sea level.
           if (missed >= data.length * 0.45) {
-            if (seatVersion === 1) paint([...getGrid3dDeckLayers(), ...getDc3dDeckLayers()]);
+            if (seatVersion === 1) paint([...getNightDeckLayers(), ...getGrid3dDeckLayers(), ...getDc3dDeckLayers()]);
             return;
           }
           seatKey = key;
@@ -225,7 +226,7 @@ export function usePlantColumns(
       const columns = columnsRef.current && data.length
         ? [plantColumnLayer(data, columnElevationScale(zoom, lat), seatVersion)]
         : [];
-      paint([...columns, ...getGrid3dDeckLayers(), ...getDc3dDeckLayers()]);
+      paint([...getNightDeckLayers(), ...columns, ...getGrid3dDeckLayers(), ...getDc3dDeckLayers()]);
     };
 
     const onMove = () => {
@@ -246,6 +247,7 @@ export function usePlantColumns(
     map.on('terrain', onIdle);
     const unsubGrid = subscribeGrid3dDeckLayers(() => push(false));
     const unsubDc = subscribeDc3dDeckLayers(() => push(false));
+    const unsubNight = subscribeNightDeckLayers(() => push(false));
     const unsubLight = subscribeLighting(() => {
       lightKey = '';
       push(false);
@@ -268,6 +270,7 @@ export function usePlantColumns(
     return () => {
       unsubGrid();
       unsubDc();
+      unsubNight();
       unsubLight();
       if (raf) window.cancelAnimationFrame(raf);
       map.off('move', onMove);
