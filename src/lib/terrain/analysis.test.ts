@@ -11,6 +11,16 @@ import {
   terrariumCellMeters,
 } from './analysis.ts';
 import { contourGeoJSON } from './contours.ts';
+import {
+  MARBLE_OPACITY_CAP,
+  emissiveLineColor,
+  nightVeilOpacity,
+  renderMarblePixels,
+  toneMapPixel,
+  viirsLayerOpacity,
+  viirsZoomFade,
+} from './blackMarble.ts';
+import { capByTile, pointLightsOn, pointsAlongLine, roadLights, type NightPoint } from './nightPoints.ts';
 import { duskFactor, effectiveDate, nightFactor, sunPose } from './sun.ts';
 
 function assert(cond: boolean, msg: string): void {
@@ -127,6 +137,86 @@ function near(actual: number, expected: number, tol: number, msg: string): void 
   const solar = effectiveDate('day', 0, 39.74, -104.99, new Date('2026-06-21T12:00:00Z'));
   const posed = sunPose(solar, 39.74, -104.99);
   assert(posed.altitudeDeg > 60, 'the day preset uses solar noon');
+}
+
+{
+  const floor = toneMapPixel(21, 21, 40);
+  assert(floor[3] === 0 && floor[0] === 0, 'lifted navy floor is true black');
+  const plains = toneMapPixel(28, 26, 36);
+  assert(plains[3] === 0, 'rural plains stay black');
+  const suburb = toneMapPixel(74, 63, 66);
+  assert(suburb[3] > 0 && suburb[3] < 40, 'suburbs are a faint amber, not a fog');
+  assert(suburb[0] > suburb[1] && suburb[1] > suburb[2], 'low light is dark amber');
+  const core = toneMapPixel(253, 238, 214);
+  const cap = Math.round(255 * MARBLE_OPACITY_CAP);
+  assert(core[3] <= cap && core[3] > 50, 'cores stay under the opacity cap');
+  assert(core[0] > 150 && core[2] < 90, 'a clipped core stays dark sodium, not white');
+  assert(core[3] > suburb[3], 'cores are stronger than suburbs');
+  const white = toneMapPixel(255, 255, 255);
+  assert(white[3] <= cap, 'full white stays inside the opacity cap');
+  assert(white[0] > 150 && white[2] < 100, 'full white is still amber');
+  assert(viirsZoomFade(8) === 1 && viirsZoomFade(9) === 1, 'regional zoom keeps the drape');
+  near(viirsZoomFade(9.5), 0.5, 1e-9, 'the drape is halfway out between 9 and 10');
+  assert(viirsZoomFade(10) === 0 && viirsZoomFade(12) === 0 && viirsZoomFade(16) === 0, 'zoom 10 and closer drop the drape');
+  assert(viirsLayerOpacity(8, 1, true) === 1, 'night regional layer is fully present');
+  assert(viirsLayerOpacity(12, 1, true) === 0, 'layer is gone at zoom 12');
+  assert(viirsLayerOpacity(8, 1, false) === 0, 'city lights can be switched off');
+  assert(pointLightsOn(9, 1, true) === false, 'point lights wait until the drape is gone');
+  assert(pointLightsOn(10, 1, true) === true, 'point lights start at zoom 10');
+  assert(pointLightsOn(12, 0, true) === false, 'day has no point lights');
+  const line: [number, number][] = [[-90.48, 29.99], [-90.46, 29.99]];
+  assert(roadLights('residential', line, 12, 30).length === 0, 'residential lamps wait for street zoom');
+  const regional = roadLights('motorway', line, 11, 30);
+  const street = roadLights('motorway', line, 15, 30);
+  assert(regional.length > 0 && regional.length < 8, 'a regional motorway is a short string of lamps');
+  assert(street.length > regional.length, 'lamps get denser as the camera zooms in');
+  const same = pointsAlongLine(line, 65);
+  const again = pointsAlongLine(line, 65);
+  assert(same.length === again.length && same[0][0] === again[0][0], 'lamp positions do not reshuffle');
+  const crowded: NightPoint[] = [];
+  for (let i = 0; i < 300; i++) {
+    crowded.push({
+      lng: -90.48 + i * 0.00001,
+      lat: 29.99,
+      core: [255, 200, 100, 200],
+      halo: [255, 140, 40, 40],
+      corePx: 1,
+      haloPx: 3,
+      priority: i < 20 ? 0 : 9,
+      minZoom: 10,
+    });
+  }
+  const kept = capByTile(crowded, 240);
+  assert(kept.length === 240, 'a tile keeps a capped lamp count');
+  assert(kept.filter((point) => point.priority === 0).length === 20, 'brighter roads win the tile budget');
+  near(nightVeilOpacity(0), 0, 1e-9, 'day has no veil');
+  near(nightVeilOpacity(1), 0.72, 1e-9, 'night veil darkens the basemap');
+  const lit = emissiveLineColor('#E23B3B', 1);
+  const day = parseInt('E23B3B', 16);
+  const nightHex = parseInt(lit.slice(1), 16);
+  assert((nightHex >> 16) > (day >> 16), 'night lines shift toward a lighter red');
+  const width = 16;
+  const height = 16;
+  const raw = new Uint8ClampedArray(width * height * 4);
+  for (let i = 0; i < raw.length; i += 4) {
+    raw[i] = 21;
+    raw[i + 1] = 21;
+    raw[i + 2] = 40;
+    raw[i + 3] = 255;
+  }
+  for (let y = 4; y < 12; y++) {
+    for (let x = 4; x < 12; x++) {
+      const i = (y * width + x) * 4;
+      raw[i] = 255;
+      raw[i + 1] = 250;
+      raw[i + 2] = 240;
+    }
+  }
+  const rendered = renderMarblePixels(raw, width, height);
+  const at = (x: number, y: number) => rendered[(y * width + x) * 4 + 3];
+  assert(at(0, 0) === 0, 'blur does not light empty land');
+  assert(at(8, 8) > 70, 'a city core stays bright inside the blur');
+  assert(at(3, 8) > 0 && at(3, 8) < at(8, 8), 'blur feathers the cell edge');
 }
 
 console.log('terrain analysis tests passed');
