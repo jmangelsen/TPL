@@ -16,7 +16,10 @@ import { inspectWater, loadWaterEnrich, hydroInBasin, buildPlantCard, buildDataC
 import { fmtMW } from '../lib/gridGraph';
 import { NorthReset, View3dToggle } from '../components/map/terrain/View3dControl';
 import { useTerrainCamera } from '../components/map/terrain/useRelief';
+import { isTerrainDrawing } from '../lib/terrain/navigate';
 import { TERRAIN_SOURCE_ID } from '../lib/terrain/dem';
+
+const TerrainStudio = React.lazy(() => import('../components/map/terrain/TerrainStudio'));
 
 const mapboxgl = maplibregl;
 
@@ -325,6 +328,7 @@ export function WaterStressMap() {
       loadData();
       
       map.on('click', (e) => {
+        if (isTerrainDrawing(map)) return;
         skipBasin.current = false;
         const box: [[number, number], [number, number]] = [[e.point.x - 4, e.point.y - 4], [e.point.x + 4, e.point.y + 4]];
         const vis = (ids: string[]) => ids.filter(id => map.getLayer(id) && map.getLayoutProperty(id, 'visibility') !== 'none');
@@ -378,7 +382,7 @@ export function WaterStressMap() {
       map.on('mouseleave', 'hydro-plants-layer', () => { map.getCanvas().style.cursor = ''; });
 
       map.on('click', 'water-stress-fill', (e) => {
-        if (skipBasin.current) return;
+        if (isTerrainDrawing(map) || skipBasin.current) return;
         const box: [[number, number], [number, number]] = [[e.point.x - 4, e.point.y - 4], [e.point.x + 4, e.point.y + 4]];
         const covering = [ECHO_LAYER_ID, HUC_FILL_ID, 'hydro-plants-layer', 'data-centers-context', 'water-lakes-fill', 'water-rivers-hit']
           .filter((id) => map.getLayer(id) && map.getLayoutProperty(id, 'visibility') !== 'none');
@@ -454,6 +458,11 @@ export function WaterStressMap() {
       <div ref={mapContainer} className="absolute inset-0 w-full h-full" />
       <View3dToggle on={mode3d} onChange={setMode3d} besidePanel />
       <NorthReset mapRef={mapRef} active={mode3d} besidePanel />
+      {mode3d && (
+        <React.Suspense fallback={null}>
+          <TerrainStudio mapRef={mapRef} active={mode3d} besidePanel />
+        </React.Suspense>
+      )}
       {mapError && (
         <div className="absolute left-20 bottom-6 z-20 max-w-md px-3 py-2 text-sm" style={{ background: '#1a1212', color: '#f3d2d2', border: '1px solid #5c2a2a' }}>
           Map unavailable: {mapError}
