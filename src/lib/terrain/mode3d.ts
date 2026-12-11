@@ -1,17 +1,20 @@
 import type { ExpressionSpecification, Map } from 'maplibre-gl';
 import { TX_BAND_DEFS } from '../gridTheme';
 import { ensureTerrainSource, TERRAIN_SOURCE_ID } from './dem';
+import { syncHillshade } from './hillshade';
 
 /** Keyless Terrarium DEM. Same source as hillshade. No env var. */
-export const TERRAIN_EXAGGERATION = 1.4;
-export const VIEW3D_PITCH = 52;
-export const VIEW3D_MAX_PITCH = 68;
+export const DEFAULT_EXAGGERATION = 1.5;
+export const MIN_EXAGGERATION = 1;
+export const MAX_EXAGGERATION = 5;
+/** @deprecated Use DEFAULT_EXAGGERATION. Kept so older imports still compile. */
+export const TERRAIN_EXAGGERATION = DEFAULT_EXAGGERATION;
+export const VIEW3D_PITCH = 58;
+export const VIEW3D_MAX_PITCH = 85;
 
 /**
- * Screen-space lift in pixels, one value per voltage band.
- * MapLibre 6 has no line-z-offset, so each voltage layer is translated up the
- * viewport. The lines stay draped on the terrain mesh; higher classes sit higher
- * in the tilted view. Clicks still hit the same MapLibre layers.
+ * Leftover screen-space lift, in pixels, from the earlier tilted view.
+ * 3D now drapes every line on the terrain mesh, so the map calls this with the lift off.
  */
 export const BAND_LIFT_PX: Record<string, number> = {
   '735plus': 28,
@@ -23,13 +26,13 @@ export const BAND_LIFT_PX: Record<string, number> = {
 };
 
 const SKY_ON = {
-  'sky-color': '#070b12',
-  'horizon-color': '#1c2838',
-  'fog-color': '#0e141c',
-  'sky-horizon-blend': 0.62,
-  'horizon-fog-blend': 0.4,
-  'fog-ground-blend': 0.1,
-  'atmosphere-blend': 0.5,
+  'sky-color': '#061018',
+  'horizon-color': '#24344a',
+  'fog-color': '#121a24',
+  'sky-horizon-blend': 0.72,
+  'horizon-fog-blend': 0.58,
+  'fog-ground-blend': 0.28,
+  'atmosphere-blend': 0.65,
 };
 
 const SKY_OFF = {
@@ -72,7 +75,7 @@ function setLineLift(map: Map, id: string, px: number): void {
   }
 }
 
-/** Raise transmission (and the trace highlight) by voltage class. Safe to call often. */
+/** Clear any leftover screen-space lift so transmission drapes on the terrain. Safe to call often. */
 export function syncVoltageLift(map: Map, on: boolean, highlightPx = 14): void {
   for (const band of TX_BAND_DEFS) {
     const px = on ? (BAND_LIFT_PX[band.id] ?? 0) : 0;
@@ -116,8 +119,9 @@ export function syncContextLines(map: Map, on: boolean): void {
   if (map.getLayer(glow)) {
     map.setPaintProperty(glow, 'line-color', on ? '#9AA4B2' : '#6B7480');
   }
-  setLineLift(map, core, on ? 10 : 0);
-  setLineLift(map, glow, on ? 10 : 0);
+  // Lines drape on the terrain mesh. Voltage is carried by color, not a screen-space lift.
+  setLineLift(map, core, 0);
+  setLineLift(map, glow, 0);
 }
 
 function lockFlat(map: Map): void {
@@ -128,12 +132,63 @@ function lockFlat(map: Map): void {
   map.keyboard.disableRotation();
 }
 
-function unlockTilt(map: Map): void {
+const BUILDING_LAYER = 'tpl-buildings-3d';
+
+/**
+ * Left-drag pans. Right-drag and ctrl-drag orbit the terrain under the pointer.
+ * Scroll zooms toward the cursor. Pinch rotates. Arrow keys pan.
+ */
+export function enableTerrainNavigation(map: Map): void {
   map.setMaxPitch(VIEW3D_MAX_PITCH);
-  map.dragRotate.enable();
+  map.dragPan.enable();
+  map.scrollZoom.enable();
+  map.dragRotate.enable({ around: 'pointer' });
+  map.touchZoomRotate.enable();
   map.touchZoomRotate.enableRotation();
   map.touchPitch.enable();
+  map.keyboard.enable();
   map.keyboard.enableRotation();
+  map.doubleClickZoom.enable();
+  map.boxZoom.enable();
+}
+
+/** OpenMapTiles buildings, extruded where the tiles carry a height. City zoom only. */
+export function syncBuildings(map: Map, on: boolean): void {
+  if (!on) {
+    if (map.getLayer(BUILDING_LAYER)) map.removeLayer(BUILDING_LAYER);
+    if (map.getLayer('building')) {
+      try { map.setLayoutProperty('building', 'visibility', 'visible'); } catch { /* style has no layout */ }
+    }
+    return;
+  }
+  if (!map.getSource('openmaptiles') || map.getLayer(BUILDING_LAYER)) {
+    if (map.getLayer('building') && map.getLayer(BUILDING_LAYER)) {
+      try { map.setLayoutProperty('building', 'visibility', 'none'); } catch { /* already hidden */ }
+    }
+    return;
+  }
+  try {
+    map.addLayer({
+      id: BUILDING_LAYER,
+      type: 'fill-extrusion',
+      source: 'openmaptiles',
+      'source-layer': 'building',
+      minzoom: 13,
+      paint: {
+        'fill-extrusion-color': '#3a4656',
+        'fill-extrusion-height': ['coalesce', ['to-number', ['get', 'render_height']], 6],
+        'fill-extrusion-base': ['coalesce', ['to-number', ['get', 'render_min_height']], 0],
+        'fill-extrusion-opacity': 0.72,
+      },
+    });
+    if (map.getLayer('building')) map.setLayoutProperty('building', 'visibility', 'none');
+  } catch (err) {
+    console.warn('[3d] buildings skipped', err);
+  }
+}
+
+function unlockTilt(map: Map): void {
+  enableTerrainNavigation(map);
 }
 
 /**
@@ -145,7 +200,7 @@ export function applyCamera3d(map: Map, on: boolean, animate: boolean): () => vo
     ensureTerrainSource(map);
     unlockTilt(map);
     try {
-      map.setTerrain({ source: TERRAIN_SOURCE_ID, exaggeration: TERRAIN_EXAGGERATION });
+      map.setTerrain({ source: TERRAIN_SOURCE_ID, exaggeration: DEFAULT_EXAGGERATION });
     } catch (err) {
       console.warn('[3d] terrain unavailable', err);
     }
@@ -154,12 +209,29 @@ export function applyCamera3d(map: Map, on: boolean, animate: boolean): () => vo
     } catch {
       /* sky is optional */
     }
+    try { syncHillshade(map, true, true); } catch { /* hillshade is optional */ }
+    try { syncBuildings(map, true); } catch { /* buildings are optional */ }
+    const onStyle = () => {
+      if (!map.getStyle()) return;
+      ensureTerrainSource(map);
+      const exaggeration = (map as Map & { __tplExaggeration?: number }).__tplExaggeration
+        ?? map.getTerrain()?.exaggeration
+        ?? DEFAULT_EXAGGERATION;
+      try { map.setTerrain({ source: TERRAIN_SOURCE_ID, exaggeration }); } catch { /* style still settling */ }
+      try { map.setSky(SKY_ON); } catch { /* sky is optional */ }
+      try { syncHillshade(map, true, true); } catch { /* hillshade is optional */ }
+      try { syncBuildings(map, true); } catch { /* buildings are optional */ }
+    };
+    map.on('style.load', onStyle);
     if (animate && map.getPitch() < 18) {
       map.easeTo({ pitch: VIEW3D_PITCH, duration: 800 });
     }
-    return () => {};
+    return () => {
+      map.off('style.load', onStyle);
+    };
   }
 
+  try { syncBuildings(map, false); } catch { /* already flat */ }
   try {
     map.setTerrain(null);
   } catch {
@@ -173,10 +245,17 @@ export function applyCamera3d(map: Map, on: boolean, animate: boolean): () => vo
   const pitched = map.getPitch() > 1 || Math.abs(map.getBearing()) > 1;
   if (animate && pitched) {
     map.easeTo({ pitch: 0, bearing: 0, duration: 650 });
-    const finish = () => lockFlat(map);
+    let locked = false;
+    const finish = () => {
+      if (locked) return;
+      locked = true;
+      lockFlat(map);
+    };
     map.once('moveend', finish);
+    const timer = window.setTimeout(finish, 900);
     return () => {
       map.off('moveend', finish);
+      window.clearTimeout(timer);
     };
   }
   if (pitched) map.jumpTo({ pitch: 0, bearing: 0 });

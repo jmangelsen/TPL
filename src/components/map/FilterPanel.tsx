@@ -150,7 +150,7 @@ export function FilterPanel({ layerVis, onToggleLayer, techFilter, onToggleTech,
             />
           ))}
           {open.voltage && relief && (
-            <p className="tpl-legend-note">In 3D, higher voltage sits higher off the terrain.</p>
+            <p className="tpl-legend-note">In 3D, lines follow the terrain. Color still marks the voltage class.</p>
           )}
         </section>
 
@@ -187,7 +187,7 @@ export function FilterPanel({ layerVis, onToggleLayer, techFilter, onToggleTech,
           </div>
           <p className="tpl-legend-note">
             {relief
-              ? 'Column height follows megawatts, up to 2,500 MW. Right-drag to tilt and rotate.'
+              ? 'Column height follows megawatts, up to 2,500 MW. Left-drag pans. Right-drag orbits the ground under the pointer.'
               : 'Circle area follows megawatts, up to 2,500 MW. Smaller plants appear as you zoom in.'}
           </p>
         </section>
