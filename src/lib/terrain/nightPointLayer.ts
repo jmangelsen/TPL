@@ -5,6 +5,7 @@ import { PbfReader } from 'pbf';
 import { DC3D_CAMPUSES } from '../../data/dc3d/campuses';
 import { toneFromUnit } from './blackMarble';
 import { sampleSeatingTerrain } from './drawnElevation';
+import { snapRoadEdge } from './roadSeat';
 import { syncHorizonMarble } from './night';
 import { setNightDeckLayers } from './nightBridge';
 import {
@@ -507,6 +508,13 @@ function seat(map: Map, points: NightPoint[], field: LampField): { out: Seated[]
   let fallbacks = 0;
   const center = usableGround(drawnAt(map, field.lng, field.lat), null);
   for (const point of points) {
+    const edge = snapRoadEdge(point.lng, point.lat, 18);
+    if (edge) {
+      const position: [number, number, number] = [edge.lng, edge.lat, edge.z + 2.5];
+      out.push({ position, color: point.halo, radius: point.haloPx });
+      out.push({ position, color: point.core, radius: point.corePx });
+      continue;
+    }
     const qx = Math.round(point.lng / 0.00045) * 0.00045;
     const qy = Math.round(point.lat / 0.00045) * 0.00045;
     const key = `${qx.toFixed(5)}|${qy.toFixed(5)}`;
@@ -692,6 +700,14 @@ async function rebuild(map: Map): Promise<void> {
     console.warn('[night] lamp rebuild failed', err);
     setLampStatus('ready', 0);
   }
+}
+
+/** Drop cached ground heights and seat lamps on the latest road edges. */
+export function reseatLamps(map: Map): void {
+  elevations.clear();
+  stamp = '';
+  if (!wasOn) return;
+  scheduleRebuild(map, 30);
 }
 
 /** Rebuild immediately when night turns on, then again when the camera settles. */
