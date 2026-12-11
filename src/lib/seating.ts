@@ -41,12 +41,16 @@ export type PadFit = {
   reliefM: number;
 };
 
-/** Phong response only. No light direction or color, so scene lighting stays in charge. */
+/**
+ * Phong response only. No light direction or color, so the map's LightingEffect
+ * stays in charge. Ambient is high enough that a night preset still shows the
+ * roof and wall tones; diffuse lets the sun separate roofs from walls.
+ */
 export const STANDARD_MATERIAL = {
-  ambient: 0.28,
-  diffuse: 0.72,
-  shininess: 24,
-  specularColor: [196, 204, 212] as [number, number, number],
+  ambient: 0.64,
+  diffuse: 0.52,
+  shininess: 28,
+  specularColor: [210, 216, 224] as [number, number, number],
 };
 
 export function seatOnTerrain(lng: number, lat: number, terrain: TerrainFn, offsetM = 0): number | null {
