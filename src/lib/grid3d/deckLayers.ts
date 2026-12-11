@@ -4,6 +4,7 @@ import { ScenegraphLayer } from '@deck.gl/mesh-layers';
 import { GRID3D_LAYER_IDS } from './ids';
 import { modelAsset, type ModelKind } from './gltf';
 import { plantRgba, plantShadeRgba } from './styleAdapter';
+import { STANDARD_MATERIAL } from '../seating';
 import type { GridRecord } from './records';
 import type { SeatedPlant, SeatedScene, SeatedTower, SeatedTurbine, SeatedWire } from './scene';
 
@@ -24,6 +25,10 @@ export function staticGridLayers(scene: SeatedScene): Layer[] {
       id: GRID3D_LAYER_IDS.skirt,
       data: scene.skirts,
       extruded: true,
+      filled: true,
+      stroked: false,
+      wireframe: false,
+      material: STANDARD_MATERIAL,
       getPolygon: (row) => row.ring,
       getElevation: (row) => row.height,
       getFillColor: (row) => row.color,

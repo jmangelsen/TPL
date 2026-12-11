@@ -1,88 +1,278 @@
 /**
- * Shared terrain seating for a building or plant footprint.
+ * Shared terrain seating for campus halls, grid plants, and wind turbines.
  *
- * padElev is the highest DEM sample under the footprint, so the floor sits on
- * a graded pad and the hillside does not poke through it.
- * skirtDepth is how far that pad stands above the lowest sample. A skirt of
- * that depth closes the downhill gap so the model does not float.
- *
- * The PR #32 campus models can call the same function. A sampler that cannot
- * answer a point returns null for that point; those points are skipped. The
- * function returns null only when every sample is missing.
+ * gradePad samples a footprint on a dense grid, picks a cut/fill median, and
+ * returns a floor that clears the highest sample plus a skirt that reaches
+ * below the lowest one. seatFootprint is that same pad as { padElev, skirtDepth }
+ * for the grid PMTiles path. seatOnTerrain is the single-point form. None of
+ * them set a light: callers keep a plain Phong material so a LightingEffect
+ * can drive sun and night.
  */
 
 export type LngLat = [number, number];
+export type TerrainFn = (lng: number, lat: number) => number | null;
+/** Sampler used by the grid plant and turbine path. */
+export type DemSampler = TerrainFn;
 
-export type DemSampler = (lng: number, lat: number) => number | null;
-
+/** padElev is the rendered floor. skirtDepth is how far that floor stands above the skirt base. */
 export type SeatResult = {
   padElev: number;
   skirtDepth: number;
 };
 
-export function seatFootprint(footprint: LngLat[], demSampler: DemSampler): SeatResult | null {
-  if (footprint.length < 3) return null;
-  const heights: number[] = [];
-  for (const [lng, lat] of sampleFootprint(footprint)) {
-    const z = demSampler(lng, lat);
-    if (z == null || !Number.isFinite(z)) continue;
-    heights.push(z);
-  }
-  if (!heights.length) return null;
-  let padElev = heights[0];
-  let low = heights[0];
-  for (const z of heights) {
-    if (z > padElev) padElev = z;
-    if (z < low) low = z;
-  }
-  return { padElev, skirtDepth: Math.max(0, padElev - low) };
+export type TerrainSample = { lng: number; lat: number; z: number };
+
+/** Floor sits this far above the highest sample so the mesh does not z-fight the roof. */
+export const PAD_CLEARANCE_M = 0.2;
+/** Skirt continues this far past the lowest sample so the edge is not floating. */
+export const SKIRT_MARGIN_M = 0.4;
+
+export type GradedPad = {
+  /** Cut/fill level (median of the samples), in the same vertical units as the samples. */
+  gradeZ: number;
+  /** Rendered floor. At least the highest sample plus clearance. */
+  floorZ: number;
+  minZ: number;
+  maxZ: number;
+  skirtBottom: number;
+  /** Floor minus skirt bottom. */
+  skirtM: number;
+  samples: TerrainSample[];
+  missed: number;
+};
+
+export type PadFit = {
+  /** Positive when terrain rises through the roof. */
+  terrainAboveRoofM: number;
+  /** Positive when the skirt stops short of the ground. */
+  gapM: number;
+  /** Highest sample minus lowest sample under the footprint. */
+  reliefM: number;
+};
+
+/**
+ * Phong response only. No light direction or color, so the map's LightingEffect
+ * stays in charge. Ambient is high enough that a night preset still shows the
+ * roof and wall tones; diffuse lets the sun separate roofs from walls.
+ */
+export const STANDARD_MATERIAL = {
+  ambient: 0.64,
+  diffuse: 0.52,
+  shininess: 28,
+  specularColor: [210, 216, 224] as [number, number, number],
+};
+
+export function seatOnTerrain(lng: number, lat: number, terrain: TerrainFn, offsetM = 0): number | null {
+  const z = terrain(lng, lat);
+  if (z == null || !Number.isFinite(z)) return null;
+  return z + offsetM;
 }
 
-/** A square ring around a point, side length in meters. Closed. */
-export function squareFootprint(lng: number, lat: number, sideM: number): LngLat[] {
-  const half = sideM / 2;
-  const dLat = half / 110540;
-  const dLng = half / (111320 * Math.cos((lat * Math.PI) / 180) || 1);
-  return [
-    [lng - dLng, lat - dLat],
-    [lng + dLng, lat - dLat],
-    [lng + dLng, lat + dLat],
-    [lng - dLng, lat + dLat],
-    [lng - dLng, lat - dLat],
-  ];
-}
-
-function sampleFootprint(ring: LngLat[]): LngLat[] {
-  const points: LngLat[] = [];
-  for (const coord of ring) points.push(coord);
-  let west = Infinity;
-  let east = -Infinity;
-  let south = Infinity;
-  let north = -Infinity;
-  for (const [lng, lat] of ring) {
-    west = Math.min(west, lng);
-    east = Math.max(east, lng);
-    south = Math.min(south, lat);
-    north = Math.max(north, lat);
-  }
-  for (let i = 0; i <= 3; i++) {
-    for (let j = 0; j <= 3; j++) {
-      const lng = west + ((east - west) * i) / 3;
-      const lat = south + ((north - south) * j) / 3;
-      if (pointInRing([lng, lat], ring)) points.push([lng, lat]);
-    }
-  }
-  return points;
-}
-
-function pointInRing(point: LngLat, ring: LngLat[]): boolean {
+export function pointInRing(lng: number, lat: number, ring: LngLat[]): boolean {
   let inside = false;
   for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
-    const [xi, yi] = ring[i];
-    const [xj, yj] = ring[j];
-    const intersect = (yi > point[1]) !== (yj > point[1])
-      && point[0] < ((xj - xi) * (point[1] - yi)) / ((yj - yi) || 1e-12) + xi;
-    if (intersect) inside = !inside;
+    const xi = ring[i][0];
+    const yi = ring[i][1];
+    const xj = ring[j][0];
+    const yj = ring[j][1];
+    if ((yi > lat) !== (yj > lat) && lng < ((xj - xi) * (lat - yi)) / (yj - yi + 1e-15) + xi) inside = !inside;
   }
   return inside;
+}
+
+export function ringCentroid(ring: LngLat[]): LngLat {
+  const pts = openRing(ring);
+  let x = 0;
+  let y = 0;
+  for (const p of pts) {
+    x += p[0];
+    y += p[1];
+  }
+  return [x / pts.length, y / pts.length];
+}
+
+function metersPerDeg(lat: number): { lng: number; lat: number } {
+  return { lat: 111320, lng: 111320 * Math.cos((lat * Math.PI) / 180) };
+}
+
+function toLocal(lng: number, lat: number, origin: LngLat): [number, number] {
+  const m = metersPerDeg(origin[1]);
+  return [(lng - origin[0]) * m.lng, (lat - origin[1]) * m.lat];
+}
+
+function toLngLat(x: number, y: number, origin: LngLat): LngLat {
+  const m = metersPerDeg(origin[1]);
+  return [origin[0] + x / m.lng, origin[1] + y / m.lat];
+}
+
+function openRing(ring: LngLat[]): LngLat[] {
+  if (ring.length > 1 && ring[0][0] === ring[ring.length - 1][0] && ring[0][1] === ring[ring.length - 1][1]) {
+    return ring.slice(0, -1);
+  }
+  return ring;
+}
+
+/** Push each vertex outward from the centroid so a pad covers the wall, not only the floor line. */
+export function bufferRing(ring: LngLat[], meters: number): LngLat[] {
+  const pts = openRing(ring);
+  if (pts.length < 3 || meters === 0) return ring;
+  const origin = ringCentroid(pts);
+  const local = pts.map(([lng, lat]) => toLocal(lng, lat, origin));
+  const grown = local.map(([x, y]) => {
+    const len = Math.hypot(x, y) || 1;
+    const s = (len + meters) / len;
+    return toLngLat(x * s, y * s, origin);
+  });
+  grown.push(grown[0]);
+  return grown;
+}
+
+export function squareRing(lng: number, lat: number, halfM: number): LngLat[] {
+  const origin: LngLat = [lng, lat];
+  const corners: [number, number][] = [
+    [-halfM, -halfM],
+    [halfM, -halfM],
+    [halfM, halfM],
+    [-halfM, halfM],
+  ];
+  const ring = corners.map(([x, y]) => toLngLat(x, y, origin));
+  ring.push(ring[0]);
+  return ring;
+}
+
+/**
+ * Points inside the ring. Vertices and the centroid are always included.
+ * `phaseM` shifts the grid so a second pass can land between the grading samples.
+ */
+export function ringSamples(ring: LngLat[], spacingM: number, phaseM = 0): LngLat[] {
+  const pts = openRing(ring);
+  if (pts.length < 3) return [];
+  const origin = ringCentroid(pts);
+  const local = pts.map(([lng, lat]) => toLocal(lng, lat, origin));
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minY = Infinity;
+  let maxY = -Infinity;
+  for (const [x, y] of local) {
+    minX = Math.min(minX, x);
+    maxX = Math.max(maxX, x);
+    minY = Math.min(minY, y);
+    maxY = Math.max(maxY, y);
+  }
+  const span = Math.max(maxX - minX, maxY - minY, spacingM);
+  const step = Math.max(spacingM, span / 28);
+  const out: LngLat[] = phaseM === 0 ? [...pts, origin] : [origin];
+  const x0 = minX + (phaseM % step);
+  const y0 = minY + (phaseM % step);
+  for (let x = x0; x <= maxX; x += step) {
+    for (let y = y0; y <= maxY; y += step) {
+      const ll = toLngLat(x, y, origin);
+      if (pointInRing(ll[0], ll[1], ring)) out.push(ll);
+      if (out.length > 700) return out;
+    }
+  }
+  return out;
+}
+
+export function gradeSamples(samples: TerrainSample[]): GradedPad | null {
+  if (!samples.length) return null;
+  const zs = samples.map((s) => s.z).sort((a, b) => a - b);
+  const minZ = zs[0];
+  const maxZ = zs[zs.length - 1];
+  const mid = Math.floor(zs.length / 2);
+  const gradeZ = zs.length % 2 === 1 ? zs[mid] : (zs[mid - 1] + zs[mid]) / 2;
+  const floorZ = maxZ + PAD_CLEARANCE_M;
+  const skirtBottom = minZ - SKIRT_MARGIN_M;
+  return {
+    gradeZ,
+    floorZ,
+    minZ,
+    maxZ,
+    skirtBottom,
+    skirtM: floorZ - skirtBottom,
+    samples,
+    missed: 0,
+  };
+}
+
+export function gradePad(ring: LngLat[], terrain: TerrainFn, spacingM = 10, minCoverage = 0.55): GradedPad | null {
+  const pts = ringSamples(ring, spacingM, 0);
+  if (!pts.length) return null;
+  const samples: TerrainSample[] = [];
+  let missed = 0;
+  for (const [lng, lat] of pts) {
+    const z = terrain(lng, lat);
+    if (z == null || !Number.isFinite(z)) {
+      missed += 1;
+      continue;
+    }
+    samples.push({ lng, lat, z });
+  }
+  if (!samples.length || samples.length / pts.length < minCoverage) return null;
+  const graded = gradeSamples(samples);
+  if (!graded) return null;
+  graded.missed = missed;
+  return graded;
+}
+
+/**
+ * Grade a footprint for a plant or turbine. padElev is the floor (highest
+ * sample plus clearance). skirtDepth reaches the lowest sample minus the
+ * skirt margin. A point the sampler cannot answer is skipped. Null only when
+ * every sample is missing or the ring is too small to grade.
+ */
+export function seatFootprint(footprint: LngLat[], demSampler: DemSampler): SeatResult | null {
+  if (footprint.length < 3) return null;
+  const graded = gradePad(footprint, demSampler, 10, 0);
+  if (!graded) return null;
+  return { padElev: graded.floorZ, skirtDepth: graded.skirtM };
+}
+
+/** Closed square ring. `sideM` is the full side length, matching the grid callers. */
+export function squareFootprint(lng: number, lat: number, sideM: number): LngLat[] {
+  return squareRing(lng, lat, sideM / 2);
+}
+
+/** Independent of the samples that chose the pad, so a peak between them still counts. */
+export function measurePad(
+  ring: LngLat[],
+  terrain: TerrainFn,
+  floorZ: number,
+  roofZ: number,
+  skirtBottom: number,
+  spacingM = 9,
+): PadFit | null {
+  const pts = ringSamples(ring, spacingM, spacingM / 2);
+  const zs: number[] = [];
+  for (const [lng, lat] of pts) {
+    const z = terrain(lng, lat);
+    if (z == null || !Number.isFinite(z)) continue;
+    zs.push(z);
+  }
+  if (!zs.length) return null;
+  let above = -Infinity;
+  let gap = 0;
+  let minZ = Infinity;
+  let maxZ = -Infinity;
+  for (const z of zs) {
+    above = Math.max(above, z - roofZ);
+    if (z < skirtBottom) gap = Math.max(gap, skirtBottom - z);
+    minZ = Math.min(minZ, z);
+    maxZ = Math.max(maxZ, z);
+  }
+  return { terrainAboveRoofM: above, gapM: gap, reliefM: maxZ - minZ };
+}
+
+export function terrariumEncode(meters: number): [number, number, number] {
+  let scaled = Math.round((meters + 32768) * 256);
+  scaled = Math.max(0, Math.min(scaled, 256 * 256 * 256 - 1));
+  const b = scaled % 256;
+  const rest = Math.floor(scaled / 256);
+  const g = rest % 256;
+  const r = Math.floor(rest / 256);
+  return [r, g, b];
+}
+
+export function terrariumDecode(r: number, g: number, b: number): number {
+  return r * 256 + g + b / 256 - 32768;
 }
