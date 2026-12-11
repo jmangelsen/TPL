@@ -47,6 +47,34 @@ export function voltageRgba(kv: number | null, alpha = 230): [number, number, nu
   return rgba(voltageHex(kv), alpha);
 }
 
+const CONDUCTOR_STEEL: [number, number, number] = [54, 60, 68];
+const TOWER_STEEL: [number, number, number] = [206, 210, 214];
+
+function mixRgb(
+  base: [number, number, number],
+  tint: [number, number, number, number],
+  amount: number,
+  alpha: number,
+): [number, number, number, number] {
+  const t = Math.max(0, Math.min(1, amount));
+  return [
+    Math.round(base[0] * (1 - t) + tint[0] * t),
+    Math.round(base[1] * (1 - t) + tint[1] * t),
+    Math.round(base[2] * (1 - t) + tint[2] * t),
+    alpha,
+  ];
+}
+
+/** Realistic conductors: dark metal with a faint voltage tint. */
+export function conductorRgba(kv: number | null): [number, number, number, number] {
+  return mixRgb(CONDUCTOR_STEEL, voltageRgba(kv, 255), 0.16, 235);
+}
+
+/** Realistic towers stay steel so the lattice reads, with a small voltage tint. */
+export function towerSteelRgba(kv: number | null): [number, number, number, number] {
+  return mixRgb(TOWER_STEEL, voltageRgba(kv, 255), 0.2, 255);
+}
+
 export function plantHex(tech: string | null | undefined): string {
   if (tech && PLANT_COLORS[tech]) return PLANT_COLORS[tech];
   return PLANT_COLORS.Other;

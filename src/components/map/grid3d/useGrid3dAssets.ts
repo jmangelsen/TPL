@@ -7,6 +7,7 @@ import { GRID3D_DETAIL_MIN_ZOOM } from '../../../lib/grid3d/lod';
 import { clearGridRecords } from '../../../lib/grid3d/records';
 import { setGrid3dDeckLayers } from './bridge';
 import { reloadGradedTerrain, setTerrainPadGroup, type TerrainPad } from '../../../lib/terrain/gradeDem';
+import { syncFallbackLines } from '../../../lib/grid3d/lineMask';
 
 type Runtime = typeof import('../../../lib/grid3d/runtime');
 type BundleResult = Awaited<ReturnType<Runtime['loadBundle']>>;
@@ -71,20 +72,24 @@ export function useGrid3dAssets(opts: {
       setGrid3dDeckLayers([]);
       clearGridRecords();
       const live = opts.mapRef.current;
-      if (live) runtime.clearDrape(live);
+      if (live) {
+        runtime.clearDrape(live);
+        syncFallbackLines(live, [], false);
+      }
       lastKey = '';
     };
 
     const publish = async (scene: import('../../../lib/grid3d/scene').SeatedScene, rebuild: boolean) => {
       const runtime = await runtimePromise;
       if (dead) return;
-      setGrid3dDeckLayers(runtime.layersFor(scene, spinDeg, rebuild));
+      const zoom = opts.mapRef.current?.getZoom() ?? 16;
+      setGrid3dDeckLayers(runtime.layersFor(scene, spinDeg, rebuild, zoom));
       clearSpin();
       if (!opts.spin || !scene.turbines.some((row) => row.bladeScale > 0)) return;
       spinTimer = window.setInterval(() => {
         spinDeg = (spinDeg + 3) % 360;
         void runtimePromise.then((mod) => {
-          if (!dead) setGrid3dDeckLayers(mod.layersFor(scene, spinDeg, false));
+          if (!dead) setGrid3dDeckLayers(mod.layersFor(scene, spinDeg, false, opts.mapRef.current?.getZoom() ?? 16));
         });
       }, 125);
     };
@@ -121,7 +126,11 @@ export function useGrid3dAssets(opts: {
       const pads: TerrainPad[] = [];
       for (const plant of scene.plants) {
         if (!plant.padRing || plant.gradeZ == null) continue;
-        pads.push({ id: plant.record.id, ring: plant.padRing, elevationM: plant.gradeZ / exaggeration });
+        pads.push({
+          id: `${plant.record.id}:${plant.role ?? 'pad'}:${plant.position[0].toFixed(5)}:${plant.position[1].toFixed(5)}`,
+          ring: plant.padRing,
+          elevationM: plant.gradeZ / exaggeration,
+        });
       }
       for (const turbine of scene.turbines) {
         if (!turbine.padRing || turbine.gradeZ == null) continue;
@@ -150,12 +159,23 @@ export function useGrid3dAssets(opts: {
           lng: turbine.base?.[0] ?? null,
           lat: turbine.base?.[1] ?? null,
           z: turbine.base?.[2] ?? null,
+          ground: turbine.base ? terrain(turbine.base[0], turbine.base[1]) : null,
           gradeZ: turbine.gradeZ ?? null,
           skirtBottom: turbine.skirtBottom ?? null,
         })),
         skirts: scene.skirts.length,
         pads: pads.length,
+        structures: scene.plants.map((plant) => ({
+          id: plant.record.id,
+          role: plant.role ?? null,
+          title: plant.record.title,
+          lng: plant.position[0],
+          lat: plant.position[1],
+          z: plant.position[2],
+          ground: terrain(plant.position[0], plant.position[1]),
+        })),
       };
+      syncFallbackLines(live, opts.transmissionVisible ? scene.coveredPaths : [], opts.transmissionVisible);
       if (scene.key !== lastKey) {
         runtime.syncDrape(live, scene);
         lastKey = scene.key;
@@ -270,7 +290,10 @@ export function useGrid3dAssets(opts: {
       void runtimePromise.then((runtime) => {
         runtime.resetLayers();
         const live = opts.mapRef.current;
-        if (live) runtime.clearDrape(live);
+        if (live) {
+          runtime.clearDrape(live);
+          syncFallbackLines(live, [], false);
+        }
       });
       setGrid3dDeckLayers([]);
       clearGridRecords();

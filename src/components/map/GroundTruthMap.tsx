@@ -507,7 +507,7 @@ export const GroundTruthMap = () => {
 
     map.setFilter('gt-markers', filterArr as any);
     
-    const txVis = layers.TRANSMISSION ? 'visible' : 'none';
+    const txVis = layers.TRANSMISSION && !(mode3d && gridView === 'realistic' && grid3d.detail) ? 'visible' : 'none';
     ['context-transmission-glow', 'context-transmission-layer'].forEach(id => {
       if (map.getLayer(id)) {
         map.setLayoutProperty(id, 'visibility', txVis);
