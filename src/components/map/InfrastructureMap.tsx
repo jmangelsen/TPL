@@ -26,8 +26,10 @@ import { NorthReset, View3dToggle } from './terrain/View3dControl';
 import { usePlantColumns, useTerrainCamera, useVoltageLift } from './terrain/useRelief';
 import { TERRAIN_SOURCE_ID } from '../../lib/terrain/dem';
 import { readHillshade, syncHillshade, writeHillshade } from '../../lib/terrain/hillshade';
-import { liftPxForVoltage } from '../../lib/terrain/mode3d';
 import { columnFeature, pickPlantColumn } from '../../lib/terrain/plantColumns';
+import { isTerrainDrawing } from '../../lib/terrain/navigate';
+
+const TerrainStudio = React.lazy(() => import('./terrain/TerrainStudio'));
 import type { MapboxOverlay } from '@deck.gl/mapbox';
 import { GridViewToggle, type GridView } from './grid3d/GridViewToggle';
 import { useGrid3dAssets } from './grid3d/useGrid3dAssets';
@@ -259,6 +261,7 @@ const txColorExpr = (): ExpressionSpecification => [
       // A live feature wins a click that also hits the plant-attached line highlight.
       // The outage-banner line tooltip is next, then ordinary transmission lines, then any other live feature, then water.
       map.on('click', (e) => {
+        if (isTerrainDrawing(map)) return;
         const order: [string[], InspectedKind, number][] = [
           [['plants-hit', 'plants-fill', 'plants-labels'], 'plant', 4],
           [['data-centers-fill', 'data-centers-halo'], 'dataCenter', 18],
@@ -1069,7 +1072,7 @@ const txColorExpr = (): ExpressionSpecification => [
     const map = mapRef.current;
     if (!map || !layersAdded) return;
     writeHillshade(hillshade);
-    syncHillshade(map, hillshade, mode3d);
+    syncHillshade(map, hillshade || mode3d, mode3d);
   }, [hillshade, basemap, layersAdded, mode3d]);
 
   useEffect(() => {
@@ -1123,13 +1126,9 @@ const txColorExpr = (): ExpressionSpecification => [
     };
   }, [inspected]);
 
-  const highlightPx = !mode3d
-    ? 0
-    : selection?.type === 'transmission'
-      ? liftPxForVoltage(Number(selection.props?.VOLTAGE) || 0)
-      : 14;
   useTerrainCamera(mapRef, mapLoaded, mode3d);
-  useVoltageLift(mapRef, mapLoaded && layersAdded, mode3d && !(gridView === 'realistic' && grid3d.detail), highlightPx);
+  // Lines drape on the terrain mesh. Voltage stays in the line color; the old screen-space lift stays off.
+  useVoltageLift(mapRef, mapLoaded && layersAdded, false, 0);
   usePlantColumns(
     mapRef,
     mapLoaded && layersAdded,
@@ -1165,9 +1164,19 @@ const txColorExpr = (): ExpressionSpecification => [
         />
       )}
       <NorthReset mapRef={mapRef} active={mode3d} />
+      {mode3d && (
+        <React.Suspense fallback={null}>
+          <TerrainStudio
+            mapRef={mapRef}
+            active={mode3d}
+            selectedLngLat={selection?.lngLat ?? null}
+            selectedLineId={selection?.type === 'transmission' ? Number(selection.props?.OBJECTID) || null : null}
+          />
+        </React.Suspense>
+      )}
       <BasemapToggle mode={basemap} onChange={setBasemap} />
       <TerrainToggle on={hillshade} onChange={setHillshade} />
-      <TerrainReadout mapRef={mapRef} enabled={hillshade && mapLoaded} />
+      <TerrainReadout mapRef={mapRef} enabled={hillshade && mapLoaded && !mode3d} />
       <FilterPanel
         onSearchSelect={(result) => {
           const map = mapRef.current;

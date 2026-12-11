@@ -172,7 +172,8 @@ export function usePlantColumns(
       const zoom = map.getZoom();
       const nextBucket = minPlantMw(zoom);
       const bounds = viewBounds();
-      const key = `${nextBucket}:${bounds.west.toFixed(1)}:${bounds.south.toFixed(1)}:${bounds.east.toFixed(1)}:${bounds.north.toFixed(1)}:${zoom.toFixed(1)}`;
+const ex = map.getTerrain()?.exaggeration ?? 1;
+      const key = `${ex.toFixed(2)}:${nextBucket}:${bounds.west.toFixed(1)}:${bounds.south.toFixed(1)}:${bounds.east.toFixed(1)}:${bounds.north.toFixed(1)}:${zoom.toFixed(1)}`;
       if (columnsRef.current && (nextBucket !== bucket || key !== seatKey || data.length === 0)) {
         bucket = nextBucket;
         data = columnData(plantsRef.current, techRef.current, zoom, bounds);
@@ -213,10 +214,12 @@ export function usePlantColumns(
     push(true);
     map.on('move', onMove);
     map.on('idle', onIdle);
+    map.on('terrain', onIdle);
     const unsubGrid = subscribeGrid3dDeckLayers(() => push(false));
 
     let wasColumn = false;
     const onMouse = (event: { point: { x: number; y: number } }) => {
+      if ((map as Map & { __tplDraw?: boolean }).__tplDraw) return;
       const hit = pickPlantColumn(deckRef.current, event.point.x, event.point.y);
       if (hit) {
         map.getCanvas().style.cursor = 'pointer';
@@ -233,6 +236,7 @@ export function usePlantColumns(
       if (raf) window.cancelAnimationFrame(raf);
       map.off('move', onMove);
       map.off('idle', onIdle);
+      map.off('terrain', onIdle);
       map.off('mousemove', onMouse);
       overlay.setProps({ layers: [] });
     };

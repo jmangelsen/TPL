@@ -14,7 +14,10 @@ import { useGridRouting, type RouteSelection } from './useGridRouting';
 import { NorthReset, View3dToggle } from './terrain/View3dControl';
 import { useContextLineStyle, usePlantColumns, useTerrainCamera } from './terrain/useRelief';
 import { columnFeature, pickPlantColumn } from '../../lib/terrain/plantColumns';
+import { isTerrainDrawing } from '../../lib/terrain/navigate';
 import { TERRAIN_SOURCE_ID } from '../../lib/terrain/dem';
+
+const TerrainStudio = React.lazy(() => import('./terrain/TerrainStudio'));
 import type { MapboxOverlay } from '@deck.gl/mapbox';
 import { GridViewToggle, type GridView } from './grid3d/GridViewToggle';
 import { useGrid3dAssets } from './grid3d/useGrid3dAssets';
@@ -369,6 +372,7 @@ export const GroundTruthMap = () => {
         });
         // Unified click: facilities > plants > transmission > water (4 px tolerance)
         map.on('click', (e) => {
+          if (isTerrainDrawing(map)) return;
           const order: [string[], InspectedKind][] = [
             [['gt-markers'], 'dataCenter'], [['context-plants-layer'], 'plant'],
             [['context-transmission-layer'], 'transmission'], [['water-lakes-fill', 'water-rivers-hit'], 'water'],
@@ -525,7 +529,7 @@ export const GroundTruthMap = () => {
   }, [mode3d, layers.POWER_PLANTS, plantColumns]);
 
   useTerrainCamera(mapRef, mapLoaded, mode3d);
-  useContextLineStyle(mapRef, mapLoaded && dataLoaded, mode3d && layers.TRANSMISSION && !(gridView === 'realistic' && grid3d.detail));
+  useContextLineStyle(mapRef, mapLoaded && dataLoaded, mode3d && layers.TRANSMISSION);
   usePlantColumns(
     mapRef,
     mapLoaded && dataLoaded,
@@ -556,6 +560,17 @@ export const GroundTruthMap = () => {
         />
       )}
       <NorthReset mapRef={mapRef} active={mode3d} besidePanel />
+      {mode3d && (
+        <React.Suspense fallback={null}>
+          <TerrainStudio
+            mapRef={mapRef}
+            active={mode3d}
+            besidePanel
+            selectedLngLat={routeSel?.lngLat ?? null}
+            selectedLineId={routeSel?.type === 'transmission' ? Number(routeSel.props?.OBJECTID) || null : null}
+          />
+        </React.Suspense>
+      )}
       <SearchBar onSelect={() => {}} />
       {routing.backControl}
       <GroundTruthMapPanel layers={layers} setLayers={setLayers} filters={filters} setFilters={setFilters} />
