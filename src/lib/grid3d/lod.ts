@@ -4,3 +4,11 @@ export const GRID3D_DETAIL_MIN_ZOOM = 13;
 export function detailModelsActive(zoom: number, mode3d: boolean, realistic: boolean): boolean {
   return mode3d && realistic && zoom >= GRID3D_DETAIL_MIN_ZOOM;
 }
+
+/**
+ * Hide the draped HIFLD ribbons once a smoothed chord or a seated span is
+ * actually drawing. Zoom alone used to blank the grid while terrain was still loading.
+ */
+export function flatLinesHidden(mode3d: boolean, linesLive: boolean): boolean {
+  return mode3d && linesLive;
+}

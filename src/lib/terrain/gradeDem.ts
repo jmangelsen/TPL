@@ -6,6 +6,7 @@
 import * as maplibregl from 'maplibre-gl';
 import type { Map as MapLibreMap } from 'maplibre-gl';
 import { pointInRing, type LngLat } from '../seating';
+import { CORRIDOR_BLEND_MAX_M, CORRIDOR_SHOULDER_M, STREET_MAX_GRADE } from './roadGrade';
 
 /** Same ids as src/lib/terrain/dem.ts. Kept here so the two modules do not import each other. */
 const TERRAIN_SOURCE_ID = 'tpl-terrarium';
@@ -18,7 +19,20 @@ export type TerrainPad = {
   elevationM: number;
 };
 
+/** Grade-smoothed road bed. Elevations are true meters, not the exaggerated mesh. */
+export type TerrainCorridor = {
+  id: string;
+  samples: { lng: number; lat: number; z: number }[];
+  /** Half-width of the asphalt (plus sidewalk when one is drawn). */
+  halfWidthM: number;
+};
+
+const SPIKE_M = 22;
+const NODATA_LO = -500;
+const NODATA_HI = 9000;
+
 const groups = new globalThis.Map<string, TerrainPad[]>();
+const corridorGroups = new globalThis.Map<string, TerrainCorridor[]>();
 let revision = 0;
 let installed = false;
 const patchStats = { patched: 0, unchanged: 0, failed: 0 };
@@ -46,6 +60,21 @@ export function allTerrainPads(): TerrainPad[] {
   return out;
 }
 
+export function setTerrainCorridorGroup(name: string, corridors: TerrainCorridor[]): number {
+  const prev = corridorGroups.get(name) ?? [];
+  if (corridorsEqual(prev, corridors)) return revision;
+  if (!corridors.length) corridorGroups.delete(name);
+  else corridorGroups.set(name, corridors.slice().sort((a, b) => a.id.localeCompare(b.id)));
+  revision += 1;
+  return revision;
+}
+
+function allCorridors(): TerrainCorridor[] {
+  const out: TerrainCorridor[] = [];
+  for (const list of corridorGroups.values()) out.push(...list);
+  return out;
+}
+
 /** `https://…/{z}/{x}/{y}.png` served through the graded-DEM protocol. */
 export function gradedTerrainTiles(): string {
   return TERRAIN_TILES.replace(/^https:\/\//, 'tpldem://');
@@ -61,12 +90,13 @@ export function installGradedDemProtocol(): void {
     const original = await response.arrayBuffer();
     const tile = parseTile(httpsUrl);
     const pads = tile ? padsOnTile(tile.z, tile.x, tile.y) : [];
-    if (!tile || !pads.length) {
+    const corridors = tile ? corridorsOnTile(tile.z, tile.x, tile.y) : [];
+    if (!tile || (!pads.length && !corridors.length)) {
       patchStats.unchanged += 1;
       return { data: original };
     }
     try {
-      const patched = await patchTerrariumPng(original, tile.z, tile.x, tile.y, pads);
+      const patched = await patchTerrariumPng(original, tile.z, tile.x, tile.y, pads, corridors);
       if (patched) patchStats.patched += 1;
       else patchStats.unchanged += 1;
       return { data: patched ?? original };
@@ -116,10 +146,11 @@ export function patchTerrariumRgba(
   x: number,
   y: number,
   pads: TerrainPad[],
+  corridors: TerrainCorridor[] = [],
 ): number {
+  let changed = corridors.length ? paintCorridors(rgba, size, z, x, y, corridors) : 0;
   const hits = pads.filter((pad) => boundsHit(tileBounds(z, x, y), ringBounds(pad.ring)));
-  if (!hits.length) return 0;
-  let changed = 0;
+  if (!hits.length) return changed;
   for (let py = 0; py < size; py++) {
     for (let px = 0; px < size; px++) {
       const [lng, lat] = tileLngLat(z, x, y, px, py, size);
@@ -149,7 +180,14 @@ function encodeInto(rgba: Uint8Array | Uint8ClampedArray, offset: number, meters
   return true;
 }
 
-async function patchTerrariumPng(original: ArrayBuffer, z: number, x: number, y: number, pads: TerrainPad[]): Promise<ArrayBuffer | null> {
+async function patchTerrariumPng(
+  original: ArrayBuffer,
+  z: number,
+  x: number,
+  y: number,
+  pads: TerrainPad[],
+  corridors: TerrainCorridor[],
+): Promise<ArrayBuffer | null> {
   if (typeof createImageBitmap !== 'function' || typeof OffscreenCanvas === 'undefined') return null;
   const bitmap = await createImageBitmap(new Blob([original], { type: 'image/png' }), {
     colorSpaceConversion: 'none',
@@ -162,7 +200,7 @@ async function patchTerrariumPng(original: ArrayBuffer, z: number, x: number, y:
   if (!ctx) return null;
   ctx.drawImage(bitmap, 0, 0);
   const image = ctx.getImageData(0, 0, size, height);
-  const changed = patchTerrariumRgba(image.data, size, z, x, y, pads);
+  const changed = patchTerrariumRgba(image.data, size, z, x, y, pads, corridors);
   bitmap.close();
   if (!changed) return null;
   ctx.putImageData(image, 0, 0);
@@ -178,6 +216,11 @@ function parseTile(url: string): { z: number; x: number; y: number } | null {
 function padsOnTile(z: number, x: number, y: number): TerrainPad[] {
   const bounds = tileBounds(z, x, y);
   return allTerrainPads().filter((pad) => boundsHit(bounds, ringBounds(pad.ring)));
+}
+
+function corridorsOnTile(z: number, x: number, y: number): TerrainCorridor[] {
+  const bounds = tileBounds(z, x, y);
+  return allCorridors().filter((corridor) => boundsHit(bounds, corridorBounds(corridor)));
 }
 
 function tileBounds(z: number, x: number, y: number): [number, number, number, number] {
@@ -211,6 +254,219 @@ function ringBounds(ring: LngLat[]): [number, number, number, number] {
 
 function boundsHit(a: [number, number, number, number], b: [number, number, number, number]): boolean {
   return a[0] <= b[2] && a[2] >= b[0] && a[1] <= b[3] && a[3] >= b[1];
+}
+
+function corridorBounds(corridor: TerrainCorridor): [number, number, number, number] {
+  let west = Infinity;
+  let south = Infinity;
+  let east = -Infinity;
+  let north = -Infinity;
+  for (const sample of corridor.samples) {
+    west = Math.min(west, sample.lng);
+    east = Math.max(east, sample.lng);
+    south = Math.min(south, sample.lat);
+    north = Math.max(north, sample.lat);
+  }
+  const reach = corridor.halfWidthM + CORRIDOR_SHOULDER_M + CORRIDOR_BLEND_MAX_M + 24;
+  const latPad = reach / 110540;
+  const mid = ((south + north) / 2) * Math.PI / 180;
+  const lngPad = reach / (111320 * Math.cos(mid) || 1);
+  return [west - lngPad, south - latPad, east + lngPad, north + latPad];
+}
+
+function decodeAt(rgba: Uint8Array | Uint8ClampedArray, index: number): number {
+  const offset = index * 4;
+  return rgba[offset] * 256 + rgba[offset + 1] + rgba[offset + 2] / 256 - 32768;
+}
+
+function isNodata(z: number): boolean {
+  return z < NODATA_LO || z > NODATA_HI;
+}
+
+function lngLatToPixel(z: number, x: number, y: number, lng: number, lat: number, size: number): [number, number] {
+  const n = 2 ** z;
+  const px = (((lng + 180) / 360) * n - x) * size - 0.5;
+  const latRad = (lat * Math.PI) / 180;
+  const merc = Math.asinh(Math.tan(latRad));
+  const py = (((1 - merc / Math.PI) / 2) * n - y) * size - 0.5;
+  return [px, py];
+}
+
+function segHit(
+  lng: number,
+  lat: number,
+  aLng: number,
+  aLat: number,
+  bLng: number,
+  bLat: number,
+): { dist: number; t: number } {
+  const lat0 = (lat * Math.PI) / 180;
+  const mx = 111320 * Math.cos(lat0);
+  const my = 110540;
+  const ax = (aLng - lng) * mx;
+  const ay = (aLat - lat) * my;
+  const bx = (bLng - lng) * mx;
+  const by = (bLat - lat) * my;
+  const vx = bx - ax;
+  const vy = by - ay;
+  const len2 = vx * vx + vy * vy;
+  let t = 0;
+  if (len2 > 1e-6) t = Math.max(0, Math.min(1, -(ax * vx + ay * vy) / len2));
+  return { dist: Math.hypot(ax + t * vx, ay + t * vy), t };
+}
+
+function neighborMedian(elev: Float64Array, size: number, px: number, py: number): { median: number; spread: number } | null {
+  const values: number[] = [];
+  for (let dy = -1; dy <= 1; dy++) {
+    for (let dx = -1; dx <= 1; dx++) {
+      if (dx === 0 && dy === 0) continue;
+      const x = px + dx;
+      const y = py + dy;
+      if (x < 0 || y < 0 || x >= size || y >= size) continue;
+      const z = elev[y * size + x];
+      if (isNodata(z)) continue;
+      values.push(z);
+    }
+  }
+  if (values.length < 5) return null;
+  values.sort((a, b) => a - b);
+  const median = values.length % 2 === 1
+    ? values[(values.length - 1) / 2]
+    : (values[values.length / 2 - 1] + values[values.length / 2]) / 2;
+  return { median, spread: values[values.length - 1] - values[0] };
+}
+
+/**
+ * Isolated spikes and nodata near a road are replaced, then the bed is set to
+ * the grade-smoothed elevation and a short shoulder blends back to the DEM.
+ * Pads painted afterwards still win inside their rings.
+ */
+function paintCorridors(
+  rgba: Uint8Array | Uint8ClampedArray,
+  size: number,
+  z: number,
+  x: number,
+  y: number,
+  corridors: TerrainCorridor[],
+): number {
+  const count = size * size;
+  const elev = new Float64Array(count);
+  for (let i = 0; i < count; i++) elev[i] = decodeAt(rgba, i);
+  const bestDist = new Float64Array(count);
+  bestDist.fill(Number.POSITIVE_INFINITY);
+  const bestZ = new Float64Array(count);
+  const bestHalf = new Float64Array(count);
+
+  for (const corridor of corridors) {
+    const samples = corridor.samples;
+    if (samples.length < 2 || !(corridor.halfWidthM > 0)) continue;
+    const reach = corridor.halfWidthM + CORRIDOR_SHOULDER_M + CORRIDOR_BLEND_MAX_M + 12;
+    for (let s = 1; s < samples.length; s++) {
+      const a = samples[s - 1];
+      const b = samples[s];
+      const [ax, ay] = lngLatToPixel(z, x, y, a.lng, a.lat, size);
+      const [bx, by] = lngLatToPixel(z, x, y, b.lng, b.lat, size);
+      const lat = ((a.lat + b.lat) / 2) * Math.PI / 180;
+      const padPx = reach / (156543.03392 * Math.cos(lat) / 2 ** z) + 3;
+      const x0 = Math.max(0, Math.floor(Math.min(ax, bx) - padPx));
+      const x1 = Math.min(size - 1, Math.ceil(Math.max(ax, bx) + padPx));
+      const y0 = Math.max(0, Math.floor(Math.min(ay, by) - padPx));
+      const y1 = Math.min(size - 1, Math.ceil(Math.max(ay, by) + padPx));
+      for (let py = y0; py <= y1; py++) {
+        for (let px = x0; px <= x1; px++) {
+          const [lng, latPx] = tileLngLat(z, x, y, px, py, size);
+          const hit = segHit(lng, latPx, a.lng, a.lat, b.lng, b.lat);
+          if (hit.dist > reach) continue;
+          const i = py * size + px;
+          if (hit.dist < bestDist[i]) {
+            bestDist[i] = hit.dist;
+            bestZ[i] = a.z + (b.z - a.z) * hit.t;
+            bestHalf[i] = corridor.halfWidthM;
+          }
+        }
+      }
+    }
+  }
+
+  const repaired = elev.slice();
+  for (let py = 0; py < size; py++) {
+    for (let px = 0; px < size; px++) {
+      const i = py * size + px;
+      if (!Number.isFinite(bestDist[i])) continue;
+      const outer = bestHalf[i] + CORRIDOR_SHOULDER_M + CORRIDOR_BLEND_MAX_M + 12;
+      if (bestDist[i] > outer) continue;
+      const neigh = neighborMedian(elev, size, px, py);
+      if (!neigh) continue;
+      const here = elev[i];
+      if (isNodata(here) || (Math.abs(here - neigh.median) > SPIKE_M && neigh.spread < SPIKE_M)) {
+        repaired[i] = neigh.median;
+      }
+    }
+  }
+
+  // Outward from the bed, so each pixel can rise or fall only as fast as the street
+  // grade. A step in the DEM becomes a ramp instead of a wall at the curb.
+  const order: number[] = [];
+  for (let i = 0; i < count; i++) if (Number.isFinite(bestDist[i])) order.push(i);
+  order.sort((a, b) => bestDist[a] - bestDist[b]);
+  const solved = new Float64Array(count);
+  const solvedFlag = new Uint8Array(count);
+  let changed = 0;
+  for (const i of order) {
+    const bed = bestHalf[i] + CORRIDOR_SHOULDER_M;
+    const px = i % size;
+    const py = (i / size) | 0;
+    let elevZ = bestZ[i];
+    if (bestDist[i] > bed) {
+      const [, latPx] = tileLngLat(z, x, y, px, py, size);
+      const mpp = (156543.03392 * Math.cos((latPx * Math.PI) / 180) / 2 ** z) * (256 / size);
+      let lo = Number.NEGATIVE_INFINITY;
+      let hi = Number.POSITIVE_INFINITY;
+      let bounded = false;
+      for (let dy = -1; dy <= 1; dy++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          if (dx === 0 && dy === 0) continue;
+          const nx = px + dx;
+          const ny = py + dy;
+          if (nx < 0 || ny < 0 || nx >= size || ny >= size) continue;
+          const j = ny * size + nx;
+          if (!solvedFlag[j] || !(bestDist[j] < bestDist[i])) continue;
+          const limit = STREET_MAX_GRADE * Math.max(0.5, mpp * Math.hypot(dx, dy));
+          lo = Math.max(lo, solved[j] - limit);
+          hi = Math.min(hi, solved[j] + limit);
+          bounded = true;
+        }
+      }
+      const dem = repaired[i];
+      if (!bounded) {
+        const limit = STREET_MAX_GRADE * bestDist[i];
+        elevZ = Math.min(bestZ[i] + limit, Math.max(bestZ[i] - limit, dem));
+      } else if (lo <= hi) {
+        elevZ = Math.min(hi, Math.max(lo, dem));
+      } else {
+        elevZ = (lo + hi) / 2;
+      }
+    }
+    solved[i] = elevZ;
+    solvedFlag[i] = 1;
+    if (encodeInto(rgba, i * 4, elevZ)) changed += 1;
+  }
+  return changed;
+}
+
+function corridorsEqual(a: TerrainCorridor[], b: TerrainCorridor[]): boolean {
+  if (a.length !== b.length) return false;
+  const left = a.slice().sort((p, q) => p.id.localeCompare(q.id));
+  const right = b.slice().sort((p, q) => p.id.localeCompare(q.id));
+  for (let i = 0; i < left.length; i++) {
+    if (left[i].id !== right[i].id) return false;
+    if (Math.abs(left[i].halfWidthM - right[i].halfWidthM) > 0.25) return false;
+    if (left[i].samples.length !== right[i].samples.length) return false;
+    for (let s = 0; s < left[i].samples.length; s++) {
+      if (Math.abs(left[i].samples[s].z - right[i].samples[s].z) > 2.5) return false;
+    }
+  }
+  return true;
 }
 
 function padsEqual(a: TerrainPad[], b: TerrainPad[]): boolean {

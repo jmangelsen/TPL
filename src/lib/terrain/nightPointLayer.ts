@@ -4,6 +4,8 @@ import type { Map } from 'maplibre-gl';
 import { PbfReader } from 'pbf';
 import { DC3D_CAMPUSES } from '../../data/dc3d/campuses';
 import { toneFromUnit } from './blackMarble';
+import { sampleSeatingTerrain } from './drawnElevation';
+import { snapRoadEdge } from './roadSeat';
 import { syncHorizonMarble } from './night';
 import { setNightDeckLayers } from './nightBridge';
 import {
@@ -25,6 +27,12 @@ import {
   lngLatToTile,
   marbleBeyondLamps,
   distanceOpacity,
+  LAMP_HARD_CAP,
+  lampChunkSize,
+  chunkPairs,
+  limitLamps,
+  premultiplyLamp,
+  usableGround,
   type LampField,
   type LineBounds,
   type NightPoint,
@@ -66,6 +74,47 @@ let generation = 0;
 let needsSeat = false;
 let settledDigest = '';
 let seatTries = 0;
+let warnedZero = false;
+const lampListeners = new Set<() => void>();
+
+export type LampPhase = 'off' | 'building' | 'ready';
+export interface LampStatus { phase: LampPhase; count: number }
+
+let lampStatus: LampStatus = { phase: 'off', count: 0 };
+
+function setLampStatus(phase: LampPhase, count: number): void {
+  if (lampStatus.phase === phase && lampStatus.count === count) return;
+  lampStatus = { phase, count };
+  lampListeners.forEach((fn) => fn());
+}
+
+export function getLampStatus(): LampStatus {
+  return lampStatus;
+}
+
+export function subscribeLampStatus(fn: () => void): () => void {
+  lampListeners.add(fn);
+  return () => lampListeners.delete(fn);
+}
+
+/** Chip text: `0`, `building`, or a grouped count. */
+export function lampStatusText(status: LampStatus = getLampStatus()): string {
+  if (status.phase === 'building') return 'building';
+  return status.count.toLocaleString('en-US');
+}
+
+function elementLimit(map: Map): number | null {
+  const forced = (globalThis as { __tplMaxElements?: number }).__tplMaxElements;
+  if (typeof forced === 'number' && forced > 0) return forced;
+  try {
+    const gl = (map as Map & { painter?: { context?: { gl?: WebGLRenderingContext } } }).painter?.context?.gl;
+    if (!gl) return null;
+    const max = gl.getParameter(gl.MAX_ELEMENTS_VERTICES) as number;
+    return Number.isFinite(max) && max > 0 ? max : null;
+  } catch {
+    return null;
+  }
+}
 
 function featureKey(kind: string, coords: number[][]): string {
   const a = coords[0] ?? [0, 0];
@@ -442,85 +491,100 @@ function paintHorizon(map: Map, box: LineBounds, field: LampField, night: number
   }).catch(() => { /* the next rebuild paints again */ });
 }
 
-function seat(map: Map, points: NightPoint[], field: LampField): { out: Seated[]; missed: number } {
+function drawnAt(map: Map, lng: number, lat: number): number | null {
+  const drawn = sampleSeatingTerrain(map, lng, lat);
+  if (drawn != null && Number.isFinite(drawn)) return drawn;
+  try {
+    const queried = map.queryTerrainElevation([lng, lat]);
+    return queried != null && Number.isFinite(queried) ? queried : null;
+  } catch {
+    return null;
+  }
+}
+
+function seat(map: Map, points: NightPoint[], field: LampField): { out: Seated[]; missed: number; fallbacks: number } {
   const out: Seated[] = [];
   let missed = 0;
-  let anchor: number | null = null;
-  const anchorZ = (): number | null => {
-    if (anchor != null) return anchor;
-    const key = `${field.lng.toFixed(3)}|${field.lat.toFixed(3)}`;
-    const cached = elevations.get(key);
-    if (cached != null) {
-      anchor = cached;
-      return anchor;
-    }
-    try { anchor = map.queryTerrainElevation([field.lng, field.lat]); } catch { anchor = null; }
-    return anchor;
-  };
+  let fallbacks = 0;
+  const center = usableGround(drawnAt(map, field.lng, field.lat), null);
   for (const point of points) {
-    const dist = groundMeters(field.lng, field.lat, point.lng, point.lat);
+    const edge = snapRoadEdge(point.lng, point.lat, 18);
+    if (edge) {
+      const position: [number, number, number] = [edge.lng, edge.lat, edge.z + 2.5];
+      out.push({ position, color: point.halo, radius: point.haloPx });
+      out.push({ position, color: point.core, radius: point.corePx });
+      continue;
+    }
     const qx = Math.round(point.lng / 0.00045) * 0.00045;
     const qy = Math.round(point.lat / 0.00045) * 0.00045;
     const key = `${qx.toFixed(5)}|${qy.toFixed(5)}`;
     let z = elevations.get(key);
+    let fallback = false;
     if (z == null) {
-      let sampled: number | null = null;
-      try { sampled = map.queryTerrainElevation([qx, qy]); } catch { sampled = null; }
+      const raw = drawnAt(map, qx, qy);
+      const sampled = usableGround(raw, center);
       if (sampled == null) {
-        const far = dist > field.nearM ? anchorZ() : null;
-        if (far == null) {
-          missed += 1;
-          continue;
-        }
-        z = far;
-      } else {
-        z = sampled;
+        missed += 1;
+        continue;
+      }
+      fallback = raw == null || (Math.abs(raw) < 1 && center != null && center > 30);
+      z = sampled;
+      if (!fallback) {
         if (elevations.size > 20000) elevations.clear();
         elevations.set(key, z);
       }
     }
-    const position: [number, number, number] = [point.lng, point.lat, z + 2];
+    if (fallback) fallbacks += 1;
+    const position: [number, number, number] = [point.lng, point.lat, z + 2.5];
     out.push({ position, color: point.halo, radius: point.haloPx });
     out.push({ position, color: point.core, radius: point.corePx });
   }
-  return { out, missed };
+  return { out, missed, fallbacks };
 }
 
-function publish(data: Seated[]): void {
+const LAMP_BLEND = {
+  depthCompare: 'less-equal' as const,
+  depthWriteEnabled: false,
+  blend: true,
+  blendColorOperation: 'add' as const,
+  blendColorSrcFactor: 'one' as const,
+  blendColorDstFactor: 'one' as const,
+  blendAlphaOperation: 'add' as const,
+  blendAlphaSrcFactor: 'one' as const,
+  blendAlphaDstFactor: 'one' as const,
+};
+
+function publish(map: Map, data: Seated[], note: string): void {
+  const lamps = Math.round(data.length / 2);
   const first = data[0];
   const last = data[data.length - 1];
-  const next = `${data.length}|${first?.position[0] ?? 0}|${first?.position[2] ?? 0}|${last?.position[1] ?? 0}`;
+  const next = `${lamps}|${first?.position[2] ?? 0}|${last?.position[1] ?? 0}|${note}`;
+  (globalThis as { __tplNightLights?: number }).__tplNightLights = lamps;
+  setLampStatus(wasOn ? 'ready' : 'off', lamps);
   if (next === stamp) return;
   stamp = next;
-  (globalThis as { __tplNightLights?: number }).__tplNightLights = Math.round(data.length / 2);
-  if (data.length === 0) {
+  if (!data.length) {
     setNightDeckLayers([]);
     return;
   }
-  setNightDeckLayers([
-    new ScatterplotLayer<Seated>({
-      id: 'tpl-night-points',
-      data,
+  const chunks = chunkPairs(data, lampChunkSize(elementLimit(map)));
+  try {
+    setNightDeckLayers(chunks.map((rows, index) => new ScatterplotLayer<Seated>({
+      id: `tpl-night-points-${index}`,
+      data: rows,
       pickable: false,
       stroked: false,
       radiusUnits: 'pixels',
       radiusMinPixels: 0.8,
       getPosition: (d) => d.position,
-      getFillColor: (d) => d.color,
+      getFillColor: (d) => premultiplyLamp(d.color),
       getRadius: (d) => d.radius,
-      parameters: {
-        depthCompare: 'less-equal',
-        depthWriteEnabled: false,
-        blend: true,
-        blendColorOperation: 'add',
-        blendColorSrcFactor: 'src-alpha',
-        blendColorDstFactor: 'one',
-        blendAlphaOperation: 'add',
-        blendAlphaSrcFactor: 'one',
-        blendAlphaDstFactor: 'one',
-      },
-    }),
-  ]);
+      parameters: LAMP_BLEND,
+    })));
+  } catch (err) {
+    console.warn('[night] lamp layer failed', err);
+    setNightDeckLayers([]);
+  }
 }
 
 function scheduleRebuild(map: Map, delay: number): void {
@@ -559,39 +623,94 @@ function hookTileLoads(map: Map): void {
   });
 }
 
+function cachedRadiance(box: LineBounds): (lng: number, lat: number) => number {
+  const sample = z8((box.west + box.east) / 2, (box.south + box.north) / 2);
+  if (!lumaTiles.has(`${sample.x}/${sample.y}`)) return () => 0.55;
+  return (lng, lat) => {
+    const { x, y, u, v } = z8(lng, lat);
+    const tile = lumaTiles.get(`${x}/${y}`);
+    if (!tile) return 0.55;
+    const px = Math.min(tile.width - 1, Math.max(0, Math.floor(u * tile.width)));
+    const py = Math.min(tile.height - 1, Math.max(0, Math.floor(v * tile.height)));
+    return tile.unit[py * tile.width + px];
+  };
+}
+
+function emit(map: Map, zoom: number, box: LineBounds, field: LampField, loaded: Set<string>, radiance: (lng: number, lat: number) => number, note: string): { lamps: number; missed: number; fallbacks: number } {
+  const gathered = visiblePoints(zoom, box, field, loaded, radiance);
+  const limited = limitLamps(gathered, field, LAMP_HARD_CAP);
+  if (limited.length < gathered.length && (note === 'toggle' || note === 'quick')) {
+    console.warn(`[night] lamps capped at ${LAMP_HARD_CAP.toLocaleString('en-US')} of ${gathered.length.toLocaleString('en-US')}`);
+  }
+  const seated = seat(map, limited, field);
+  publish(map, seated.out, note);
+  const lamps = Math.round(seated.out.length / 2);
+  if (!lamps && (note === 'toggle' || note === 'quick')) {
+    console.warn('[night] lamps: 0', {
+      zoom: Number(zoom.toFixed(2)),
+      features: featurePoints.size,
+      gathered: gathered.length,
+      missed: seated.missed,
+      loadedTiles: loaded.size,
+    });
+  } else if (lamps && seated.fallbacks > lamps * 0.5 && note === 'toggle') {
+    console.warn('[night] lamps using camera elevation', { lamps, fallbacks: seated.fallbacks });
+  }
+  return { lamps, missed: seated.missed, fallbacks: seated.fallbacks };
+}
+
 async function rebuild(map: Map): Promise<void> {
   const token = ++generation;
   if (!wasOn) return;
   const zoom = map.getZoom();
   const { field, box } = lampView(map);
   const digest = `${zoom.toFixed(1)}|${map.getPitch().toFixed(0)}|${field.outerM.toFixed(0)}|${box.west.toFixed(2)}|${box.south.toFixed(2)}`;
-  ingest(map, zoom);
-  const loaded = loadedRoadTiles(map);
-  await loadHorizonRoads(map, box, zoom, loaded);
-  if (token !== generation || !wasOn) return;
-  const ready = `${digest}|${featurePoints.size}|${loaded.size}`;
-  if (ready === settledDigest && !needsSeat) return;
-  const radiance = await radianceFor(box);
-  if (token !== generation || !wasOn) return;
-  const points = visiblePoints(zoom, box, field, loaded, radiance);
-  if (token !== generation || !wasOn) return;
-  const seated = seat(map, points, field);
-  paintHorizon(map, box, field, 1);
-  if (token !== generation || !wasOn) return;
-  publish(seated.out);
-  const missing = points.length === 0 || seated.missed > Math.max(8, points.length * 0.45);
-  if (!missing) {
-    seatTries = 0;
-    needsSeat = false;
-    settledDigest = ready;
-    return;
+  try {
+    ingest(map, zoom);
+    const loaded = loadedRoadTiles(map);
+    // Paint from tiles already on the map before any network fetch, so N shows lamps within a frame.
+    const quick = emit(map, zoom, box, field, loaded, cachedRadiance(box), 'quick');
+    paintHorizon(map, box, field, 1);
+    if (quick.lamps > 0 && quick.missed < Math.max(8, quick.lamps * 0.45) && quick.fallbacks < quick.lamps * 0.5) {
+      seatTries = 0;
+      needsSeat = false;
+    } else {
+      seatTries += 1;
+      needsSeat = seatTries < 12 || quick.lamps === 0;
+      if (quick.lamps === 0 && seatTries < 12) scheduleRebuild(map, 280);
+    }
+    await loadHorizonRoads(map, box, zoom, loaded);
+    if (token !== generation || !wasOn) return;
+    const ready = `${digest}|${featurePoints.size}|${loaded.size}`;
+    const radiance = await radianceFor(box);
+    if (token !== generation || !wasOn) return;
+    const full = emit(map, zoom, box, field, loadedRoadTiles(map), radiance, ready);
+    paintHorizon(map, box, field, 1);
+    if (full.lamps > 0 && full.missed < Math.max(8, full.lamps * 0.45)) {
+      seatTries = 0;
+      needsSeat = full.fallbacks > full.lamps * 0.5;
+      settledDigest = ready;
+      warnedZero = false;
+      return;
+    }
+    settledDigest = '';
+    needsSeat = true;
+    if (full.lamps === 0 && !warnedZero) warnedZero = true;
+  } catch (err) {
+    console.warn('[night] lamp rebuild failed', err);
+    setLampStatus('ready', 0);
   }
-  seatTries += 1;
-  needsSeat = seatTries < 6;
-  settledDigest = '';
 }
 
-/** Rebuild on idle. A pan keeps the previous points until the camera settles. */
+/** Drop cached ground heights and seat lamps on the latest road edges. */
+export function reseatLamps(map: Map): void {
+  elevations.clear();
+  stamp = '';
+  if (!wasOn) return;
+  scheduleRebuild(map, 30);
+}
+
+/** Rebuild immediately when night turns on, then again when the camera settles. */
 export function syncNightPoints(map: Map, night: number, cityLights: boolean): void {
   const zoom = map.getZoom();
   const on = pointLightsOn(zoom, night, cityLights);
@@ -605,8 +724,10 @@ export function syncNightPoints(map: Map, night: number, cityLights: boolean): v
       needsSeat = false;
       settledDigest = '';
       seatTries = 0;
+      warnedZero = false;
       (globalThis as { __tplNightLights?: number }).__tplNightLights = 0;
       setNightDeckLayers([]);
+      setLampStatus('off', 0);
       syncHorizonMarble(map, null);
     }
     return;
@@ -616,6 +737,18 @@ export function syncNightPoints(map: Map, night: number, cityLights: boolean): v
   wasOn = true;
   needsSeat = true;
   settledDigest = '';
-  seatTries = 0;
-  scheduleRebuild(map, first ? 0 : 180);
+  if (first) {
+    seatTries = 0;
+    warnedZero = false;
+    setLampStatus('building', 0);
+    console.warn('[night] lamps: building');
+    try {
+      const view = lampView(map);
+      ingest(map, zoom);
+      emit(map, zoom, view.box, view.field, loadedRoadTiles(map), cachedRadiance(view.box), 'toggle');
+    } catch (err) {
+      console.warn('[night] lamp rebuild failed', err);
+    }
+  }
+  scheduleRebuild(map, first ? 40 : 180);
 }

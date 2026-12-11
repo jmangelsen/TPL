@@ -8,6 +8,7 @@
 import { offsetMeters, haversineM, type LngLat } from './geo';
 import { parseOsmHeightM } from './towerHeight';
 import { pointInRing, squareFootprint } from '../seating';
+import { intersectionAreaM2 } from '../clash/geometry';
 
 export type StructureRole = 'stack' | 'cooling' | 'boiler' | 'coal' | 'switch' | 'tank' | 'hall';
 
@@ -75,7 +76,7 @@ export function roleOf(tags: Record<string, string>): StructureRole | null {
 
 export function structuresForPlant(plant: PlantSite, hits: FootprintHit[]): SiteStructure[] {
   const outer = plant.rings.find((ring) => ring.length >= 4) || plant.rings[0];
-  if (!outer || outer.length < 4) return syntheticKit(plant, new Set());
+  if (!outer || outer.length < 4) return syntheticKit(plant, new Set(), []);
   const inside = hits.filter((hit) => pointInRing(hit.lng, hit.lat, outer));
   const parsed: SiteStructure[] = [];
   for (const hit of inside) {
@@ -89,7 +90,7 @@ export function structuresForPlant(plant: PlantSite, hits: FootprintHit[]): Site
   }
   const kept = capStructures(parsed);
   const have = new Set(kept.map((row) => row.role));
-  return [...kept, ...syntheticKit(plant, have)];
+  return [...kept, ...syntheticKit(plant, have, kept)];
 }
 
 function capStructures(rows: SiteStructure[]): SiteStructure[] {
@@ -108,7 +109,19 @@ function capStructures(rows: SiteStructure[]): SiteStructure[] {
   ];
 }
 
-function syntheticKit(plant: PlantSite, have: Set<StructureRole>): SiteStructure[] {
+/** The pad the renderer will grade. Wide OSM rings become the 48 m square. */
+export function structurePadRing(row: { lng: number; lat: number; widthM: number; depthM: number; ring: LngLat[] }): LngLat[] {
+  const wide = Math.max(row.widthM, row.depthM);
+  return wide > 72 ? squareFootprint(row.lng, row.lat, 48) : row.ring;
+}
+
+/** True when the rendered pads overlap enough for the clash checker to flag them. */
+function overlaps(existing: SiteStructure[], row: { lng: number; lat: number; widthM: number; depthM: number; ring: LngLat[] }): boolean {
+  const pad = structurePadRing(row);
+  return existing.some((other) => intersectionAreaM2(structurePadRing(other), pad) > 40);
+}
+
+function syntheticKit(plant: PlantSite, have: Set<StructureRole>, existing: SiteStructure[]): SiteStructure[] {
   const tech = plant.tech;
   const wantsStacks = tech === 'Coal' || tech === 'Nuclear' || tech === 'Natural Gas' || tech === 'Oil' || tech === 'Biomass';
   const wantsCooling = tech === 'Coal' || tech === 'Nuclear';
@@ -120,22 +133,34 @@ function syntheticKit(plant: PlantSite, have: Set<StructureRole>): SiteStructure
   const out: SiteStructure[] = [];
   const place = (role: StructureRole, east: number, north: number, width: number, depth: number, height: number) => {
     if (have.has(role)) return;
-    const at = offsetMeters(plant.centroid[0], plant.centroid[1], east, north);
-    if (outer && !pointInRing(at[0], at[1], outer)) return;
-    const ring = rectRing(at[0], at[1], width, depth, 0);
-    out.push({
-      id: `${plant.id}-${role}`,
-      plantId: plant.id,
-      role,
-      ring,
-      lng: at[0],
-      lat: at[1],
-      widthM: width,
-      depthM: depth,
-      heightM: height,
-      headingDeg: 90,
-    });
-    have.add(role);
+    const tries: [number, number][] = [
+      [east, north],
+      [east + 80, north],
+      [east - 80, north],
+      [east, north + 80],
+      [east, north - 80],
+    ];
+    for (const [e, n] of tries) {
+      const at = offsetMeters(plant.centroid[0], plant.centroid[1], e, n);
+      if (outer && !pointInRing(at[0], at[1], outer)) continue;
+      const ring = rectRing(at[0], at[1], width, depth, 0);
+      const row: SiteStructure = {
+        id: `${plant.id}-${role}`,
+        plantId: plant.id,
+        role,
+        ring,
+        lng: at[0],
+        lat: at[1],
+        widthM: width,
+        depthM: depth,
+        heightM: height,
+        headingDeg: 90,
+      };
+      if (overlaps([...existing, ...out], row)) continue;
+      out.push(row);
+      have.add(role);
+      return;
+    }
   };
   place('boiler', 0, 10, 78, 36, 40);
   place('stack', -18, 42, 14, 14, 165);
@@ -145,13 +170,17 @@ function syntheticKit(plant: PlantSite, have: Set<StructureRole>): SiteStructure
   place('switch', 0, -70, 60, 36, 14);
   // A second stack when the first placement landed and the role is now taken.
   if (wantsStacks && out.filter((row) => row.role === 'stack').length === 1) {
-    const at = offsetMeters(plant.centroid[0], plant.centroid[1], 18, 42);
-    if (!outer || pointInRing(at[0], at[1], outer)) {
+    const primary = out.find((row) => row.role === 'stack');
+    const preferred = offsetMeters(plant.centroid[0], plant.centroid[1], 18, 42);
+    const alternate = offsetMeters(plant.centroid[0], plant.centroid[1], 42, 78);
+    const at = primary && haversineM([primary.lng, primary.lat], preferred) <= 20 ? alternate : preferred;
+    const ring = rectRing(at[0], at[1], 12, 12, 0);
+    if ((!outer || pointInRing(at[0], at[1], outer)) && !overlaps([...existing, ...out], { lng: at[0], lat: at[1], widthM: 12, depthM: 12, ring })) {
       out.push({
         id: `${plant.id}-stack-b`,
         plantId: plant.id,
         role: 'stack',
-        ring: rectRing(at[0], at[1], 12, 12, 0),
+        ring,
         lng: at[0],
         lat: at[1],
         widthM: 12,

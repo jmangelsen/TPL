@@ -4,8 +4,10 @@ import { offsetMeters } from './geo';
 import { uncoveredLines } from './lineMask';
 import { panelMesh, panelsInRing } from './solarPanels';
 import { conductorPixels } from './deckLayers';
+import { flatLinesHidden } from './lod';
 import { conductorRgba, voltageRgba } from './styleAdapter';
-import { measureRing, roleOf, structuresForPlant, type FootprintHit } from './structures';
+import { measureRing, roleOf, structurePadRing, structuresForPlant, type FootprintHit } from './structures';
+import { intersectionAreaM2 } from '../clash/geometry';
 import type { LngLat } from './geo';
 
 function ringAround(lng: number, lat: number, eastM: number, northM: number): LngLat[] {
@@ -46,6 +48,27 @@ test('a coal plant without footprints still gets a typed kit inside the ring', (
     assert.ok(row.lng > ring[0][0] && row.lng < ring[1][0]);
     assert.ok(row.lat < ring[0][1] && row.lat > ring[2][1]);
   }
+});
+
+test('a second stack does not sit on the fallback stack', () => {
+  const centroid: LngLat = [-104.578, 38.2094];
+  const east = offsetMeters(centroid[0], centroid[1], 80, 0);
+  const ring = ringAround(east[0], east[1], 70, 120);
+  const rows = structuresForPlant({
+    id: 'narrow',
+    tech: 'Coal',
+    centroid,
+    rings: [ring],
+    widthM: 200,
+    depthM: 240,
+  }, []);
+  const stacks = rows.filter((row) => row.role === 'stack');
+  assert.equal(stacks.length, 2);
+  const apart = Math.hypot(
+    (stacks[0].lng - stacks[1].lng) * 111320 * Math.cos((centroid[1] * Math.PI) / 180),
+    (stacks[0].lat - stacks[1].lat) * 110540,
+  );
+  assert.ok(apart > 20, String(apart));
 });
 
 test('an industrial building inside the plant is kept and a generator is dropped', () => {
@@ -126,6 +149,42 @@ test('conductor pixels stay thin and shrink as the camera pulls back', () => {
   assert.ok(close >= 2 && close <= 5);
   assert.ok(far < close);
   assert.ok(far >= 1.15 && far <= 2);
+});
+
+test('flat lines stay up until a smoothed chord or seated span is drawing', () => {
+  assert.equal(flatLinesHidden(true, false), false);
+  assert.equal(flatLinesHidden(true, true), true);
+  assert.equal(flatLinesHidden(false, true), false);
+});
+
+test('a synthetic kit piece does not land on an existing structure pad', () => {
+  const centroid: LngLat = [-104.88, 40.09];
+  const ring = ringAround(centroid[0], centroid[1], 400, 400);
+  const coolingAt = offsetMeters(centroid[0], centroid[1], 70, -10);
+  const subRing = ringAround(coolingAt[0], coolingAt[1], 36, 32);
+  const hits: FootprintHit[] = [{
+    id: 'sub',
+    tags: { power: 'substation' },
+    ring: subRing,
+    lng: coolingAt[0],
+    lat: coolingAt[1],
+  }];
+  const rows = structuresForPlant({
+    id: 'plant',
+    tech: 'Coal',
+    centroid,
+    rings: [ring],
+    widthM: 800,
+    depthM: 800,
+  }, hits);
+  const sub = rows.find((row) => row.id.endsWith('sub'));
+  assert.ok(sub);
+  const subPad = structurePadRing(sub);
+  for (const row of rows) {
+    if (row === sub) continue;
+    const area = intersectionAreaM2(subPad, structurePadRing(row));
+    assert.ok(area <= 40, `${row.role} overlaps the substation by ${area}`);
+  }
 });
 
 test('realistic conductors are dark metal with only a faint voltage tint', () => {

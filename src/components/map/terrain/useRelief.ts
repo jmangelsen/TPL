@@ -18,6 +18,7 @@ import {
 // GRID3D HOOK — realistic towers, wires, and plant models (src/components/map/grid3d).
 import { getGrid3dDeckLayers, subscribeGrid3dDeckLayers } from '../grid3d/bridge';
 import { getDc3dDeckLayers, subscribeDc3dDeckLayers } from '../dc3d/bridge';
+import { getCityDeckLayers, subscribeCityDeckLayers } from '../../../lib/terrain/cityBridge';
 import { getNightDeckLayers, subscribeNightDeckLayers } from '../../../lib/terrain/nightBridge';
 
 type MapRef = RefObject<Map | null>;
@@ -138,11 +139,15 @@ export function usePlantColumns(
       if (deckRef.current) return deckRef.current;
       try {
         shimDeckTransform(map);
+        const layers = map.getStyle()?.layers ?? [];
+        const beforeId = ['highway_name_other', 'highway_name_motorway', 'place_suburb', 'place_city']
+          .find((id) => layers.some((layer) => layer.id === id));
         const overlay = new MapboxOverlay({
           interleaved: true,
           layers: [],
+          beforeId,
           useDevicePixels: Math.min(2, window.devicePixelRatio || 1),
-        });
+        } as ConstructorParameters<typeof MapboxOverlay>[0]);
         map.addControl(overlay as unknown as IControl);
         deckRef.current = overlay;
         return overlay;
@@ -215,7 +220,7 @@ export function usePlantColumns(
           seatVersion += 1;
           // Terrain tiles are still loading. Keep the previous columns rather than planting them at sea level.
           if (missed >= data.length * 0.45) {
-            if (seatVersion === 1) paint([...getNightDeckLayers(), ...getGrid3dDeckLayers(), ...getDc3dDeckLayers()]);
+            if (seatVersion === 1) paint([...getCityDeckLayers(), ...getNightDeckLayers(), ...getGrid3dDeckLayers(), ...getDc3dDeckLayers()]);
             return;
           }
           seatKey = key;
@@ -226,7 +231,7 @@ export function usePlantColumns(
       const columns = columnsRef.current && data.length
         ? [plantColumnLayer(data, columnElevationScale(zoom, lat), seatVersion)]
         : [];
-      paint([...getNightDeckLayers(), ...columns, ...getGrid3dDeckLayers(), ...getDc3dDeckLayers()]);
+      paint([...getCityDeckLayers(), ...getNightDeckLayers(), ...columns, ...getGrid3dDeckLayers(), ...getDc3dDeckLayers()]);
     };
 
     const onMove = () => {
@@ -248,6 +253,7 @@ export function usePlantColumns(
     const unsubGrid = subscribeGrid3dDeckLayers(() => push(false));
     const unsubDc = subscribeDc3dDeckLayers(() => push(false));
     const unsubNight = subscribeNightDeckLayers(() => push(false));
+    const unsubCity = subscribeCityDeckLayers(() => push(false));
     const unsubLight = subscribeLighting(() => {
       lightKey = '';
       push(false);
@@ -271,6 +277,7 @@ export function usePlantColumns(
       unsubGrid();
       unsubDc();
       unsubNight();
+      unsubCity();
       unsubLight();
       if (raf) window.cancelAnimationFrame(raf);
       map.off('move', onMove);

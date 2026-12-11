@@ -39,6 +39,8 @@ import {
   type NightPoint,
 } from './nightPoints.ts';
 import { duskFactor, effectiveDate, nightFactor, sunPose } from './sun.ts';
+import './cityStyle.test.ts';
+import './roadGrade.test.ts';
 
 function assert(cond: boolean, msg: string): void {
   if (!cond) throw new Error(msg);

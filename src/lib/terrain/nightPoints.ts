@@ -423,6 +423,75 @@ export function siteLight(
 }
 
 /** Keep the highest-priority lights when a tile is full. */
+/** Hard ceiling for one frame. Far lamps are thinned before the nearest ones are dropped. */
+export const LAMP_HARD_CAP = 120_000;
+/** Largest lamp count in one deck.gl layer. Two sprites each, kept under a 16-bit element budget. */
+export const LAMP_CHUNK_MAX = 8_000;
+
+/**
+ * How many lamps one layer may carry. `maxElements` is the device's
+ * MAX_ELEMENTS_VERTICES; a low WebGL limit forces smaller chunks.
+ */
+export function lampChunkSize(maxElements: number | null | undefined): number {
+  const limit = maxElements && maxElements > 0 ? maxElements : 65_535;
+  return Math.max(512, Math.min(LAMP_CHUNK_MAX, Math.floor(limit / 8)));
+}
+
+/** Split seated sprites, which are stored in halo/core pairs, into layer-sized chunks. */
+export function chunkPairs<T>(rows: T[], pairsPerChunk: number): T[][] {
+  const size = Math.max(1, pairsPerChunk) * 2;
+  const out: T[][] = [];
+  for (let i = 0; i < rows.length; i += size) out.push(rows.slice(i, i + size));
+  return out;
+}
+
+/**
+ * Premultiply for additive ONE/ONE blending. Interleaved MapLibre framebuffers
+ * on ANGLE/D3D11 composite premultiplied color; src-alpha into that buffer drops the light.
+ */
+export function premultiplyLamp(color: [number, number, number, number]): [number, number, number, number] {
+  const a = Math.max(0, Math.min(255, color[3])) / 255;
+  return [
+    Math.round(color[0] * a),
+    Math.round(color[1] * a),
+    Math.round(color[2] * a),
+    Math.round(Math.max(0, Math.min(255, color[3]))),
+  ];
+}
+
+/**
+ * A terrain query that returns 0 is the "no DEM yet" fallback, which plants a lamp
+ * at sea level. Under a real depth buffer that lamp is hidden. Use the drawn
+ * elevation at the camera instead.
+ */
+export function usableGround(sampled: number | null, centerDrawn: number | null): number | null {
+  if (sampled == null || !Number.isFinite(sampled)) return centerDrawn;
+  if (Math.abs(sampled) < 1 && centerDrawn != null && centerDrawn > 30) return centerDrawn;
+  return sampled;
+}
+
+/**
+ * Keep about 120k lamps. The nearest stay dense; the rest of the field is
+ * strided so the horizon thins instead of ending in a disk.
+ */
+export function limitLamps(points: NightPoint[], origin: { lng: number; lat: number }, cap = LAMP_HARD_CAP): NightPoint[] {
+  if (points.length <= cap) return points;
+  const scored = points.map((point) => ({
+    point,
+    dist: groundMeters(origin.lng, origin.lat, point.lng, point.lat),
+  }));
+  scored.sort((a, b) => a.dist - b.dist || a.point.priority - b.point.priority);
+  const nearCount = Math.min(scored.length, Math.floor(cap * 0.82));
+  const near = scored.slice(0, nearCount).map((row) => row.point);
+  const far = scored.slice(nearCount);
+  const budget = cap - near.length;
+  if (budget <= 0 || !far.length) return near.slice(0, cap);
+  const step = Math.max(1, Math.ceil(far.length / budget));
+  const picked: NightPoint[] = [];
+  for (let i = 0; i < far.length && picked.length < budget; i += step) picked.push(far[i].point);
+  return near.concat(picked);
+}
+
 export function capByTile(points: NightPoint[], cap = LIGHTS_PER_TILE): NightPoint[] {
   const sorted = points.slice().sort((a, b) => a.priority - b.priority || a.lng - b.lng);
   const counts = new globalThis.Map<string, number>();

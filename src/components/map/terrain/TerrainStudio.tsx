@@ -24,6 +24,7 @@ import {
 import { contourGeoJSON } from '../../../lib/terrain/contours';
 import { shadePixels } from '../../../lib/terrain/shade';
 import { cachedTrueElevation } from '../../../lib/terrain/sampleCache';
+import { getLampStatus, lampStatusText, subscribeLampStatus } from '../../../lib/terrain/nightPointLayer';
 import { DEFAULT_EXAGGERATION, MAX_EXAGGERATION, MIN_EXAGGERATION, setCloseInExaggeration, syncBuildings, syncMeshExaggeration } from '../../../lib/terrain/mode3d';
 import { cameraSun, getLighting, setLighting, subscribeLighting } from '../../../lib/terrain/lighting';
 import { orbitBy, resetOrbit, setTerrainDrawing, zoomBy } from '../../../lib/terrain/navigate';
@@ -207,6 +208,7 @@ export default function TerrainStudio({
   onBasemap?: (mode: BasemapMode) => void;
 }) {
   const [exaggeration, setExaggeration] = useState(DEFAULT_EXAGGERATION);
+  const [meshTick, setMeshTick] = useState(0);
   const [meshEx, setMeshEx] = useState(DEFAULT_EXAGGERATION);
   const [terrainStatus, setTerrainStatus] = useState<'loading' | 'on' | 'failed'>('loading');
   const [intervalFt, setIntervalFt] = useState(50);
@@ -217,6 +219,7 @@ export default function TerrainStudio({
   const [buildingsOn, setBuildingsOn] = useState(true);
   const [localBasemap, setLocalBasemap] = useState<BasemapMode>(basemap ?? 'map');
   const light = useSyncExternalStore(subscribeLighting, getLighting, getLighting);
+  const lamps = useSyncExternalStore(subscribeLampStatus, getLampStatus, getLampStatus);
   const [shade, setShade] = useState<Shade>('slope');
   const [tool, setTool] = useState<Tool>('none');
   const [points, setPoints] = useState<[number, number][]>([]);
@@ -240,14 +243,41 @@ export default function TerrainStudio({
 
   useEffect(() => {
     const map = mapRef.current;
-    if (!map || !active) return;
-    ensureTerrainSource(map);
-    setCloseInExaggeration(map, exaggeration);
-    setMeshEx(syncMeshExaggeration(map));
-    const onZoom = () => setMeshEx(map.getTerrain()?.exaggeration || syncMeshExaggeration(map));
+    if (!map || !active) {
+      const timer = window.setTimeout(() => setMeshTick((n) => n + 1), 400);
+      return () => window.clearTimeout(timer);
+    }
+    const applyMesh = () => {
+      try {
+        if (!ensureTerrainSource(map)) {
+          if (map.getTerrain()) setTerrainStatus('on');
+          return !!map.getTerrain();
+        }
+        setCloseInExaggeration(map, exaggeration);
+        setMeshEx(syncMeshExaggeration(map, true));
+        if (map.getTerrain()) setTerrainStatus('on');
+        return !!map.getTerrain();
+      } catch (err) {
+        console.warn('[terrain] studio mesh', err);
+        return false;
+      }
+    };
+    if (!applyMesh()) {
+      const retry = () => setMeshTick((n) => n + 1);
+      map.once('style.load', retry);
+      const timer = window.setTimeout(retry, 300);
+      return () => {
+        map.off('style.load', retry);
+        window.clearTimeout(timer);
+      };
+    }
+    const onZoom = () => {
+      try { setMeshEx(map.getTerrain()?.exaggeration || syncMeshExaggeration(map)); }
+      catch { /* style settling */ }
+    };
     map.on('zoom', onZoom);
     return () => { map.off('zoom', onZoom); };
-  }, [mapRef, active, exaggeration]);
+  }, [mapRef, active, exaggeration, meshTick]);
 
   useEffect(() => {
     const map = mapRef.current;
@@ -266,15 +296,20 @@ export default function TerrainStudio({
         if (!host.__tplTerrainError) setTerrainStatus('on');
       }
     };
+    const mark = () => {
+      if (host.__tplTerrainError) setTerrainStatus('failed');
+      else if (map.getSource(TERRAIN_SOURCE_ID) && map.getTerrain()) setTerrainStatus('on');
+    };
     map.on('error', onError);
     map.on('data', onData);
-    if (host.__tplTerrainError) setTerrainStatus('failed');
-    else if (map.getTerrain()) setTerrainStatus('on');
+    map.on('idle', mark);
+    mark();
     return () => {
       map.off('error', onError);
       map.off('data', onData);
+      map.off('idle', mark);
     };
-  }, [mapRef, active]);
+  }, [mapRef, active, meshTick]);
 
   useEffect(() => {
     const map = mapRef.current;
@@ -642,6 +677,7 @@ export default function TerrainStudio({
           )}
           {tab === 'lighting' && (
             <>
+              <p className="tpl-lamp-status" role="status" aria-live="polite">Lamps: {lampStatusText(lamps)}</p>
               <div className="tpl-terrain-row" role="group" aria-label="Time of day">
                 {(['day', 'dusk', 'night'] as const).map((preset) => (
                   <button key={preset} type="button" aria-pressed={light.preset === preset} onClick={() => setLighting({ preset })}>
@@ -670,7 +706,7 @@ export default function TerrainStudio({
                 <input type="checkbox" checked={light.shadows} onChange={(e) => setLighting({ shadows: e.target.checked })} />
                 Shadows
               </label>
-              <p className="tpl-terrain-hint">The map opens in Day. Dusk, Night, and the hour slider are opt-in; Now follows the clock. At night, zoomed-out views add a faint additive Black Marble glow that gives way to street lamps by zoom 10. The lamps cover the pitched view and thin out across the far tile ring, and the glow comes back past them. Street level adds windows.</p>
+              <p className="tpl-terrain-hint">The map opens in Day. Dusk, Night, and the hour slider are opt-in; Now follows the clock. At night, zoomed-out views add a faint additive Black Marble glow that gives way to street lamps by zoom 10. The lamps cover the pitched view and thin out across the far tile ring, and the glow comes back past them. From zoom 14 the streets are real-width asphalt, sidewalks join at zoom 16, and buildings are plain masses seated on the terrain.</p>
             </>
           )}
           {tab === 'layers' && (

@@ -9,6 +9,12 @@ export const TERRAIN_TILES =
 
 export const TERRAIN_MAX_ZOOM = 15;
 
+/** DEM tiles stop at z15. A camera at z17 must still query the z15 mesh. */
+export function terrainQueryZoom(zoom: number): number {
+  if (!Number.isFinite(zoom)) return TERRAIN_MAX_ZOOM;
+  return Math.min(TERRAIN_MAX_ZOOM, Math.max(0, zoom));
+}
+
 /**
  * Compact form of the credit block required by
  * https://github.com/tilezen/joerd/blob/master/docs/attribution.md
@@ -22,20 +28,39 @@ export const TERRAIN_ATTRIBUTION =
   'EU-DEM / Copernicus. ETOPO1 / NOAA. Mexico INEGI. ' +
   'New Zealand Crown copyright. Norway © Kartverket. UK © Environment Agency.';
 
-export function ensureTerrainSource(map: Map): void {
+/**
+ * Add the shared Terrarium DEM. Returns false when the stylesheet has not
+ * finished parsing yet (`addSource` throws "Style is not done loading").
+ *
+ * Do not gate this on `map.isStyleLoaded()`. That flag stays false while any
+ * source still has a tile in flight, including power-line tiles that never
+ * finish, so a gate there leaves the mesh off for the whole session.
+ */
+export function ensureTerrainSource(map: Map): boolean {
   installGradedDemProtocol();
-  if (map.getSource(TERRAIN_SOURCE_ID)) return;
-  map.addSource(TERRAIN_SOURCE_ID, {
-    type: 'raster-dem',
-    tiles: [gradedTerrainTiles()],
-    encoding: 'terrarium',
-    tileSize: 256,
-    // Tiles exist from z0. The mesh still samples a coarser LOD than the visual zoom
-    // (MapLibre builds the skirt from a lower zoom), so regional relief needs extra exaggeration.
-    minzoom: 0,
-    maxzoom: TERRAIN_MAX_ZOOM,
-    attribution: TERRAIN_ATTRIBUTION,
-  });
+  try {
+    if (map.getSource(TERRAIN_SOURCE_ID)) return true;
+  } catch {
+    return false;
+  }
+  try {
+    map.addSource(TERRAIN_SOURCE_ID, {
+      type: 'raster-dem',
+      tiles: [gradedTerrainTiles()],
+      encoding: 'terrarium',
+      tileSize: 256,
+      // Tiles exist from z0. The mesh still samples a coarser LOD than the visual zoom
+      // (MapLibre builds the skirt from a lower zoom), so regional relief needs extra exaggeration.
+      minzoom: 0,
+      maxzoom: TERRAIN_MAX_ZOOM,
+      attribution: TERRAIN_ATTRIBUTION,
+    });
+    return true;
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    if (!/not done loading/i.test(message)) console.warn('[terrain] source skipped', err);
+    return false;
+  }
 }
 
 /**
