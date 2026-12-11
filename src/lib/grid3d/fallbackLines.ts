@@ -8,8 +8,8 @@ import { PathLayer } from '@deck.gl/layers';
 import type { LngLat } from './geo';
 import { smoothedFallback, type HifldPart } from './smoothLine';
 import { voltageRgba } from './styleAdapter';
+import { getLighting } from '../terrain/lighting';
 
-const GLOW_ID = 'tpl-grid3d-hifld-glow';
 const CORE_ID = 'tpl-grid3d-hifld';
 
 export type HifldPath = { path: [number, number, number][]; voltageKv: number | null };
@@ -25,21 +25,9 @@ export function hifldFallbackPaths(
 
 export function hifldFallbackLayers(lines: HifldPath[]): Layer[] {
   if (!lines.length) return [];
+  const night = getLighting().preset === 'night' || getLighting().preset === 'dusk';
+  const alpha = night ? 200 : 140;
   return [
-    new PathLayer<HifldPath>({
-      id: GLOW_ID,
-      data: lines,
-      pickable: false,
-      billboard: true,
-      jointRounded: true,
-      capRounded: true,
-      widthUnits: 'pixels',
-      widthMinPixels: 2.2,
-      widthMaxPixels: 7,
-      getPath: (row) => row.path,
-      getColor: (row) => voltageRgba(row.voltageKv, 70),
-      getWidth: 4.2,
-    }),
     new PathLayer<HifldPath>({
       id: CORE_ID,
       data: lines,
@@ -48,11 +36,12 @@ export function hifldFallbackLayers(lines: HifldPath[]): Layer[] {
       jointRounded: true,
       capRounded: true,
       widthUnits: 'pixels',
-      widthMinPixels: 1.2,
-      widthMaxPixels: 3.4,
+      widthMinPixels: 2,
+      widthMaxPixels: 4,
       getPath: (row) => row.path,
-      getColor: (row) => voltageRgba(row.voltageKv, 230),
-      getWidth: 1.8,
+      getColor: (row) => voltageRgba(row.voltageKv, alpha),
+      getWidth: 2.6,
+      updateTriggers: { getColor: getLighting().preset },
     }),
   ];
 }

@@ -13,7 +13,7 @@ import { PbfReader } from 'pbf';
 import { feature as topoFeature } from 'topojson-client';
 import { DC3D_CAMPUSES } from '../../data/dc3d/campuses';
 import type { DcGeometryCampus } from '../dc3d/types';
-import type { LngLat } from '../grid3d/geo';
+import { resamplePolyline, type LngLat } from '../grid3d/geo';
 import { GRID3D_TILE_ZOOM } from '../grid3d/tileSchema';
 import {
   plantFromProps,
@@ -28,7 +28,8 @@ import type { FootprintHit } from '../grid3d/structures';
 import { structuresForPlant } from '../grid3d/structures';
 import type { SolarArray, WindTurbine } from '../grid3d/usgs';
 import { gradePad, pointInRing, squareFootprint, squareRing } from '../seating';
-import { seatConductor } from '../grid3d/conductors';
+import { guardSpanClearance, seatConductor } from '../grid3d/conductors';
+import { mergeColocatedTowers } from '../grid3d/towerMerge';
 import { placeStructurePad, placeTurbinePad } from '../grid3d/placePad';
 import { plantRgba } from '../grid3d/styleAdapter';
 import { rankScore, loadThresholds } from './config';
@@ -146,9 +147,12 @@ async function runOneState(root: string, code: string, cfg: ClashThresholds, dem
   await seatTurbines(grid.turbines, dem, code, cfg, bag);
 
   const water = loadWater(root, shape.bbox);
-  console.log(`[clash] ${code} towers, spans, water`);
-  checkTowers(grid.towers, volumes, water, code, cfg, bag);
-  await checkSpans(grid.spans, volumes, dem, code, cfg, bag);
+  const merged = mergeColocatedTowers(grid.towers, grid.spans, cfg.towerOverlapM);
+  const guarded = await liftSpans(merged.spans, dem, code);
+  const seated = mergeColocatedTowers([...merged.towers, ...guarded.towers], guarded.spans, cfg.towerOverlapM);
+  console.log(`[clash] ${code} towers merged ${merged.merged}+${seated.merged} ridge ${guarded.towers.length} spans ${seated.spans.length}`);
+  checkTowers(seated.towers, volumes, water, code, cfg, bag);
+  await checkSpans(seated.spans, volumes, dem, code, cfg, bag);
 
   const context = await loadContext(grid, campuses, notes);
   checkAssets(grid.turbines, grid.solar, context, code, cfg, bag);
@@ -299,6 +303,39 @@ function checkTowers(
       if (clash) bag.add([clash]);
     }
   }
+}
+
+async function liftSpans(spans: SpanDraft[], dem: TerrariumDem, state: string): Promise<{ spans: SpanDraft[]; towers: TowerDraft[] }> {
+  const groups = new Map<string, SpanDraft[]>();
+  for (const span of spans) {
+    const mid = span.path[Math.floor(span.path.length / 2)] || span.path[0];
+    if (!mid) continue;
+    const tile = tileOf(mid[0], mid[1], 12);
+    const key = `${tile.x}:${tile.y}`;
+    const list = groups.get(key);
+    if (list) list.push(span);
+    else groups.set(key, [span]);
+  }
+  const outSpans: SpanDraft[] = [];
+  const towers: TowerDraft[] = [];
+  let done = 0;
+  for (const group of groups.values()) {
+    const points: [number, number][] = [];
+    for (const span of group) {
+      for (const pair of span.path) points.push(pair);
+      for (const pair of resamplePolyline(span.path, 30, 8, 48)) points.push(pair);
+    }
+    await dem.prefetchPoints(points, 20);
+    const terrain = (lng: number, lat: number) => dem.sample(lng, lat);
+    for (const span of group) {
+      const piece = guardSpanClearance(span, terrain);
+      outSpans.push(...piece.spans);
+      towers.push(...piece.towers);
+    }
+    done += group.length;
+    if (done % 20000 < group.length) console.log(`[clash] ${state} ridge spans ${done}/${spans.length}`);
+  }
+  return { spans: outSpans, towers };
 }
 
 async function checkSpans(

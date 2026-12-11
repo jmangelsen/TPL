@@ -4,7 +4,7 @@
  */
 
 import type { Feature, FeatureCollection, Point } from 'geojson';
-import { conductorRgba, plantHex, plantRgba, towerSteelRgba, voltageRgba, voltageShownAtZoom } from './styleAdapter';
+import { plantHex, plantRgba, towerSteelRgba, voltageRgba, voltageShownAtZoom } from './styleAdapter';
 import { plantRecord, solarRecord, towerRecord, turbineRecord, wireRecord } from './cards';
 import { haversineM, type LngLat } from './geo';
 import { seatOnTerrain } from '../seating';
@@ -16,6 +16,7 @@ import type { GridRecord } from './records';
 import type { SolarArray, WindTurbine } from './usgs';
 import { panelsInRing, type SolarPanel } from './solarPanels';
 import { structuresForPlant, type StructureRole } from './structures';
+import { prepareTransmission } from './towerMerge';
 
 export type TerrainFn = (lng: number, lat: number) => number | null;
 
@@ -32,9 +33,10 @@ export type SeatedTower = {
 export type SeatedWire = {
   path: [number, number, number][];
   color: [number, number, number, number];
-  /** Voltage color drawn under the metal core so the span reads on the dark basemap. */
+  /** Voltage color. The deck layer paints this directly, brighter at night. */
   glow: [number, number, number, number];
   width: number;
+  voltageKv: number | null;
   record: GridRecord;
 };
 
@@ -124,7 +126,8 @@ export function seatScene(opts: {
   let attempted = 0;
 
   if (opts.transmissionVisible) {
-    for (const tower of opts.towers) {
+    const prepared = prepareTransmission(opts.towers, opts.spans, opts.terrain);
+    for (const tower of prepared.towers) {
       if (opts.zoom != null && !voltageShownAtZoom(tower.voltageKv, opts.zoom)) continue;
       attempted += 1;
       const z = opts.terrain(tower.lng, tower.lat);
@@ -143,7 +146,7 @@ export function seatScene(opts: {
         record,
       });
     }
-    for (const span of opts.spans) {
+    for (const span of prepared.spans) {
       if (opts.zoom != null && !voltageShownAtZoom(span.voltageKv, opts.zoom)) continue;
       const built = seatConductor(span, opts.terrain);
       attempted += 1;
@@ -155,16 +158,16 @@ export function seatScene(opts: {
       const record = wireRecord(span, [mid[0], mid[1]]);
       records.push(record);
       coveredPaths.push(span.path);
-      const color = conductorRgba(span.voltageKv);
-      const glow = voltageRgba(span.voltageKv, 200);
+      const color = voltageRgba(span.voltageKv, 150);
+      const glow = color;
       const lat = span.path[0]?.[1] ?? 39;
       const mpp = (156543.03392 * Math.cos((lat * Math.PI) / 180)) / 2 ** (opts.zoom ?? 16);
       // Three phases only when the spacing is wide enough to read as separate lines.
       if (span.spacingM / mpp >= 7) {
-        for (const path of built.phases) wires.push({ path, color, glow, width: 3.4, record });
-        if (built.shield) wires.push({ path: built.shield, color, glow, width: 1.8, record });
+        for (const path of built.phases) wires.push({ path, color, glow, width: 2.6, voltageKv: span.voltageKv, record });
+        if (built.shield) wires.push({ path: built.shield, color, glow, width: 2.2, voltageKv: span.voltageKv, record });
       } else {
-        wires.push({ path: built.centerPath, color, glow, width: 2.6, record });
+        wires.push({ path: built.centerPath, color, glow, width: 2.6, voltageKv: span.voltageKv, record });
       }
     }
   }

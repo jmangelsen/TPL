@@ -452,7 +452,8 @@ const txColorExpr = (): ExpressionSpecification => [
       }
     });
     if (map.getLayer('tx-voltage-labels')) {
-      map.setLayoutProperty('tx-voltage-labels', 'visibility', transmissionVisible && !ribbonsOff ? 'visible' : 'none');
+      // The wide ribbon hides once a 3D span is drawing. The voltage text stays.
+      map.setLayoutProperty('tx-voltage-labels', 'visibility', transmissionVisible ? 'visible' : 'none');
     }
 
     // 3. Substations Visibility

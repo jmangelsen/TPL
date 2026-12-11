@@ -12,7 +12,7 @@
     "clean": "rm -rf dist",
     "lint": "tsc --noEmit",
     "build:grid3d": "tsx scripts/build-grid3d-tiles.ts",
-    "test:grid3d": "tsx --test src/lib/seating.test.ts src/lib/grid3d/catenary.test.ts src/lib/grid3d/towerHeight.test.ts src/lib/grid3d/gltf.test.ts src/lib/grid3d/assemble.test.ts src/lib/grid3d/pmtilesArchive.test.ts src/lib/grid3d/structures.test.ts src/lib/grid3d/placePad.test.ts src/lib/grid3d/drape.test.ts src/lib/grid3d/smoothLine.test.ts",
+    "test:grid3d": "tsx --test src/lib/seating.test.ts src/lib/grid3d/catenary.test.ts src/lib/grid3d/towerHeight.test.ts src/lib/grid3d/gltf.test.ts src/lib/grid3d/assemble.test.ts src/lib/grid3d/pmtilesArchive.test.ts src/lib/grid3d/structures.test.ts src/lib/grid3d/placePad.test.ts src/lib/grid3d/drape.test.ts src/lib/grid3d/smoothLine.test.ts src/lib/grid3d/towerMerge.test.ts src/lib/grid3d/ridgeSpan.test.ts",
     "clash:check": "tsx scripts/clash-check.ts",
     "test:clash": "tsx --test src/lib/clash/detect.test.ts src/lib/clash/png.test.ts src/lib/clash/dem.test.ts src/lib/map/cameraLink.test.ts",
     "test:terrain": "tsx src/lib/terrain/analysis.test.ts && tsx src/lib/terrain/cityStyle.test.ts",

@@ -96,11 +96,24 @@ export function ringsHit(a: LngLat[], b: LngLat[]): boolean {
   return false;
 }
 
-function toLocal(ring: LngLat[]): [number, number][] {
-  const origin = ring[0];
+function toLocal(ring: LngLat[], origin: LngLat): [number, number][] {
   const kx = metersPerDegLng(origin[1]);
   const ky = 110540;
   return openRing(ring).map(([lng, lat]) => [(lng - origin[0]) * kx, (lat - origin[1]) * ky]);
+}
+
+function signedArea(poly: [number, number][]): number {
+  let sum = 0;
+  for (let i = 0; i < poly.length; i++) {
+    const p = poly[i];
+    const q = poly[(i + 1) % poly.length];
+    sum += p[0] * q[1] - q[0] * p[1];
+  }
+  return sum / 2;
+}
+
+function ensureCcw(poly: [number, number][]): [number, number][] {
+  return signedArea(poly) < 0 ? [...poly].reverse() : poly;
 }
 
 function clip(subject: [number, number][], edgeA: [number, number], edgeB: [number, number]): [number, number][] {
@@ -128,11 +141,16 @@ function clip(subject: [number, number][], edgeA: [number, number], edgeB: [numb
   return out;
 }
 
-/** Intersection area in square meters. Zero when the rings only touch or miss. */
+/**
+ * Intersection area in square meters. Zero when the rings only touch or miss.
+ * Both rings share one origin. Projecting each from its own first vertex
+ * makes any real touch report the subject's whole area.
+ */
 export function intersectionAreaM2(a: LngLat[], b: LngLat[]): number {
   if (!ringsHit(a, b)) return 0;
-  let poly = toLocal(a);
-  const clipper = toLocal(b);
+  const origin = a[0];
+  let poly = ensureCcw(toLocal(a, origin));
+  const clipper = ensureCcw(toLocal(b, origin));
   if (poly.length < 3 || clipper.length < 3) return 0;
   for (let i = 0; i < clipper.length; i++) {
     poly = clip(poly, clipper[i], clipper[(i + 1) % clipper.length]);

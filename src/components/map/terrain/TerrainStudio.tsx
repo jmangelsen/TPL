@@ -243,10 +243,16 @@ export default function TerrainStudio({
 
   useEffect(() => {
     const map = mapRef.current;
-    if (!map || !active) return;
+    if (!map || !active) {
+      const timer = window.setTimeout(() => setMeshTick((n) => n + 1), 400);
+      return () => window.clearTimeout(timer);
+    }
     const applyMesh = () => {
       try {
-        if (!ensureTerrainSource(map)) return false;
+        if (!ensureTerrainSource(map)) {
+          if (map.getTerrain()) setTerrainStatus('on');
+          return !!map.getTerrain();
+        }
         setCloseInExaggeration(map, exaggeration);
         setMeshEx(syncMeshExaggeration(map, true));
         if (map.getTerrain()) setTerrainStatus('on');
@@ -303,7 +309,7 @@ export default function TerrainStudio({
       map.off('data', onData);
       map.off('idle', mark);
     };
-  }, [mapRef, active]);
+  }, [mapRef, active, meshTick]);
 
   useEffect(() => {
     const map = mapRef.current;

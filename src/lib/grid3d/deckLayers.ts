@@ -3,7 +3,8 @@ import { PathLayer, PolygonLayer, ScatterplotLayer } from '@deck.gl/layers';
 import { ScenegraphLayer, SimpleMeshLayer } from '@deck.gl/mesh-layers';
 import { GRID3D_LAYER_IDS } from './ids';
 import { buildModelMesh, modelAsset, type ModelKind } from './gltf';
-import { plantRgba, plantShadeRgba } from './styleAdapter';
+import { plantRgba, plantShadeRgba, voltageRgba } from './styleAdapter';
+import { getLighting } from '../terrain/lighting';
 import { STANDARD_MATERIAL } from '../seating';
 
 /** Phong response for plant meshes. Ambient is above the campus default so a low sun still shows the wall color. */
@@ -116,21 +117,8 @@ export function staticGridLayers(scene: SeatedScene, zoom = 16): Layer[] {
   }
 
   if (scene.wires.length) {
-    const wireWidth = (row: SeatedWire) => conductorPixels(row.width, row.path[0]?.[1] ?? 39, zoom);
-    layers.push(new PathLayer<SeatedWire>({
-      id: GRID3D_LAYER_IDS.wireGlow,
-      data: scene.wires,
-      pickable: false,
-      billboard: true,
-      jointRounded: true,
-      capRounded: true,
-      widthUnits: 'pixels',
-      widthMinPixels: 2.6,
-      widthMaxPixels: 8,
-      getPath: (row) => row.path,
-      getColor: (row) => row.glow,
-      getWidth: (row) => wireWidth(row) * 2.1,
-    }));
+    const night = getLighting().preset === 'night' || getLighting().preset === 'dusk';
+    const alpha = night ? 215 : 150;
     layers.push(new PathLayer<SeatedWire>({
       id: GRID3D_LAYER_IDS.wire,
       data: scene.wires,
@@ -139,11 +127,12 @@ export function staticGridLayers(scene: SeatedScene, zoom = 16): Layer[] {
       jointRounded: true,
       capRounded: true,
       widthUnits: 'pixels',
-      widthMinPixels: 1,
-      widthMaxPixels: 5,
+      widthMinPixels: 2,
+      widthMaxPixels: 4,
       getPath: (row) => row.path,
-      getColor: (row) => row.color,
-      getWidth: wireWidth,
+      getColor: (row) => voltageRgba(row.voltageKv, alpha),
+      getWidth: (row) => Math.min(4, Math.max(2, row.width)),
+      updateTriggers: { getColor: getLighting().preset },
     }));
   }
 

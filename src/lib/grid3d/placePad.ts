@@ -8,7 +8,7 @@
 
 import type { LngLat } from './geo';
 import { gradePad, seatOnTerrain, squareFootprint, type TerrainFn } from '../seating';
-import type { SiteStructure } from './structures';
+import { structurePadRing, type SiteStructure } from './structures';
 
 export type PadSkirt = {
   ring: [number, number, number][];
@@ -55,8 +55,7 @@ export function placeStructurePad(
   terrain: TerrainFn,
   color: [number, number, number, number],
 ): PlacedPad | null {
-  const wide = Math.max(structure.widthM, structure.depthM);
-  const padRing = wide > 72 ? squareFootprint(structure.lng, structure.lat, 48) : structure.ring;
+  const padRing = structurePadRing(structure);
   const graded = fromGrade(padRing, terrain, color);
   if (graded) return graded;
   const point = seatOnTerrain(structure.lng, structure.lat, terrain);
