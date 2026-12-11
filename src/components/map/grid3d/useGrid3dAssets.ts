@@ -123,11 +123,39 @@ export function useGrid3dAssets(opts: {
         if (!plant.padRing || plant.gradeZ == null) continue;
         pads.push({ id: plant.record.id, ring: plant.padRing, elevationM: plant.gradeZ / exaggeration });
       }
+      for (const turbine of scene.turbines) {
+        if (!turbine.padRing || turbine.gradeZ == null) continue;
+        pads.push({ id: turbine.record.id, ring: turbine.padRing, elevationM: turbine.gradeZ / exaggeration });
+      }
       const rev = setTerrainPadGroup('grid3d', pads);
       if (rev !== padRev) {
         padRev = rev;
         reloadGradedTerrain(live);
       }
+      const seatWindow = window as Window & { __grid3dSeat?: unknown };
+      seatWindow.__grid3dSeat = {
+        plants: scene.plants.map((plant) => ({
+          id: plant.record.id,
+          title: plant.record.title,
+          lng: plant.position[0],
+          lat: plant.position[1],
+          z: plant.position[2],
+          gradeZ: plant.gradeZ ?? null,
+          floorZ: plant.floorZ ?? null,
+          skirtBottom: plant.skirtBottom ?? null,
+        })),
+        turbines: scene.turbines.filter((turbine) => turbine.base).slice(0, 12).map((turbine) => ({
+          id: turbine.record.id,
+          title: turbine.record.title,
+          lng: turbine.base?.[0] ?? null,
+          lat: turbine.base?.[1] ?? null,
+          z: turbine.base?.[2] ?? null,
+          gradeZ: turbine.gradeZ ?? null,
+          skirtBottom: turbine.skirtBottom ?? null,
+        })),
+        skirts: scene.skirts.length,
+        pads: pads.length,
+      };
       if (scene.key !== lastKey) {
         runtime.syncDrape(live, scene);
         lastKey = scene.key;
@@ -135,8 +163,8 @@ export function useGrid3dAssets(opts: {
       }
       if (dead || token !== generation) return false;
       const empty = scene.towers.length + scene.wires.length + scene.turbines.length + scene.solar.length + scene.plants.length === 0;
-      if (pending && empty) setNote('Loading OpenStreetMap, USWTDB, and USPVDB…');
-      else if (snapshot.errors.length && empty) setNote('Asset sources did not respond. The flat lines stay.');
+      if (pending && empty) setNote('Loading 3D grid tiles…');
+      else if (snapshot.errors.length && empty) setNote('3D grid tiles are not available for this view. The flat lines stay.');
       else if (snapshot.errors.length) setNote('Some asset sources did not respond.');
       else setNote('');
       return true;
@@ -173,7 +201,7 @@ export function useGrid3dAssets(opts: {
       const signal = abort.signal;
       generation += 1;
       sourcesPending = true;
-      setNote('Loading OpenStreetMap, USWTDB, and USPVDB…');
+      setNote('Loading 3D grid tiles…');
       try {
         await runtime.loadBundle({
           bbox,
@@ -205,7 +233,7 @@ export function useGrid3dAssets(opts: {
       } catch (err) {
         if (dead || signal.aborted) return;
         console.warn('[grid3d]', err);
-        setNote('Asset sources did not respond. The flat lines stay.');
+        setNote('3D grid tiles are not available for this view. The flat lines stay.');
       } finally {
         if (!signal.aborted) coveredBox = boxKey;
         if (inflightBox === boxKey) inflightBox = null;

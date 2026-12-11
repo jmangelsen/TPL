@@ -20,6 +20,21 @@ const PLANT_LAYER: Record<SeatedPlant['model'], string> = {
 
 export function staticGridLayers(scene: SeatedScene): Layer[] {
   const layers: Layer[] = [];
+  if (scene.skirts.length) {
+    layers.push(new PolygonLayer({
+      id: GRID3D_LAYER_IDS.skirt,
+      data: scene.skirts,
+      extruded: true,
+      filled: true,
+      stroked: false,
+      wireframe: false,
+      material: STANDARD_MATERIAL,
+      getPolygon: (row) => row.ring,
+      getElevation: (row) => row.height,
+      getFillColor: (row) => row.color,
+      pickable: false,
+    }));
+  }
   const byKind = new Map<ModelKind, SeatedTower[]>();
   for (const tower of scene.towers) {
     const list = byKind.get(tower.model) || [];
@@ -105,22 +120,6 @@ export function staticGridLayers(scene: SeatedScene): Layer[] {
       getOrientation: [0, 0, 0],
     }));
   }
-  const skirts = scene.plants.filter((row) => row.padRing && row.floorZ != null && row.skirtBottom != null);
-  if (skirts.length) {
-    layers.push(new PolygonLayer<SeatedPlant>({
-      id: 'tpl-grid3d-plant-skirt',
-      data: skirts,
-      pickable: false,
-      extruded: true,
-      filled: true,
-      stroked: false,
-      wireframe: false,
-      material: STANDARD_MATERIAL,
-      getPolygon: (row) => (row.padRing || []).map(([lng, lat]) => [lng, lat, row.skirtBottom as number]),
-      getElevation: (row) => Math.max(0.3, (row.floorZ as number) - (row.skirtBottom as number)),
-      getFillColor: (row) => [row.color[0], row.color[1], row.color[2], 230],
-    }));
-  }
   return layers;
 }
 
@@ -151,6 +150,8 @@ function modelLayer<T extends Pickable>(
     data,
     scenegraph: modelAsset(model),
     pickable: true,
+    // PBR so a deck LightingEffect (sun, ambient, night) shades the mesh.
+    // The glTF base color stays white and getColor tints it.
     _lighting: 'pbr',
     sizeScale: 1,
     onError: (error: Error) => {

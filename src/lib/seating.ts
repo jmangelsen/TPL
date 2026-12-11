@@ -1,15 +1,24 @@
 /**
- * Shared terrain seating for campus halls and grid3d plant models.
+ * Shared terrain seating for campus halls, grid plants, and wind turbines.
  *
- * gradePad samples a footprint, picks a cut/fill median, and returns a floor
- * that clears the highest sample plus a skirt that reaches the lowest one.
- * seatOnTerrain is the single-point form. Neither one knows about deck.gl
- * lights: callers keep a plain Phong material so a LightingEffect can drive sun
- * and night.
+ * gradePad samples a footprint on a dense grid, picks a cut/fill median, and
+ * returns a floor that clears the highest sample plus a skirt that reaches
+ * below the lowest one. seatFootprint is that same pad as { padElev, skirtDepth }
+ * for the grid PMTiles path. seatOnTerrain is the single-point form. None of
+ * them set a light: callers keep a plain Phong material so a LightingEffect
+ * can drive sun and night.
  */
 
 export type LngLat = [number, number];
 export type TerrainFn = (lng: number, lat: number) => number | null;
+/** Sampler used by the grid plant and turbine path. */
+export type DemSampler = TerrainFn;
+
+/** padElev is the rendered floor. skirtDepth is how far that floor stands above the skirt base. */
+export type SeatResult = {
+  padElev: number;
+  skirtDepth: number;
+};
 
 export type TerrainSample = { lng: number; lat: number; z: number };
 
@@ -186,7 +195,7 @@ export function gradeSamples(samples: TerrainSample[]): GradedPad | null {
   };
 }
 
-export function gradePad(ring: LngLat[], terrain: TerrainFn, spacingM = 10): GradedPad | null {
+export function gradePad(ring: LngLat[], terrain: TerrainFn, spacingM = 10, minCoverage = 0.55): GradedPad | null {
   const pts = ringSamples(ring, spacingM, 0);
   if (!pts.length) return null;
   const samples: TerrainSample[] = [];
@@ -199,11 +208,29 @@ export function gradePad(ring: LngLat[], terrain: TerrainFn, spacingM = 10): Gra
     }
     samples.push({ lng, lat, z });
   }
-  if (!samples.length || missed > pts.length * 0.45) return null;
+  if (!samples.length || samples.length / pts.length < minCoverage) return null;
   const graded = gradeSamples(samples);
   if (!graded) return null;
   graded.missed = missed;
   return graded;
+}
+
+/**
+ * Grade a footprint for a plant or turbine. padElev is the floor (highest
+ * sample plus clearance). skirtDepth reaches the lowest sample minus the
+ * skirt margin. A point the sampler cannot answer is skipped. Null only when
+ * every sample is missing or the ring is too small to grade.
+ */
+export function seatFootprint(footprint: LngLat[], demSampler: DemSampler): SeatResult | null {
+  if (footprint.length < 3) return null;
+  const graded = gradePad(footprint, demSampler, 10, 0);
+  if (!graded) return null;
+  return { padElev: graded.floorZ, skirtDepth: graded.skirtM };
+}
+
+/** Closed square ring. `sideM` is the full side length, matching the grid callers. */
+export function squareFootprint(lng: number, lat: number, sideM: number): LngLat[] {
+  return squareRing(lng, lat, sideM / 2);
 }
 
 /** Independent of the samples that chose the pad, so a peak between them still counts. */
