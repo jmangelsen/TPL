@@ -1,4 +1,5 @@
-import type { Map } from 'maplibre-gl';
+import type { FilterSpecification, Map } from 'maplibre-gl';
+import { bufferRing, type LngLat } from '../seating';
 import {
   PLANT_EXTRUDE_ID,
   PLANT_FOOT_LINE_ID,
@@ -8,6 +9,11 @@ import {
   SOLAR_SOURCE_ID,
 } from './ids';
 import type { DrapePolygon } from './scene';
+
+/** OpenMapTiles extrusions. Their vertical gradient reads as a black box over a modeled plant. */
+const BASEMAP_BUILDINGS = 'tpl-buildings-3d';
+const MASK_BUFFER_M = 55;
+let maskedRings: LngLat[][] = [];
 
 type FeatureCollection = {
   type: 'FeatureCollection';
@@ -76,6 +82,44 @@ export function clearDrapedLayers(map: Map): void {
   for (const id of [SOLAR_SOURCE_ID, PLANT_FOOT_SOURCE_ID]) {
     if (map.getSource(id)) map.removeSource(id);
   }
+  clearBasemapBuildingMask(map);
+}
+
+/**
+ * A filter that drops basemap buildings fully inside a modeled plant.
+ * Empty input clears the filter so city extrusions come back.
+ */
+export function basemapBuildingFilter(rings: LngLat[][]): FilterSpecification | null {
+  const polygons = rings
+    .filter((ring) => ring.length >= 4)
+    .slice(0, 48)
+    .map((ring) => bufferRing(ring, MASK_BUFFER_M))
+    .filter((ring) => ring.length >= 4);
+  if (!polygons.length) return null;
+  const geometry = polygons.length === 1
+    ? { type: 'Polygon' as const, coordinates: [polygons[0]] }
+    : { type: 'MultiPolygon' as const, coordinates: polygons.map((ring) => [ring]) };
+  return ['!', ['within', geometry]] as FilterSpecification;
+}
+
+export function maskBasemapBuildings(map: Map, rings: LngLat[][]): void {
+  maskedRings = rings;
+  reapplyBasemapBuildingMask(map);
+}
+
+/** The building layer is recreated when 3D mode or the style reloads. Put the mask back. */
+export function reapplyBasemapBuildingMask(map: Map): void {
+  if (!map.getLayer(BASEMAP_BUILDINGS)) return;
+  try {
+    map.setFilter(BASEMAP_BUILDINGS, basemapBuildingFilter(maskedRings));
+  } catch {
+    /* style still settling */
+  }
+}
+
+export function clearBasemapBuildingMask(map: Map): void {
+  maskedRings = [];
+  reapplyBasemapBuildingMask(map);
 }
 
 function setCollection(map: Map, id: string, data: FeatureCollection): void {

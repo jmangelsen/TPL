@@ -236,6 +236,7 @@ export function syncBuildings(map: Map, on: boolean): void {
     if (map.getLayer('building') && map.getLayer(BUILDING_LAYER)) {
       try { map.setLayoutProperty('building', 'visibility', 'none'); } catch { /* already hidden */ }
     }
+    reapplyPlantBuildingMask(map);
     return;
   }
   try {
@@ -256,6 +257,15 @@ export function syncBuildings(map: Map, on: boolean): void {
   } catch (err) {
     console.warn('[3d] buildings skipped', err);
   }
+  reapplyPlantBuildingMask(map);
+}
+
+/** Grid plants remember which sites should not wear the dark city extrusion. */
+function reapplyPlantBuildingMask(map: Map): void {
+  if (!map.getLayer(BUILDING_LAYER)) return;
+  void import('../grid3d/drape').then((mod) => {
+    try { mod.reapplyBasemapBuildingMask(map); } catch { /* mask is optional */ }
+  });
 }
 
 function unlockTilt(map: Map): void {

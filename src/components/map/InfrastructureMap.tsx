@@ -387,10 +387,12 @@ const txColorExpr = (): ExpressionSpecification => [
     });
 
     mapRef.current = map;
+    (window as Window & { __tplMap?: maplibregl.Map }).__tplMap = map;
 
     return () => {
       map.remove();
       mapRef.current = null;
+      delete (window as Window & { __tplMap?: maplibregl.Map }).__tplMap;
     };
   }, []);
 
