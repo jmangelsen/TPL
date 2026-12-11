@@ -7,6 +7,7 @@ import { DC3D_MARKER_IMAGE, campusLandmarkIcon } from '../../../lib/dc3d/markerI
 import { markersVisible, modelsVisible } from '../../../lib/dc3d/lod';
 import { loadDc3dGeometry } from '../../../lib/dc3d/load';
 import { campusCard } from '../../../lib/dc3d/popup';
+import { CAMPUS_LANDMARK } from '../../../lib/gridStyle';
 import type { DcCampus, DcGeometryCampus } from '../../../lib/dc3d/types';
 
 type Dc3dLayers = typeof import('../../../lib/dc3d/layers');
@@ -69,9 +70,11 @@ function ensureMarkers(map: Map): void {
         'icon-allow-overlap': true,
         'icon-ignore-placement': true,
         'icon-anchor': 'bottom',
+        'icon-pitch-alignment': 'viewport',
+        'icon-rotation-alignment': 'viewport',
       },
       paint: {
-        'icon-color': '#E0B15A',
+        'icon-color': CAMPUS_LANDMARK.color,
         'icon-halo-color': '#1A1206',
         'icon-halo-width': 1.4,
       },
@@ -86,11 +89,17 @@ function ensureMarkers(map: Map): void {
       layout: {
         'text-field': ['get', 'name'],
         'text-font': ['Noto Sans Regular'],
-        'text-size': 11,
-        'text-offset': [0, 0.4],
-        'text-anchor': 'top',
-        'text-max-width': 12,
+        'text-size': ['interpolate', ['linear'], ['zoom'], 8, 10, 11, 13],
+        'text-variable-anchor': ['top', 'bottom', 'left', 'right'],
+        'text-radial-offset': 0.85,
+        'text-justify': 'auto',
+        'text-max-width': 10,
+        'text-pitch-alignment': 'viewport',
+        'text-rotation-alignment': 'viewport',
         'text-allow-overlap': false,
+        'text-ignore-placement': false,
+        'text-padding': 6,
+        'symbol-sort-key': ['*', -1, ['to-number', ['get', 'mw']]],
       },
       paint: {
         'text-color': '#F3E2BC',

@@ -3,7 +3,7 @@ import { Layers, Zap, Server, ChevronDown, ChevronRight, PanelLeftClose, Droplet
 import { announceLegendSheet, isPhonePanel, PhoneSheetBackdrop, PhoneSheetBar, useCloseForCardSheet, useCloseForOtherSheet, usePhonePanel } from './phonePanel';
 import type { LayerVisibility, TechFilter, TxBandFilter } from './InfrastructureMap';
 import { PLANT_SIZE_KEY, PLANT_TECH_COLORS, TX_BAND_DEFS } from '../../lib/gridTheme';
-import { FUEL_TYPES } from '../../lib/gridStyle';
+import { CAMPUS_LANDMARK, FUEL_TYPES } from '../../lib/gridStyle';
 import { OutageLegendNote } from './outage-banner/OutageLegendNote';
 import { SearchBar, type MapSearchHit } from './SearchBar';
 import { TplMark } from './TplMark';
@@ -53,6 +53,9 @@ function Line({ color }: { color: string }) {
 }
 function Diamond({ color }: { color: string }) {
   return <span className="tpl-legend-swatch tpl-legend-diamond" style={{ background: color, color }} />;
+}
+function Hall({ color }: { color: string }) {
+  return <span className="tpl-legend-swatch tpl-legend-hall" style={{ background: color, color }} />;
 }
 
 export function FilterPanel({ layerVis, onToggleLayer, techFilter, onToggleTech, txBands, onToggleTxBand, onSearchSelect, relief = false, counts = null }: FilterPanelProps) {
@@ -195,12 +198,20 @@ export function FilterPanel({ layerVis, onToggleLayer, techFilter, onToggleTech,
             <span>Data centers</span>
             {open.dc ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
           </button>
-          {open.dc && DC_COLORS.map((dc) => (
-            <div key={dc.id} className="tpl-legend-row" style={{ cursor: 'default' }}>
-              <Diamond color={dc.color} />
-              <span className="tpl-legend-name">{dc.id}</span>
-            </div>
-          ))}
+          {open.dc && (
+            <>
+              {DC_COLORS.map((dc) => (
+                <div key={dc.id} className="tpl-legend-row" style={{ cursor: 'default' }}>
+                  <Diamond color={dc.color} />
+                  <span className="tpl-legend-name">{dc.id}</span>
+                </div>
+              ))}
+              <div className="tpl-legend-row" style={{ cursor: 'default' }}>
+                <Hall color={CAMPUS_LANDMARK.color} />
+                <span className="tpl-legend-name">{CAMPUS_LANDMARK.label}</span>
+              </div>
+            </>
+          )}
         </section>
         <OutageLegendNote />
       </div>

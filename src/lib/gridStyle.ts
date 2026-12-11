@@ -37,6 +37,17 @@ export const FUEL_PALETTE: Record<string, string> = Object.fromEntries(
 /** Card fuel mix uses "Battery" for the same plants the tiles call Storage. */
 FUEL_PALETTE.Battery = FUEL_PALETTE.Storage;
 
+/**
+ * Landmark for the largest campuses. This is not a fuel: Solar is #F2C14E,
+ * the 100–229 kV band is #E2C14A, and the catalog diamonds use their own hues.
+ * Antique gold stays on the building mark.
+ */
+export const CAMPUS_LANDMARK = {
+  id: 'data-centers',
+  label: 'Data centers',
+  color: '#E0B15A',
+};
+
 export type VoltageTier = {
   id: string;
   label: string;

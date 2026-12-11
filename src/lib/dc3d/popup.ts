@@ -1,4 +1,5 @@
 import type { InspectedFeature } from '../../components/map/InfoCard';
+import { CAMPUS_LANDMARK } from '../gridStyle';
 import type { DcCampus } from './types';
 
 const MONTH = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -47,9 +48,9 @@ export function campusCard(
     metrics: [],
     ...base,
     properties: { dc3d: campus.id },
-    accent: '#E0B15A',
+    accent: CAMPUS_LANDMARK.color,
     headline: mwLine(campus),
-    tag: { label: campus.status === 'operating' ? 'Operating' : campus.status, color: '#E0B15A' },
+    tag: { label: campus.status === 'operating' ? 'Operating' : campus.status, color: CAMPUS_LANDMARK.color },
     rows: [
       { label: 'Operator', value: campus.operator },
       { label: 'Operating MW', value: mwLine(campus) },
