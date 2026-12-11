@@ -10,6 +10,7 @@ import { loadNationalSearchIndex } from '../../lib/searchIndex';
 import { isAddressSuggestion } from '../../lib/geocode/types';
 import { clearAddressPin, dropAddressPin } from './search/addressPin';
 import { TX_BAND_DEFS, PLANT_CAPACITY_FILTER, PLANT_HALO_EXTRA, plantLayerPaint, plantRadius, substationFillRadius, substationGlowRadius, substationFillOpacity, substationGlowOpacity, substationFillFilter, substationGlowFilter, substationHitRadius, dcFillIconSize, dcHaloIconSize, dcFillOpacity, dcHaloOpacity, restyleBasemap } from '../../lib/gridTheme';
+import { ensureFuelIcons, fuelIconExpression, PLANT_LABEL_FILTER, VOLTAGE_COLOR_EXPR } from '../../lib/gridStyle';
 import { WATER_SOURCES, WATER_LAYERS, WATER_LAYER_IDS } from '../../lib/waterLayerConfig';
 import { buildPlantCard, buildSubstationCard, buildTransmissionCard, buildDataCenterCard, inspectWater } from '../../lib/cardModels';
 import { enrichDataCenterCard } from '../../lib/dcProfile';
@@ -28,6 +29,7 @@ import { TERRAIN_SOURCE_ID } from '../../lib/terrain/dem';
 import { readHillshade, syncHillshade, writeHillshade } from '../../lib/terrain/hillshade';
 import { columnFeature, pickPlantColumn } from '../../lib/terrain/plantColumns';
 import { isTerrainDrawing } from '../../lib/terrain/navigate';
+import { syncDrapedSheets } from '../../lib/terrain/mode3d';
 
 const TerrainStudio = React.lazy(() => import('./terrain/TerrainStudio'));
 import type { MapboxOverlay } from '@deck.gl/mapbox';
@@ -72,6 +74,7 @@ export const InfrastructureMap = () => {
   const [basemap, setBasemap] = useState<BasemapMode>(readBasemap);
   const [hillshade, setHillshade] = useState(readHillshade);
   const [mode3d, setMode3d] = useState(false);
+  const [analysisColumns, setAnalysisColumns] = useState(false);
   const mode3dRef = useRef(false);
   mode3dRef.current = mode3d;
   const deckRef = useRef<MapboxOverlay | null>(null);
@@ -219,7 +222,11 @@ const txColorExpr = (): ExpressionSpecification => [
 
     map.on('error', (event: any) => {
       // Ocean/empty tiles of the static power tileset don't exist; the dev server answers with HTML. Not fatal.
-      if (event?.sourceId === 'tpl-power-tiles' || event?.sourceId === USGS_IMAGERY_SOURCE || event?.sourceId === TERRAIN_SOURCE_ID || String(event?.error?.message || '').includes('/tiles/power/')) return;
+      if (event?.sourceId === TERRAIN_SOURCE_ID || /terrarium|elevation-tiles/i.test(String(event?.error?.message || ''))) {
+        console.warn('[terrain] DEM tile failed:', event?.error?.message || event?.sourceId);
+        return;
+      }
+      if (event?.sourceId === 'tpl-power-tiles' || event?.sourceId === USGS_IMAGERY_SOURCE || String(event?.error?.message || '').includes('/tiles/power/')) return;
       const message = event.error?.message || 'Basemap failed to load';
       setMapError(message);
     });
@@ -359,8 +366,8 @@ const txColorExpr = (): ExpressionSpecification => [
     if (map.getLayer('plants-fill')) {
       const plantVis = plantsVisible ? 'visible' : 'none';
       // Flat circles step aside while the columns are up. The hit target stays for taps on the base.
-      const circleVis = plantsVisible && !mode3d ? 'visible' : 'none';
-      for (const id of ['plants-fill', 'plants-halo']) {
+      const circleVis = plantsVisible && !analysisColumns ? 'visible' : 'none';
+      for (const id of ['plants-fill', 'plants-halo', 'plants-icon']) {
         if (!map.getLayer(id)) continue;
         map.setLayoutProperty(id, 'visibility', circleVis);
         map.setFilter(id, plantFilter);
@@ -371,7 +378,7 @@ const txColorExpr = (): ExpressionSpecification => [
       }
       if (map.getLayer('plants-labels')) {
         map.setLayoutProperty('plants-labels', 'visibility', plantVis);
-        map.setFilter('plants-labels', ['all', plantFilter, ['!=', ['coalesce', ['get', 'name'], ['get', 'Plant_Name'], ''], '']]);
+        map.setFilter('plants-labels', ['all', techFilter, PLANT_LABEL_FILTER] as any);
       }
     }
 
@@ -384,6 +391,10 @@ const txColorExpr = (): ExpressionSpecification => [
         const bandKey = id.replace(/^tx-(glow-)?/, '');
         isBandVisible = !!txBands[bandKey];
         map.setLayoutProperty(id, 'visibility', (transmissionVisible && isBandVisible) ? 'visible' : 'none');
+        const band = TX_BAND_DEFS.find((item) => item.id === bandKey);
+        if (band) {
+          try { map.setLayerZoomRange(id, band.minZoom, 24); } catch { /* layer has no zoom range */ }
+        }
       }
     });
 
@@ -405,8 +416,9 @@ const txColorExpr = (): ExpressionSpecification => [
         map.setLayoutProperty(id, 'visibility', waterVis);
       }
     });
+    if (map.getTerrain()) syncDrapedSheets(map, true);
 
-  }, [plantsVisible, transmissionVisible, techVisibility, txBands, dcsVisible, substationsVisible, waterVisible, mapLoaded, mapData, layersAdded, mode3d]);
+  }, [plantsVisible, transmissionVisible, techVisibility, txBands, dcsVisible, substationsVisible, waterVisible, mapLoaded, mapData, layersAdded, analysisColumns, mode3d]);
 
   useEffect(() => {
     const map = mapRef.current;
@@ -629,6 +641,7 @@ const txColorExpr = (): ExpressionSpecification => [
         map.addLayer(layer as LayerSpecification, beforeId);
       }
     });
+    if (map.getTerrain()) syncDrapedSheets(map, true);
     // Invisible wide stroke so thin rivers are clickable
     if (map.getSource('water-rivers') && !map.getLayer('water-rivers-hit')) {
       map.addLayer({ id: 'water-rivers-hit', type: 'line', source: 'water-rivers', paint: { 'line-color': '#000', 'line-opacity': 0, 'line-width': 10 } } as any);
@@ -658,6 +671,25 @@ const txColorExpr = (): ExpressionSpecification => [
           paint: plantLayerPaint('fill'),
         } as any);
       }
+      ensureFuelIcons(map);
+      if (!map.getLayer('plants-icon')) {
+        map.addLayer({
+          id: 'plants-icon',
+          type: 'symbol',
+          source: 'tpl-power-tiles',
+          'source-layer': 'plants',
+          minzoom: 6.5,
+          filter: PLANT_CAPACITY_FILTER,
+          layout: {
+            'icon-image': fuelIconExpression() as any,
+            'icon-size': ['interpolate', ['linear'], ['zoom'], 6.5, 0.42, 9, 0.58, 12, 0.82],
+            'icon-allow-overlap': false,
+            'icon-ignore-placement': false,
+            'icon-padding': 3,
+            'symbol-sort-key': ['*', -1, ['coalesce', ['to-number', ['get', 'capacityMW']], 0]],
+          },
+        } as any);
+      }
       // Invisible, larger than the drawn dot so a phone tap still lands when the circle is 1–3 px.
       if (!map.getLayer('plants-hit')) {
         map.addLayer({
@@ -678,7 +710,7 @@ const txColorExpr = (): ExpressionSpecification => [
           type: 'symbol',
           source: 'tpl-power-tiles',
           'source-layer': 'plants',
-          minzoom: 8,
+          minzoom: 9,
           layout: {
             'text-field': [
               'case',
@@ -697,6 +729,8 @@ const txColorExpr = (): ExpressionSpecification => [
             'text-radial-offset': 0.85,
             'text-justify': 'auto',
             'text-max-width': 10,
+            'text-pitch-alignment': 'viewport',
+            'text-rotation-alignment': 'viewport',
             'text-allow-overlap': false,
             'text-ignore-placement': false,
             'text-padding': 6,
@@ -766,7 +800,7 @@ const txColorExpr = (): ExpressionSpecification => [
           type: "circle",
           source: "tpl-power-tiles",
           "source-layer": "substations",
-          minzoom: 5,
+          minzoom: 6,
           filter: substationGlowFilter,
           paint: {
             "circle-radius": substationGlowRadius,
@@ -783,7 +817,7 @@ const txColorExpr = (): ExpressionSpecification => [
           type: "circle",
           source: "tpl-power-tiles",
           "source-layer": "substations",
-          minzoom: 5,
+          minzoom: 6,
           filter: substationFillFilter,
           paint: {
             "circle-radius": substationFillRadius,
@@ -798,7 +832,7 @@ const txColorExpr = (): ExpressionSpecification => [
           type: 'circle',
           source: 'tpl-power-tiles',
           'source-layer': 'substations',
-          minzoom: 5,
+          minzoom: 6,
           filter: substationFillFilter,
           paint: {
             'circle-radius': substationHitRadius(),
@@ -840,8 +874,9 @@ const txColorExpr = (): ExpressionSpecification => [
       const txBandDefs = TX_BAND_DEFS.map(b => ({
         id: b.id,
         color: b.color,
+        minZoom: b.minZoom,
         glowOpacity: b.glow,
-        coreOpacity: b.id === '69-99' ? 0.6 : (b.id === '100-229' || b.id === '230-344') ? 0.8 : 0.95,
+        coreOpacity: b.id === '69-99' ? 0.7 : (b.id === '100-229' || b.id === '230-344') ? 0.85 : 0.95,
         filter: b.max > 90000 ? ['>=', kvNum, b.min] : ['all', ['>=', kvNum, b.min], ['<', kvNum, b.max]]
       }));
       txBandDefs.forEach(b => {
@@ -853,6 +888,7 @@ const txColorExpr = (): ExpressionSpecification => [
             type: 'line',
             source: 'tpl-power-tiles',
             'source-layer': 'transmission',
+            minzoom: b.minZoom,
             filter: b.filter,
             layout: { 'line-cap': 'round', 'line-join': 'round' },
             paint: {
@@ -869,6 +905,7 @@ const txColorExpr = (): ExpressionSpecification => [
             type: 'line',
             source: 'tpl-power-tiles',
             'source-layer': 'transmission',
+            minzoom: b.minZoom,
             filter: b.filter,
             layout: { 'line-cap': 'round', 'line-join': 'round' },
             paint: {
@@ -892,8 +929,8 @@ const txColorExpr = (): ExpressionSpecification => [
           // Skip placeholder / missing voltages
           filter: [
             'all',
-            ['has', 'VOLTAGE'],
-            ['>', ['coalesce', ['to-number', ['get', 'VOLTAGE']], 0], 0]
+            ['>', ['coalesce', ['to-number', ['get', 'VOLTAGE']], 0], 0],
+            ['>=', ['coalesce', ['to-number', ['get', 'VOLTAGE']], 0], ['step', ['zoom'], 345, 5, 230, 7, 100, 9, 69]],
           ],
           layout: {
             'symbol-placement': 'line',       // Labels follow the line path
@@ -922,14 +959,7 @@ const txColorExpr = (): ExpressionSpecification => [
           },
           paint: {
             // Color matches the voltage tier
-            'text-color': [
-              'case',
-              ['>=', ['coalesce', ['to-number', ['get', 'VOLTAGE']], 0], 345], '#3B82F6',  // 345+    blue
-              ['>=', ['coalesce', ['to-number', ['get', 'VOLTAGE']], 0], 230], '#8B5CF6',  // 230-344 purple
-              ['>=', ['coalesce', ['to-number', ['get', 'VOLTAGE']], 0], 115], '#6366F1',  // 115-229 indigo
-              ['>=', ['coalesce', ['to-number', ['get', 'VOLTAGE']], 0], 60],  '#94A3B8',  // 60-114  slate
-              '#64748B'  // fallback gray
-            ],
+            'text-color': VOLTAGE_COLOR_EXPR as any,
             'text-halo-color': '#0B1220',     // dark halo so it reads on dark basemap
             'text-halo-width': 1.5,
             'text-halo-blur': 0.5,
@@ -1096,7 +1126,7 @@ const txColorExpr = (): ExpressionSpecification => [
   usePlantColumns(
     mapRef,
     mapLoaded && layersAdded,
-    mode3d && plantsVisible,
+    mode3d && plantsVisible && analysisColumns,
     mapData?.plants ?? null,
     techVisibility,
     deckRef,
@@ -1112,6 +1142,55 @@ const txColorExpr = (): ExpressionSpecification => [
       setInspected(card);
     },
   });
+
+  const [inViewCounts, setInViewCounts] = useState<{ voltage: Record<string, number>; fuel: Record<string, number> } | null>(null);
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !layersAdded) return;
+    let timer = 0;
+    const run = () => {
+      const voltage: Record<string, number> = {};
+      for (const band of TX_BAND_DEFS) {
+        const id = `tx-${band.id}`;
+        voltage[band.id] = 0;
+        if (!map.getLayer(id) || map.getLayoutProperty(id, 'visibility') === 'none') continue;
+        try {
+          const seen = new Set<string>();
+          for (const feature of map.queryRenderedFeatures({ layers: [id] })) {
+            const props = feature.properties || {};
+            seen.add(String(props.OBJECTID ?? props.id ?? feature.id));
+          }
+          voltage[band.id] = seen.size;
+        } catch { /* layer not ready */ }
+      }
+      const fuel: Record<string, number> = {};
+      const plantLayer = map.getLayer('plants-hit') ? 'plants-hit' : map.getLayer('plants-fill') ? 'plants-fill' : '';
+      if (plantLayer && map.getLayoutProperty(plantLayer, 'visibility') !== 'none') {
+        try {
+          const seen = new Set<string>();
+          for (const feature of map.queryRenderedFeatures({ layers: [plantLayer] })) {
+            const props = feature.properties || {};
+            const key = String(props.OBJECTID ?? props.id ?? props.name ?? feature.id);
+            if (seen.has(key)) continue;
+            seen.add(key);
+            const tech = String(props.plantType || 'Other');
+            fuel[tech] = (fuel[tech] || 0) + 1;
+          }
+        } catch { /* layer not ready */ }
+      }
+      setInViewCounts({ voltage, fuel });
+    };
+    const schedule = () => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(run, 800);
+    };
+    map.on('moveend', schedule);
+    schedule();
+    return () => {
+      window.clearTimeout(timer);
+      map.off('moveend', schedule);
+    };
+  }, [layersAdded]);
 
   let routeSelection: { type: 'transmission' | 'substation'; props: any; lngLat?: [number, number] } | null = null;
   if (selection?.type === 'transmission' || selection?.type === 'substation') routeSelection = selection;
@@ -1136,6 +1215,8 @@ const txColorExpr = (): ExpressionSpecification => [
             active={mode3d}
             selectedLngLat={selection?.lngLat ?? null}
             selectedLineId={selection?.type === 'transmission' ? Number(selection.props?.OBJECTID) || null : null}
+            analysisColumns={analysisColumns}
+            onAnalysisColumns={setAnalysisColumns}
           />
         </React.Suspense>
       )}
@@ -1209,6 +1290,7 @@ const txColorExpr = (): ExpressionSpecification => [
         txBands={txBands}
         onToggleTxBand={(band: string) => setTxBands(prev => ({ ...prev, [band]: !prev[band] }))}
         relief={mode3d}
+        counts={inViewCounts}
       />
       {livePanel}
       {routing.backControl}
