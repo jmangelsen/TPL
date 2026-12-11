@@ -197,6 +197,7 @@ const ex = map.getTerrain()?.exaggeration ?? 1;
         ? [plantColumnLayer(data, columnElevationScale(zoom, lat), seatVersion)]
         : [];
       overlay.setProps({ layers: [...columns, ...getGrid3dDeckLayers()] });
+      (map as Map & { __tplOverlay?: typeof overlay }).__tplOverlay = overlay;
     };
 
     const onMove = () => {

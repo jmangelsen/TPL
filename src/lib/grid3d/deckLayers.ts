@@ -136,6 +136,9 @@ function modelLayer<T extends Pickable>(
     pickable: true,
     _lighting: 'flat',
     sizeScale: 1,
+    onError: (error: Error) => {
+      console.error(`[grid3d] model ${id}`, error);
+    },
     getPosition: accessors.getPosition,
     getScale: accessors.getScale,
     getColor: accessors.getColor,

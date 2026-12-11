@@ -26,36 +26,79 @@ type Bundle = {
   solar: Awaited<ReturnType<typeof fetchSolarArrays>>;
 };
 
+const emptyAssembled = (): Bundle['assembled'] => ({ towers: [], spans: [], plants: [] });
+
 let staticKey = '';
 let staticLayers: Layer[] = [];
 
 const wantTech = (techOn: Record<string, boolean> | null, tech: string) => techOn == null || techOn[tech] !== false;
 
-export async function loadBundle(input: GridLoadInput): Promise<{ bundle: Bundle; errors: string[] }> {
+/**
+ * Each source seats on its own. A slow Overpass mirror must not hold back
+ * turbines and solar arrays that have already arrived.
+ * `onPartial` is called as each source finishes, then once with pending false.
+ * The bundle object is reused, so callers copy what they need before returning.
+ */
+export async function loadBundle(
+  input: GridLoadInput,
+  onPartial?: (bundle: Bundle, errors: string[], pending: boolean) => void,
+): Promise<{ bundle: Bundle; errors: string[] }> {
   const errors: string[] = [];
+  const bundle: Bundle = { assembled: emptyAssembled(), turbines: [], solar: [] };
   const needOsm = input.transmissionVisible || input.plantsVisible;
   const needWind = input.plantsVisible && wantTech(input.techOn, 'Wind');
   const needSolar = input.plantsVisible && wantTech(input.techOn, 'Solar');
-  const [osmR, windR, solarR] = await Promise.allSettled([
-    needOsm ? fetchOsm(input.bbox, input.signal) : Promise.resolve(null),
-    needWind ? fetchWindTurbines(input.bbox, input.signal) : Promise.resolve([]),
-    needSolar ? fetchSolarArrays(input.bbox, input.signal) : Promise.resolve([]),
-  ]);
-  if (osmR.status === 'rejected') errors.push(osmR.reason instanceof Error ? osmR.reason.message : 'OpenStreetMap failed');
-  if (windR.status === 'rejected') errors.push(windR.reason instanceof Error ? windR.reason.message : 'USWTDB failed');
-  if (solarR.status === 'rejected') errors.push(solarR.reason instanceof Error ? solarR.reason.message : 'USPVDB failed');
-  const osm = osmR.status === 'fulfilled' ? osmR.value : null;
-  const turbines = windR.status === 'fulfilled' ? windR.value : [];
-  const solar = solarR.status === 'fulfilled' ? solarR.value : [];
-  const assembled = osm
-    ? assembleOsm(osm, input.transmissionVisible ? input.bands : null)
-    : { towers: [], spans: [], plants: [] };
-  if (!input.transmissionVisible) {
-    assembled.towers = [];
-    assembled.spans = [];
+  const publish = () => {
+    if (!input.signal.aborted) onPartial?.(bundle, errors.slice(), true);
+  };
+  const jobs: Promise<void>[] = [];
+
+  if (needOsm) {
+    jobs.push((async () => {
+      try {
+        const osm = await fetchOsm(input.bbox, input.signal);
+        if (input.signal.aborted || !osm) return;
+        const assembled = assembleOsm(osm, input.transmissionVisible ? input.bands : null);
+        if (!input.transmissionVisible) {
+          assembled.towers = [];
+          assembled.spans = [];
+        }
+        if (!input.plantsVisible) assembled.plants = [];
+        bundle.assembled = assembled;
+        publish();
+      } catch (err) {
+        if (input.signal.aborted) return;
+        errors.push(err instanceof Error ? err.message : 'OpenStreetMap failed');
+        publish();
+      }
+    })());
   }
-  if (!input.plantsVisible) assembled.plants = [];
-  return { bundle: { assembled, turbines, solar }, errors };
+  if (needWind) {
+    jobs.push(fetchWindTurbines(input.bbox, input.signal).then((rows) => {
+      if (input.signal.aborted) return;
+      bundle.turbines = rows;
+      publish();
+    }).catch((err: unknown) => {
+      if (input.signal.aborted) return;
+      errors.push(err instanceof Error ? err.message : 'USWTDB failed');
+      publish();
+    }));
+  }
+  if (needSolar) {
+    jobs.push(fetchSolarArrays(input.bbox, input.signal).then((rows) => {
+      if (input.signal.aborted) return;
+      bundle.solar = rows;
+      publish();
+    }).catch((err: unknown) => {
+      if (input.signal.aborted) return;
+      errors.push(err instanceof Error ? err.message : 'USPVDB failed');
+      publish();
+    }));
+  }
+
+  await Promise.all(jobs);
+  if (!input.signal.aborted) onPartial?.(bundle, errors.slice(), false);
+  return { bundle, errors };
 }
 
 export function seatBundle(bundle: Bundle, input: Omit<GridLoadInput, 'signal'>, terrain: (lng: number, lat: number) => number | null, bboxKey: string): SeatedScene {

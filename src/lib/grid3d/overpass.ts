@@ -128,10 +128,15 @@ export function parseOverpass(payload: unknown, endpoint: string): OsmExtract {
   return { nodes, ways, relations, osmBaseDate, endpoint };
 }
 
+/** A hung mirror must not block the next one, or the USGS layers waiting beside it. */
+const ENDPOINT_TIMEOUT_MS = 12_000;
+
 async function postInterpreter(endpoint: string, query: string, signal: AbortSignal): Promise<unknown> {
   const response = await fetch(endpoint, {
     method: 'POST',
-    headers: { 'content-type': 'application/x-www-form-urlencoded;charset=UTF-8' },
+    // No charset parameter: that value is not CORS-safelisted and the browser
+    // preflight fails against these public interpreters.
+    headers: { 'content-type': 'application/x-www-form-urlencoded' },
     body: `data=${encodeURIComponent(query)}`,
     signal,
   });
@@ -149,6 +154,32 @@ async function postInterpreter(endpoint: string, query: string, signal: AbortSig
   return json;
 }
 
+function endpointSignal(parent: AbortSignal, ms: number): { signal: AbortSignal; done: () => void; timedOut: () => boolean } {
+  const ctrl = new AbortController();
+  let timed = false;
+  const timer = setTimeout(() => {
+    timed = true;
+    ctrl.abort();
+  }, ms);
+  const onAbort = () => ctrl.abort();
+  if (parent.aborted) ctrl.abort();
+  else parent.addEventListener('abort', onAbort, { once: true });
+  return {
+    signal: ctrl.signal,
+    done: () => {
+      clearTimeout(timer);
+      parent.removeEventListener('abort', onAbort);
+    },
+    timedOut: () => timed && !parent.aborted,
+  };
+}
+
+/** A replica with a broken database answers instantly with no date and no features. */
+function replicaHealthy(data: OsmExtract): boolean {
+  if (data.nodes.size || data.ways.length || data.relations.length) return true;
+  return data.osmBaseDate != null;
+}
+
 export async function fetchOsm(bbox: BBox, signal: AbortSignal): Promise<OsmExtract> {
   const snapped = snapBBox(bbox);
   const hit = cachedOsm(snapped);
@@ -156,14 +187,18 @@ export async function fetchOsm(bbox: BBox, signal: AbortSignal): Promise<OsmExtr
   const query = queryFor(snapped);
   let last = 'OpenStreetMap request failed';
   for (const endpoint of OVERPASS_ENDPOINTS) {
+    const attempt = endpointSignal(signal, ENDPOINT_TIMEOUT_MS);
     try {
-      const json = await postInterpreter(endpoint, query, signal);
+      const json = await postInterpreter(endpoint, query, attempt.signal);
       const parsed = parseOverpass(json, endpoint);
+      if (!replicaHealthy(parsed)) throw new Error(`${endpoint} returned an empty replica`);
       rememberOsm(snapped, parsed);
       return parsed;
     } catch (err) {
       if (signal.aborted) throw err;
-      last = err instanceof Error ? err.message : String(err);
+      last = attempt.timedOut() ? `${endpoint} timed out` : err instanceof Error ? err.message : String(err);
+    } finally {
+      attempt.done();
     }
   }
   throw new Error(last);

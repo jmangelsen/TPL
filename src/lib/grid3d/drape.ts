@@ -53,9 +53,9 @@ export function syncDrapedLayers(map: Map, solar: DrapePolygon[], footprints: Dr
       source: PLANT_FOOT_SOURCE_ID,
       paint: {
         'fill-extrusion-color': ['get', 'color'],
-        'fill-extrusion-height': 4,
+        'fill-extrusion-height': 3,
         'fill-extrusion-base': 0,
-        'fill-extrusion-opacity': 0.72,
+        'fill-extrusion-opacity': 0.28,
       },
     });
   }

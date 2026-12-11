@@ -1,6 +1,6 @@
 import { useEffect, useState, type RefObject } from 'react';
 import type { FeatureCollection, Point } from 'geojson';
-import type { Map } from 'maplibre-gl';
+import { LngLat, type Map } from 'maplibre-gl';
 import { groundBBox } from '../../../lib/grid3d/geo';
 import { GRID3D_DETAIL_MIN_ZOOM } from '../../../lib/grid3d/lod';
 import { clearGridRecords } from '../../../lib/grid3d/records';
@@ -42,12 +42,17 @@ export function useGrid3dAssets(opts: {
 
     let dead = false;
     let timer = 0;
+    let terrainTimer = 0;
     let spinTimer = 0;
     let spinDeg = 0;
     let abort: AbortController | null = null;
     let loaded: BundleResult | null = null;
     let lastKey = '';
     let awaitingTerrain = true;
+    let generation = 0;
+    let sourcesPending = false;
+    let inflightBox: string | null = null;
+    let coveredBox: string | null = null;
     const runtimePromise: Promise<Runtime> = import('../../../lib/grid3d/runtime');
 
     const clearSpin = () => {
@@ -81,10 +86,10 @@ export function useGrid3dAssets(opts: {
       }, 125);
     };
 
-    const seat = async (): Promise<boolean> => {
+    const seat = async (snapshot: BundleResult | null = loaded, token = generation, pending = sourcesPending): Promise<boolean> => {
       const live = opts.mapRef.current;
       const runtime = await runtimePromise;
-      if (dead || !live || !loaded) return false;
+      if (dead || token !== generation || !live || !snapshot) return false;
       const zoom = live.getZoom();
       const detailNow = zoom >= GRID3D_DETAIL_MIN_ZOOM;
       setDetail(detailNow);
@@ -95,15 +100,21 @@ export function useGrid3dAssets(opts: {
       }
       const terrain = (lng: number, lat: number) => {
         try {
-          const z = live.queryTerrainElevation([lng, lat]);
-          return z == null || !Number.isFinite(z) ? null : z;
+          // queryTerrainElevation returns 0 where the DEM tile has not loaded.
+          // The drawn-mesh sample is undefined until the surface under the model exists.
+          const mesh = (live as Map & {
+            terrain?: { getDrawnElevationForLngLat?: (lnglat: LngLat, ownDemOnly?: boolean) => number | undefined };
+          }).terrain;
+          const drawn = mesh?.getDrawnElevationForLngLat?.(new LngLat(lng, lat));
+          if (drawn == null || !Number.isFinite(drawn)) return null;
+          return drawn;
         } catch {
           return null;
         }
       };
       const center = live.getCenter();
       const bboxKey = `${center.lng.toFixed(3)}:${center.lat.toFixed(3)}:${zoom.toFixed(1)}:${opts.plantsVisible}:${opts.transmissionVisible}`;
-      const scene = runtime.seatBundle(loaded.bundle, {
+      const scene = runtime.seatBundle(snapshot.bundle, {
         bbox: groundBBox(center.lng, center.lat, zoom, 1, 1),
         bands: opts.bands,
         techOn: opts.techOn,
@@ -111,17 +122,21 @@ export function useGrid3dAssets(opts: {
         transmissionVisible: opts.transmissionVisible,
         eia: opts.plants,
       }, terrain, bboxKey);
+      if (dead || token !== generation) return false;
       if (!scene.ready) {
         setNote('Waiting for terrain tiles…');
         return false;
       }
-      if (scene.key === lastKey) return true;
-      runtime.syncDrape(live, scene);
-      lastKey = scene.key;
-      await publish(scene, true);
+      if (scene.key !== lastKey) {
+        runtime.syncDrape(live, scene);
+        lastKey = scene.key;
+        await publish(scene, true);
+      }
+      if (dead || token !== generation) return false;
       const empty = scene.towers.length + scene.wires.length + scene.turbines.length + scene.solar.length + scene.plants.length === 0;
-      if (loaded.errors.length && empty) setNote('Asset sources did not respond. The flat lines stay.');
-      else if (loaded.errors.length) setNote('Some asset sources did not respond.');
+      if (pending && empty) setNote('Loading OpenStreetMap, USWTDB, and USPVDB…');
+      else if (snapshot.errors.length && empty) setNote('Asset sources did not respond. The flat lines stay.');
+      else if (snapshot.errors.length) setNote('Some asset sources did not respond.');
       else setNote('');
       return true;
     };
@@ -145,12 +160,21 @@ export function useGrid3dAssets(opts: {
       const canvas = live.getCanvas();
       const center = live.getCenter();
       const bbox = groundBBox(center.lng, center.lat, live.getZoom(), canvas.clientWidth, canvas.clientHeight);
+      const boxKey = `${bbox.west.toFixed(2)}:${bbox.south.toFixed(2)}:${bbox.east.toFixed(2)}:${bbox.north.toFixed(2)}`;
+      if (boxKey === inflightBox || boxKey === coveredBox) {
+        awaitingTerrain = true;
+        void seat();
+        return;
+      }
       abort?.abort();
+      inflightBox = boxKey;
       abort = new AbortController();
       const signal = abort.signal;
+      generation += 1;
+      sourcesPending = true;
       setNote('Loading OpenStreetMap, USWTDB, and USPVDB…');
       try {
-        const next = await runtime.loadBundle({
+        await runtime.loadBundle({
           bbox,
           bands: opts.bands,
           techOn: opts.techOn,
@@ -158,14 +182,32 @@ export function useGrid3dAssets(opts: {
           transmissionVisible: opts.transmissionVisible,
           eia: opts.plants,
           signal,
+        }, (bundle, errors, pending) => {
+          if (dead || signal.aborted) return;
+          const snapshot: BundleResult = {
+            bundle: {
+              assembled: {
+                towers: bundle.assembled.towers.slice(),
+                spans: bundle.assembled.spans.slice(),
+                plants: bundle.assembled.plants.slice(),
+              },
+              turbines: bundle.turbines.slice(),
+              solar: bundle.solar.slice(),
+            },
+            errors: errors.slice(),
+          };
+          const token = ++generation;
+          loaded = snapshot;
+          sourcesPending = pending;
+          void seat(snapshot, token, pending);
         });
-        if (dead || signal.aborted) return;
-        loaded = next;
-        await seat();
       } catch (err) {
         if (dead || signal.aborted) return;
         console.warn('[grid3d]', err);
         setNote('Asset sources did not respond. The flat lines stay.');
+      } finally {
+        if (!signal.aborted) coveredBox = boxKey;
+        if (inflightBox === boxKey) inflightBox = null;
       }
     };
 
@@ -174,20 +216,24 @@ export function useGrid3dAssets(opts: {
       window.clearTimeout(timer);
       timer = window.setTimeout(() => { void fetchAndSeat(); }, 400);
     };
-    const onIdle = () => {
+    const retrySeat = () => {
       if (!awaitingTerrain) return;
       void seat().then((ready) => {
-        if (ready) awaitingTerrain = false;
+        if (ready && !sourcesPending) awaitingTerrain = false;
       });
     };
+    const onIdle = () => retrySeat();
 
     void fetchAndSeat();
     map.on('moveend', scheduleFetch);
     map.on('idle', onIdle);
+    // Tile loads do not always emit another idle after the fetch resolves.
+    terrainTimer = window.setInterval(retrySeat, 700);
 
     return () => {
       dead = true;
       window.clearTimeout(timer);
+      window.clearInterval(terrainTimer);
       clearSpin();
       abort?.abort();
       map.off('moveend', scheduleFetch);

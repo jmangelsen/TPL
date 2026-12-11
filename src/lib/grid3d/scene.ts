@@ -192,7 +192,8 @@ export function seatScene(opts: {
   }
 
   const ready = attempted === 0 || missed / attempted < 0.45;
-  const zKey = towers[0] ? Math.round(towers[0].position[2]) : 0;
+  const zOf = (point?: [number, number, number] | null) => (point ? Math.round(point[2]) : 'x');
+  const zKey = `${zOf(towers[0]?.position)}:${zOf(turbines.find((row) => row.base)?.base)}:${zOf(plants[0]?.position)}`;
   return {
     key: `${opts.bboxKey}:${towers.length}:${wires.length}:${turbines.length}:${plants.length}:${solar.length}:${zKey}`,
     ready,

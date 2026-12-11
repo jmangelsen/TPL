@@ -16,46 +16,41 @@ function clamp(n: number, lo: number, hi: number): number {
 }
 
 /**
- * Turn and tilt while holding `around` on its current screen pixel.
- * MapLibre keeps that lng/lat (on the terrain, when terrain is on) fixed for the gesture.
- * With no anchor, the hold is the terrain under the middle of the view.
+ * Turn and tilt the terrain camera.
+ * `around` is accepted so callers can keep passing the pointer anchor.
+ * MapLibre drops a bearing or zoom change when easeTo also sets `around` while
+ * terrain is on (the turn shows up only on the next drag), so these buttons
+ * ease the angle directly. Right-drag still orbits the point under the pointer.
  */
 export function orbitBy(
   map: Map,
   bearingDelta: number,
   pitchDelta: number,
-  around: [number, number] | null,
+  _around: [number, number] | null,
 ): void {
-  const pivot = around ?? [map.getCenter().lng, map.getCenter().lat];
   map.easeTo({
     bearing: map.getBearing() + bearingDelta,
     pitch: clamp(map.getPitch() + pitchDelta, 0, map.getMaxPitch()),
-    zoom: map.getZoom(),
-    around: pivot,
     duration: 320,
     essential: true,
   });
 }
 
-/** Zoom toward a point. Scroll-wheel zoom already does this; the on-screen buttons use the same anchor. */
-export function zoomBy(map: Map, delta: number, around: [number, number] | null): void {
-  const pivot = around ?? [map.getCenter().lng, map.getCenter().lat];
+/** Zoom in place. Scroll-wheel zoom still aims at the cursor. */
+export function zoomBy(map: Map, delta: number, _around: [number, number] | null): void {
   map.easeTo({
     zoom: clamp(map.getZoom() + delta, map.getMinZoom(), map.getMaxZoom()),
-    around: pivot,
     duration: 280,
     essential: true,
   });
 }
 
-/** North-up, default terrain pitch, still looking at the same anchor. */
-export function resetOrbit(map: Map, around: [number, number] | null): void {
-  const pivot = around ?? [map.getCenter().lng, map.getCenter().lat];
+/** North-up at the default terrain pitch, still looking at the same center. */
+export function resetOrbit(map: Map, _around: [number, number] | null): void {
   map.easeTo({
     bearing: 0,
     pitch: VIEW3D_PITCH,
     zoom: map.getZoom(),
-    around: pivot,
     duration: 480,
     essential: true,
   });

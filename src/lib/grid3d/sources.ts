@@ -15,12 +15,13 @@ export const EIA_SOURCE = 'EIA-860M';
 export const EIA_HREF = 'https://www.eia.gov/electricity/data/eia860m/';
 
 /**
- * Overpass endpoints, in try order.
- * maps.vk.com allows use in projects. The FOSSGIS instance (overpass-api.de)
- * discourages app traffic and blocks many cloud addresses, so it is the fallback.
+ * Overpass endpoints, in try order. Each one is given a short timeout in the client.
+ * openstreetmap.fr and maps.mail.ru answer with a current replica and allow browser CORS.
+ * maps.vk.com is a last resort: it often accepts the connection and never writes a body.
+ * overpass-api.de is omitted because it blocks many cloud addresses and then hangs.
  */
 export const OVERPASS_ENDPOINTS = [
+  'https://overpass.openstreetmap.fr/api/interpreter',
+  'https://maps.mail.ru/osm/tools/overpass/api/interpreter',
   'https://maps.vk.com/osm/tools/overpass/api/interpreter',
-  'https://overpass.private.coffee/api/interpreter',
-  'https://overpass-api.de/api/interpreter',
 ];
