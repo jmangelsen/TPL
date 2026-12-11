@@ -1,4 +1,4 @@
-import type { Map } from 'maplibre-gl';
+import type { ImageSource, Map } from 'maplibre-gl';
 import { GRID_BASEMAP, TX_BAND_DEFS } from '../gridTheme';
 import {
   emissiveLineColor,
@@ -12,10 +12,10 @@ import { nightFactor, type SunPose } from './sun';
 
 const VIIRS_SOURCE = 'tpl-viirs';
 const VIIRS_LAYER = 'tpl-viirs';
+const HORIZON_SOURCE = 'tpl-viirs-horizon';
+const HORIZON_LAYER = 'tpl-viirs-horizon';
 const VEIL_SOURCE = 'tpl-night-veil';
 const VEIL_LAYER = 'tpl-night-veil';
-const WINDOW_IMAGE = 'tpl-windows';
-const BUILDING_LAYER = 'tpl-buildings-3d';
 const IMAGERY_LAYER = 'tpl-usgs-imagery';
 const HILLSHADE_LAYER = 'tpl-hillshade';
 
@@ -54,30 +54,10 @@ function drapeAnchor(map: Map): string | undefined {
 function stackDrape(map: Map): void {
   const anchor = drapeAnchor(map);
   if (!anchor) return;
-  for (const id of [IMAGERY_LAYER, VEIL_LAYER, HILLSHADE_LAYER, VIIRS_LAYER]) {
+  for (const id of [IMAGERY_LAYER, VEIL_LAYER, HILLSHADE_LAYER, VIIRS_LAYER, HORIZON_LAYER]) {
     if (!map.getLayer(id) || id === anchor) continue;
     try { map.moveLayer(id, anchor); } catch { /* layer was removed mid-update */ }
   }
-}
-
-function ensureWindows(map: Map): void {
-  if (map.hasImage(WINDOW_IMAGE)) return;
-  const width = 64;
-  const height = 32;
-  const canvas = document.createElement('canvas');
-  canvas.width = width;
-  canvas.height = height;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) return;
-  ctx.fillStyle = '#100e0c';
-  ctx.fillRect(0, 0, width, height);
-  const lights = ['#ffd7a1', '#ffb15a', '#fff1d2', '#1a1612', '#e89a55', '#ffe6bf'];
-  for (let col = 0; col < 4; col++) {
-    ctx.fillStyle = lights[col % lights.length];
-    ctx.fillRect(6 + col * 15, 7, 8, 16);
-  }
-  const image = ctx.getImageData(0, 0, width, height);
-  map.addImage(WINDOW_IMAGE, image, { pixelRatio: 2 });
 }
 
 function ensureVeil(map: Map): void {
@@ -122,6 +102,61 @@ function ensureViirs(map: Map): void {
         'raster-brightness-max': 1,
       },
     }, drapeAnchor(map));
+  }
+}
+
+const HORIZON_FALLBACK: [[number, number], [number, number], [number, number], [number, number]] = [
+  [-105.2, 39.9],
+  [-104.7, 39.9],
+  [-104.7, 39.5],
+  [-105.2, 39.5],
+];
+
+function ensureHorizon(map: Map): void {
+  if (!map.getSource(HORIZON_SOURCE)) {
+    map.addSource(HORIZON_SOURCE, {
+      type: 'image',
+      coordinates: HORIZON_FALLBACK,
+    });
+  }
+  if (map.getLayer(HORIZON_LAYER)) return;
+  map.addLayer({
+    id: HORIZON_LAYER,
+    type: 'raster',
+    source: HORIZON_SOURCE,
+    paint: {
+      'raster-opacity': 0,
+      'raster-fade-duration': 0,
+      'raster-resampling': 'linear',
+      'raster-layer-blend': 'plus-lighter',
+    },
+  }, drapeAnchor(map));
+}
+
+/** Distance-masked Black Marble for the ground past the street lamps. Hidden at regional zooms. */
+export function syncHorizonMarble(
+  map: Map,
+  coordinates: [[number, number], [number, number], [number, number], [number, number]] | null,
+  image?: ImageBitmap,
+): void {
+  try {
+    ensureHorizon(map);
+    stackDrape(map);
+  } catch {
+    return;
+  }
+  if (!map.getLayer(HORIZON_LAYER)) return;
+  if (!coordinates || !image) {
+    try { map.setPaintProperty(HORIZON_LAYER, 'raster-opacity', 0); } catch { /* layer gone */ }
+    return;
+  }
+  const source = map.getSource(HORIZON_SOURCE) as ImageSource | undefined;
+  try {
+    source?.updateImage({ image, coordinates });
+    map.setPaintProperty(HORIZON_LAYER, 'raster-opacity', 1);
+    map.setPaintProperty(HORIZON_LAYER, 'raster-layer-blend', 'plus-lighter');
+  } catch {
+    /* image source is optional */
   }
 }
 
@@ -182,40 +217,13 @@ function applyNightReadability(map: Map, night: number): void {
   }
 }
 
-function syncWindows(map: Map, night: number, zoom: number): void {
-  if (!map.getLayer(BUILDING_LAYER)) return;
-  const lit = night > 0.4 && zoom >= 15;
-  try {
-    if (lit) {
-      ensureWindows(map);
-      map.setPaintProperty(BUILDING_LAYER, 'fill-extrusion-pattern', WINDOW_IMAGE);
-      map.setPaintProperty(BUILDING_LAYER, 'fill-extrusion-vertical-gradient', false);
-      map.setPaintProperty(BUILDING_LAYER, 'fill-extrusion-color', [
-        'match',
-        ['%', ['coalesce', ['to-number', ['get', 'osm_id']], ['to-number', ['id']], 1], 4],
-        0, '#1c1814',
-        1, '#241c16',
-        2, '#16141a',
-        '#201a16',
-      ]);
-      map.setPaintProperty(BUILDING_LAYER, 'fill-extrusion-opacity', 0.94);
-    } else {
-      map.setPaintProperty(BUILDING_LAYER, 'fill-extrusion-pattern', '');
-      map.setPaintProperty(BUILDING_LAYER, 'fill-extrusion-vertical-gradient', true);
-      map.setPaintProperty(BUILDING_LAYER, 'fill-extrusion-color', '#3a4656');
-      map.setPaintProperty(BUILDING_LAYER, 'fill-extrusion-opacity', 0.72);
-    }
-  } catch {
-    /* pattern paint is optional */
-  }
-}
-
 /** Regional Black Marble under the labels, and point lights from zoom 10. */
 export function syncNightLayers(map: Map, pose: SunPose, cityLights: boolean): void {
   const night = nightFactor(pose.altitudeDeg);
   const zoom = map.getZoom();
   ensureVeil(map);
   ensureViirs(map);
+  ensureHorizon(map);
   stackDrape(map);
   if (map.getLayer(VEIL_LAYER)) map.setPaintProperty(VEIL_LAYER, 'fill-opacity', nightVeilOpacity(night));
   if (map.getLayer(VIIRS_LAYER)) {
@@ -229,13 +237,12 @@ export function syncNightLayers(map: Map, pose: SunPose, cityLights: boolean): v
   }
   syncNightPoints(map, night, cityLights);
   applyNightReadability(map, night);
-  syncWindows(map, cityLights ? night : 0, zoom);
 }
 
 export function clearNightLayers(map: Map): void {
-  syncWindows(map, 0, 0);
   applyNightReadability(map, 0);
   syncNightPoints(map, 0, false);
+  syncHorizonMarble(map, null);
   for (const id of [VIIRS_LAYER, VEIL_LAYER]) {
     if (!map.getLayer(id)) continue;
     try { map.setPaintProperty(id, id === VIIRS_LAYER ? 'raster-opacity' : 'fill-opacity', 0); } catch { /* layer gone */ }

@@ -174,6 +174,7 @@ export function useGrid3dAssets(opts: {
         structures: scene.plants.map((plant) => ({
           id: plant.record.id,
           role: plant.role ?? null,
+          model: plant.model,
           title: plant.record.title,
           lng: plant.position[0],
           lat: plant.position[1],

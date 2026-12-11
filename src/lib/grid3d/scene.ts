@@ -10,7 +10,7 @@ import { haversineM, type LngLat } from './geo';
 import { seatOnTerrain } from '../seating';
 import { seatConductor } from './conductors';
 import { placeStructurePad, placeTurbinePad } from './placePad';
-import { BLADE_NATIVE_RADIUS, MODEL_FOOTPRINT, MODEL_NATIVE_HEIGHT, type ModelKind } from './gltf';
+import { BLADE_NATIVE_RADIUS, MODEL_FOOTPRINT, MODEL_NATIVE_HEIGHT, modelForStructure, type ModelKind } from './gltf';
 import type { PlantDraft, SpanDraft, TowerDraft } from './assemble';
 import type { GridRecord } from './records';
 import type { SolarArray, WindTurbine } from './usgs';
@@ -233,20 +233,38 @@ export function seatScene(opts: {
       for (const structure of structures) {
         const seated = placeStructurePad(structure, opts.terrain, structureColor(structure.role, null));
         if (!seated) continue;
-        const model = modelForRole(structure.role, tech);
-        const footprint = MODEL_FOOTPRINT[model];
+        const model = modelForStructure({
+          role: structure.role,
+          widthM: structure.widthM,
+          depthM: structure.depthM,
+          heightM: structure.heightM,
+          coolingMethod: structure.coolingMethod,
+          painted: structure.painted,
+          tech,
+        });
+        const footprint = MODEL_FOOTPRINT[model] || { w: 20, d: 20 };
         const nativeH = MODEL_NATIVE_HEIGHT[model];
-        const xy = footprint
-          ? Math.min(2.4, Math.max(structure.widthM, structure.depthM) / Math.max(footprint.w, footprint.d))
-          : 1;
-        const scaleX = footprint ? Math.min(2.6, Math.max(0.2, structure.widthM / footprint.w)) : xy;
-        const scaleY = footprint ? Math.min(2.6, Math.max(0.2, structure.depthM / footprint.d)) : xy;
+        let scaleX = structure.widthM / footprint.w;
+        let scaleY = structure.depthM / footprint.d;
+        let scaleZ = structure.heightM / nativeH;
+        if (model === 'stack' || model === 'stack-marked' || model === 'cooling-tower' || model === 'tank') {
+          const round = Math.min(scaleX, scaleY);
+          scaleX = round;
+          scaleY = round;
+        }
+        if (model === 'tank-horizontal') {
+          const diameter = structure.depthM / footprint.d;
+          scaleX = structure.widthM / footprint.w;
+          scaleY = diameter;
+          scaleZ = diameter;
+        }
         plants.push({
           position: [structure.lng, structure.lat, seated.z],
           model,
-          scale: [scaleX, scaleY, Math.min(2.8, Math.max(0.12, structure.heightM / nativeH))],
-          heading: structure.headingDeg,
-          color: structureColor(structure.role, tech),
+          scale: [clampScale(scaleX), clampScale(scaleY), clampScale(scaleZ, 0.12, 3.2)],
+          // Deck yaw 0 points model +X east. headingDeg is the bearing of that axis.
+          heading: 90 - structure.headingDeg,
+          color: [255, 255, 255, 255],
           record,
           gradeZ: seated.gradeZ,
           floorZ: seated.z,
@@ -279,33 +297,25 @@ export function seatScene(opts: {
 }
 
 const STRUCTURE_COLOR: Record<StructureRole, [number, number, number, number]> = {
-  stack: [214, 210, 202, 255],
-  cooling: [186, 196, 206, 255],
-  boiler: [132, 138, 146, 255],
-  hall: [158, 162, 168, 255],
-  coal: [72, 64, 56, 255],
-  switch: [176, 182, 188, 255],
-  tank: [184, 188, 194, 255],
+  stack: [186, 184, 176, 255],
+  cooling: [168, 174, 178, 255],
+  boiler: [176, 170, 158, 255],
+  hall: [176, 170, 158, 255],
+  coal: [42, 40, 38, 255],
+  switch: [150, 154, 158, 255],
+  tank: [170, 174, 178, 255],
 };
+
+function clampScale(value: number, lo = 0.2, hi = 3.4): number {
+  if (!Number.isFinite(value)) return 1;
+  return Math.min(hi, Math.max(lo, value));
+}
 
 function structureColor(role: StructureRole, tech: string | null): [number, number, number, number] {
   if (role === 'boiler' && (tech === 'Natural Gas' || tech === 'Oil')) return plantRgba(tech);
   return STRUCTURE_COLOR[role];
 }
 
-function modelForRole(role: StructureRole, tech: string | null): ModelKind {
-  if (role === 'stack') return 'stack';
-  if (role === 'cooling') return 'cooling-tower';
-  if (role === 'coal') return 'coal';
-  if (role === 'switch') return 'switch';
-  if (role === 'tank') return 'tank';
-  if (role === 'boiler') {
-    if (tech === 'Natural Gas' || tech === 'Oil') return 'gas-hall';
-    if (tech === 'Hydro') return 'dam';
-    return 'boiler';
-  }
-  return 'hall';
-}
 
 function techAllowed(tech: string, techOn: Record<string, boolean> | null): boolean {
   if (!techOn) return true;

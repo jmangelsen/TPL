@@ -2,9 +2,17 @@ import type { Layer } from '@deck.gl/core';
 import { PathLayer, PolygonLayer, ScatterplotLayer } from '@deck.gl/layers';
 import { ScenegraphLayer, SimpleMeshLayer } from '@deck.gl/mesh-layers';
 import { GRID3D_LAYER_IDS } from './ids';
-import { modelAsset, type ModelKind } from './gltf';
+import { buildModelMesh, modelAsset, type ModelKind } from './gltf';
 import { plantRgba, plantShadeRgba } from './styleAdapter';
 import { STANDARD_MATERIAL } from '../seating';
+
+/** Phong response for plant meshes. Ambient is above the campus default so a low sun still shows the wall color. */
+const PLANT_MATERIAL = {
+  ambient: 2.35,
+  diffuse: 0.58,
+  shininess: 10,
+  specularColor: [90, 96, 104] as [number, number, number],
+};
 import { panelMesh } from './solarPanels';
 import type { GridRecord } from './records';
 import type { SeatedPlant, SeatedScene, SeatedTower, SeatedTurbine, SeatedWire } from './scene';
@@ -13,16 +21,42 @@ type Pickable = { record: GridRecord };
 
 const PLANT_LAYER: Partial<Record<ModelKind, string>> = {
   'cooling-tower': GRID3D_LAYER_IDS.plantCooling,
+  'cooling-cell': GRID3D_LAYER_IDS.plantCoolingCell,
+  'cooling-bank': GRID3D_LAYER_IDS.plantCoolingBank,
   'gas-hall': GRID3D_LAYER_IDS.plantGas,
   dam: GRID3D_LAYER_IDS.plantDam,
   battery: GRID3D_LAYER_IDS.plantBattery,
   hall: GRID3D_LAYER_IDS.plantHall,
   stack: GRID3D_LAYER_IDS.plantStack,
+  'stack-marked': GRID3D_LAYER_IDS.plantStackMarked,
   boiler: GRID3D_LAYER_IDS.plantBoiler,
   coal: GRID3D_LAYER_IDS.plantCoal,
   switch: GRID3D_LAYER_IDS.plantSwitch,
   tank: GRID3D_LAYER_IDS.plantTank,
+  'tank-horizontal': GRID3D_LAYER_IDS.plantTankHorizontal,
 };
+
+const plantMeshes = new Map<ModelKind, ReturnType<typeof meshFromKind>>();
+
+function meshFromKind(kind: ModelKind) {
+  const mesh = buildModelMesh(kind);
+  return {
+    attributes: {
+      POSITION: { value: mesh.positions, size: 3 },
+      NORMAL: { value: mesh.normals, size: 3 },
+      COLOR_0: { value: mesh.colors, size: 3 },
+    },
+    indices: { value: mesh.indices, size: 1 },
+  };
+}
+
+function plantMesh(kind: ModelKind) {
+  const cached = plantMeshes.get(kind);
+  if (cached) return cached;
+  const mesh = meshFromKind(kind);
+  plantMeshes.set(kind, mesh);
+  return mesh;
+}
 
 const PANEL_MESH = (() => {
   const mesh = panelMesh();
@@ -169,11 +203,19 @@ export function staticGridLayers(scene: SeatedScene, zoom = 16): Layer[] {
   for (const [model, rows] of plantsByModel) {
     const id = PLANT_LAYER[model];
     if (!id) continue;
-    layers.push(modelLayer(id, model, rows, {
-      getPosition: (row: SeatedPlant) => row.position,
-      getScale: (row: SeatedPlant) => row.scale,
-      getColor: (row: SeatedPlant) => row.color,
-      getOrientation: (row: SeatedPlant) => [0, row.heading, 0],
+    layers.push(new SimpleMeshLayer<SeatedPlant>({
+      id,
+      data: rows,
+      mesh: plantMesh(model),
+      pickable: true,
+      // The shared day ambient is about 0.28. A higher material ambient keeps
+      // shaded siding and roofs in the gray range instead of dropping to black.
+      material: PLANT_MATERIAL,
+      getPosition: (row) => row.position,
+      getScale: (row) => row.scale,
+      // Vertex colors carry siding, roof, and concrete. White leaves them intact.
+      getColor: [255, 255, 255, 255],
+      getOrientation: (row) => [0, row.heading, 0],
     }));
   }
   return layers;
