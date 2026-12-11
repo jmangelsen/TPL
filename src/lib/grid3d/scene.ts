@@ -8,12 +8,12 @@ import { plantHex, plantRgba, voltageRgba, voltageShownAtZoom } from './styleAda
 import { sagMeters, spanElevations } from './catenary';
 import { plantRecord, solarRecord, towerRecord, turbineRecord, wireRecord } from './cards';
 import { haversineM, offsetPolyline, resamplePolyline, type LngLat } from './geo';
+import { bufferRing, gradePad, seatFootprint, seatOnTerrain, squareFootprint } from '../seating';
 import { BLADE_NATIVE_RADIUS, MODEL_NATIVE_HEIGHT, type ModelKind } from './gltf';
 import type { PlantDraft, PlantModelKind, SpanDraft, TowerDraft } from './assemble';
 import type { GridRecord } from './records';
 import type { SolarArray, WindTurbine } from './usgs';
 import { voltageColor } from './voltage';
-import { seatFootprint, squareFootprint } from '../seating';
 
 export type TerrainFn = (lng: number, lat: number) => number | null;
 
@@ -42,6 +42,10 @@ export type SeatedTurbine = {
   bladeScale: number;
   nacelleScale: number;
   record: GridRecord;
+  /** Median grade of the turbine pad, in drawn-mesh meters. */
+  gradeZ?: number;
+  skirtBottom?: number;
+  padRing?: LngLat[];
 };
 
 export type SeatedPlant = {
@@ -50,6 +54,11 @@ export type SeatedPlant = {
   scale: number;
   color: [number, number, number, number];
   record: GridRecord;
+  /** Cut/fill elevation of the footprint, in drawn-mesh meters. */
+  gradeZ?: number;
+  floorZ?: number;
+  skirtBottom?: number;
+  padRing?: LngLat[];
 };
 
 export type SeatedSkirt = {
@@ -145,14 +154,16 @@ export function seatScene(opts: {
   if (opts.plantsVisible && techAllowed('Wind', opts.techOn)) {
     for (const turbine of opts.turbines) {
       attempted += 1;
-      const seated = seatFootprint(squareFootprint(turbine.lng, turbine.lat, 16), opts.terrain);
+      const ring = squareFootprint(turbine.lng, turbine.lat, 16);
+      const seated = seatFootprint(ring, opts.terrain);
       if (!seated) {
         missed += 1;
         continue;
       }
+      const graded = gradePad(ring, opts.terrain, 10, 0);
       const z = seated.padElev;
-      if (seated.skirtDepth >= 0.75) {
-        skirts.push(skirtFor(squareFootprint(turbine.lng, turbine.lat, 16), seated.padElev, seated.skirtDepth, plantRgba('Wind')));
+      if (seated.skirtDepth > 0) {
+        skirts.push(skirtFor(ring, seated.padElev, seated.skirtDepth, plantRgba('Wind')));
       }
       const record = turbineRecord(turbine);
       records.push(record);
@@ -164,6 +175,9 @@ export function seatScene(opts: {
         bladeScale: drawable ? ((turbine.rotorDiameterM as number) / 2) / BLADE_NATIVE_RADIUS : 0,
         nacelleScale: drawable ? Math.min(1.8, Math.max(0.55, (turbine.rotorDiameterM as number) / 130)) : 0,
         record,
+        gradeZ: graded?.gradeZ,
+        skirtBottom: graded?.skirtBottom,
+        padRing: ring,
       });
     }
   }
@@ -183,12 +197,14 @@ export function seatScene(opts: {
         // Turbines and arrays come from USWTDB / USPVDB. The OSM polygon is only a footprint.
       }
       attempted += 1;
-      const seated = seatFootprint(plant.rings[0] || [], opts.terrain);
-      if (!seated) {
+      const ring = plant.rings.find((row) => row.length >= 4) ?? (plant.rings[0]?.length >= 3 ? plant.rings[0] : undefined);
+      const seated = ring ? seatFootprint(ring, opts.terrain) : null;
+      const graded = ring ? gradePad(ring, opts.terrain, 10, 0) : null;
+      const z = seated?.padElev ?? seatOnTerrain(plant.centroid[0], plant.centroid[1], opts.terrain);
+      if (z == null) {
         missed += 1;
         continue;
       }
-      const z = seated.padElev;
       const match = nearestEia(plant.centroid, eia);
       const record = plantRecord(plant, match);
       records.push(record);
@@ -197,15 +213,20 @@ export function seatScene(opts: {
       if (plant.model && plant.tech !== 'Wind' && plant.tech !== 'Solar') {
         const shorter = Math.min(plant.widthM, plant.depthM);
         const scale = Math.min(1.35, Math.max(0.4, shorter / 280));
+        const padRing = ring ? bufferRing(ring, 4) : undefined;
         plants.push({
           position: [plant.centroid[0], plant.centroid[1], z],
           model: plant.model,
           scale,
           color: plantRgba(plant.tech),
           record,
+          gradeZ: graded?.gradeZ,
+          floorZ: graded?.floorZ ?? z,
+          skirtBottom: graded?.skirtBottom,
+          padRing,
         });
-        if (seated.skirtDepth >= 0.25) {
-          skirts.push(skirtFor(plant.rings[0], seated.padElev, seated.skirtDepth, plantRgba(plant.tech)));
+        if (seated && padRing && seated.skirtDepth > 0) {
+          skirts.push(skirtFor(padRing, seated.padElev, seated.skirtDepth, plantRgba(plant.tech)));
         }
       }
     }

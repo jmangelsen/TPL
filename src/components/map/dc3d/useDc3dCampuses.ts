@@ -9,6 +9,8 @@ import { markersVisible, modelsVisible } from '../../../lib/dc3d/lod';
 import { loadDc3dGeometry } from '../../../lib/dc3d/load';
 import { campusCard } from '../../../lib/dc3d/popup';
 import { CAMPUS_LANDMARK } from '../../../lib/gridStyle';
+import { sampleSeatingTerrain } from '../../../lib/terrain/drawnElevation';
+import { reloadGradedTerrain, setTerrainPadGroup, terrainPatchStats, type TerrainPad } from '../../../lib/terrain/gradeDem';
 import type { DcCampus, DcGeometryCampus } from '../../../lib/dc3d/types';
 
 type Dc3dLayers = typeof import('../../../lib/dc3d/layers');
@@ -18,6 +20,44 @@ type MapRef = RefObject<Map | null>;
 const SOURCE = 'dc3d-campuses';
 const MARKERS = 'dc3d-markers';
 const LABELS = 'dc3d-marker-labels';
+const SITE_SOURCE = 'dc3d-sites';
+const SITE_FILL = 'dc3d-site-fill';
+const SITE_LINE = 'dc3d-site-line';
+
+function syncSites(map: Map, sites: { id: string; ring: [number, number][] }[], show: boolean): void {
+  const data = {
+    type: 'FeatureCollection' as const,
+    features: sites.map((site) => ({
+      type: 'Feature' as const,
+      properties: { id: site.id },
+      geometry: { type: 'Polygon' as const, coordinates: [site.ring] },
+    })),
+  };
+  const source = map.getSource(SITE_SOURCE) as { setData?: (next: typeof data) => void } | undefined;
+  if (source?.setData) source.setData(data);
+  else if (!map.getSource(SITE_SOURCE)) map.addSource(SITE_SOURCE, { type: 'geojson', data });
+  const before = map.getLayer(MARKERS) ? MARKERS : undefined;
+  if (!map.getLayer(SITE_FILL) && map.getSource(SITE_SOURCE)) {
+    map.addLayer({
+      id: SITE_FILL,
+      type: 'fill',
+      source: SITE_SOURCE,
+      paint: { 'fill-color': '#9aabb8', 'fill-opacity': 0.04 },
+    }, before);
+  }
+  if (!map.getLayer(SITE_LINE) && map.getSource(SITE_SOURCE)) {
+    map.addLayer({
+      id: SITE_LINE,
+      type: 'line',
+      source: SITE_SOURCE,
+      paint: { 'line-color': '#d5dee6', 'line-width': 1.35, 'line-opacity': 0.8 },
+    }, before);
+  }
+  const vis = show && sites.length ? 'visible' : 'none';
+  for (const id of [SITE_FILL, SITE_LINE]) {
+    if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', vis);
+  }
+}
 
 function markerData() {
   return {
@@ -123,6 +163,8 @@ export function useDc3dCampuses(opts: {
   const overlayRef = useRef<MapboxOverlay | null>(null);
   const geometryRef = useRef<DcGeometryCampus[] | null>(null);
   const layersRef = useRef<Dc3dLayers | null>(null);
+  const padBook = useRef(new globalThis.Map<string, TerrainPad>());
+  const padRev = useRef(0);
 
   useEffect(() => {
     const map = mapRef.current;
@@ -222,6 +264,7 @@ export function useDc3dCampuses(opts: {
       if (!geometry || !layers || cancelled) return;
       if (!visibleRef.current || !modelsVisible(true, map.getZoom())) {
         setDc3dDeckLayers([]);
+        syncSites(map, [], false);
         return;
       }
       const b = map.getBounds();
@@ -232,24 +275,56 @@ export function useDc3dCampuses(opts: {
       const south = b.getSouth() - padLat;
       const north = b.getNorth() + padLat;
       const key = `${west.toFixed(2)}:${south.toFixed(2)}:${east.toFixed(2)}:${north.toFixed(2)}:${map.getZoom().toFixed(1)}`;
+      const center = map.getCenter();
       const inView = geometry.filter((g) => {
         const campus = findCampus(g.id);
         if (!campus) return false;
-        return campus.lon >= west && campus.lon <= east && campus.lat >= south && campus.lat <= north;
+        if (campus.lon >= west && campus.lon <= east && campus.lat >= south && campus.lat <= north) return true;
+        const dy = (campus.lat - center.lat) * 111320;
+        const dx = (campus.lon - center.lng) * 111320 * Math.cos((center.lat * Math.PI) / 180);
+        return Math.hypot(dx, dy) < 2800;
       });
       if (!inView.length) {
         setDc3dDeckLayers([]);
+        syncSites(map, [], false);
         seatKey.current = key;
         return;
       }
-      const seat = (lng: number, lat: number) => map.queryTerrainElevation([lng, lat]);
+      const seat = (lng: number, lat: number) => sampleSeatingTerrain(map, lng, lat);
       const { missed, total } = layers.terrainMisses(inView, seat);
-      if (total && missed >= total * 0.45) {
+      const markerHit = inView.some((row) => {
+        const campus = findCampus(row.id);
+        return campus != null && seat(campus.lon, campus.lat) != null;
+      });
+      if (!markerHit && total && missed >= total * 0.45) {
         if (!seatKey.current) setDc3dDeckLayers([]);
         return;
       }
       seatKey.current = key;
-      setDc3dDeckLayers(layers.dc3dLayers(inView, seat));
+      const built = layers.dc3dLayers(inView, seat);
+      setDc3dDeckLayers(built.layers);
+      syncSites(map, built.sites, true);
+      const exaggeration = map.getTerrain()?.exaggeration || 1;
+      let padsChanged = false;
+      for (const pad of built.pads) {
+        const next = { id: pad.id, ring: pad.ring, elevationM: pad.gradeZ / exaggeration };
+        const prev = padBook.current.get(pad.id);
+        if (!prev || Math.abs(prev.elevationM - next.elevationM) > 1.5) {
+          padBook.current.set(pad.id, next);
+          padsChanged = true;
+        }
+      }
+      if (padsChanged) {
+        const rev = setTerrainPadGroup('dc3d', [...padBook.current.values()]);
+        if (rev !== padRev.current) {
+          padRev.current = rev;
+          reloadGradedTerrain(map);
+        }
+      }
+      const seatReport = built.fit.map((row) => ({ ...row, name: findCampus(row.id)?.name ?? row.id }));
+      const host = window as Window & { __dc3dSeat?: unknown; __dc3dPatch?: unknown };
+      host.__dc3dSeat = seatReport;
+      host.__dc3dPatch = terrainPatchStats();
     };
 
     const schedule = () => {
@@ -273,11 +348,19 @@ export function useDc3dCampuses(opts: {
 
     map.on('moveend', schedule);
     map.on('idle', schedule);
+    map.on('terrain', schedule);
+    const retry = window.setInterval(schedule, 800);
     return () => {
       cancelled = true;
       map.off('moveend', schedule);
       map.off('idle', schedule);
+      map.off('terrain', schedule);
+      window.clearInterval(retry);
       if (raf) window.cancelAnimationFrame(raf);
+      syncSites(map, [], false);
+      padBook.current.clear();
+      padRev.current = setTerrainPadGroup('dc3d', []);
+      reloadGradedTerrain(map);
     };
   }, [mapRef, ready, mode3d, visible, opts.deckRef]);
 
