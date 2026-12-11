@@ -129,14 +129,14 @@ export function useGridRouting(mapRef: React.MutableRefObject<any>, selection: R
         : routeFitPadding(map);
       if (pts.some(p => { const q = map.project(p as any); return q.x < pad.left || q.y < pad.top || q.x > W - pad.right || q.y > H - pad.bottom; })) {
         const xs = pts.map(p => p[0]), ys = pts.map(p => p[1]);
-        map.fitBounds([[Math.min(...xs), Math.min(...ys)], [Math.max(...xs), Math.max(...ys)]], { padding: pad, maxZoom: map.getZoom(), duration: 900 });
+        map.fitBounds([[Math.min(...xs), Math.min(...ys)], [Math.max(...xs), Math.max(...ys)]], { padding: pad, maxZoom: map.getZoom(), duration: 900, pitch: map.getPitch(), bearing: map.getBearing() });
         if (savedView.current) setShowBack(true);
       }
     }
   }, [route, ready, dockTick, placement.dock, placement.x, placement.y, placement.sheetH]);
 
   const flyTo = (p: RoutePath) => {
-    mapRef.current?.flyTo({ center: [p.plant.lon, p.plant.lat], zoom: Math.max(mapRef.current.getZoom(), 8), duration: 900 });
+    mapRef.current?.flyTo({ center: [p.plant.lon, p.plant.lat], zoom: Math.max(mapRef.current.getZoom(), 8), pitch: mapRef.current.getPitch(), bearing: mapRef.current.getBearing(), duration: 900 });
     if (savedView.current) setShowBack(true);
   };
 
@@ -157,7 +157,9 @@ export function useGridRouting(mapRef: React.MutableRefObject<any>, selection: R
   const panel = selection ? (
     <div className="tpl-ogw-route">
       <div className="tpl-ogw-section-title">Power path · approximate</div>
-      {route.status === 'loading' && <div className="tpl-ogw-note">Tracing connected lines…</div>}
+      {route.status === 'loading' && (
+        <div className="tpl-skel" aria-busy="true" aria-label="Tracing connected lines"><span /><span /></div>
+      )}
       {route.status === 'error' && <div className="tpl-ogw-note">{route.msg}</div>}
       {route.status === 'ok' && route.result && (<>
         {selection.type === 'transmission' && graphRef.current && (() => { const e = edgeIndex(graphRef.current!, selection.props?.OBJECTID); return e !== undefined ? <div className="tpl-ogw-note">This line: {graphRef.current!.edgeKm[e].toFixed(1)} km (HIFLD geometry)</div> : null; })()}

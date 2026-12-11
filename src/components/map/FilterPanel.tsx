@@ -3,24 +3,13 @@ import { Layers, Zap, Server, ChevronDown, ChevronRight, PanelLeftClose, Droplet
 import { announceLegendSheet, isPhonePanel, PhoneSheetBackdrop, PhoneSheetBar, useCloseForCardSheet, useCloseForOtherSheet, usePhonePanel } from './phonePanel';
 import type { LayerVisibility, TechFilter, TxBandFilter } from './InfrastructureMap';
 import { PLANT_SIZE_KEY, PLANT_TECH_COLORS, TX_BAND_DEFS } from '../../lib/gridTheme';
+import { CAMPUS_LANDMARK, FUEL_TYPES } from '../../lib/gridStyle';
 import { OutageLegendNote } from './outage-banner/OutageLegendNote';
 import { SearchBar, type MapSearchHit } from './SearchBar';
 import { TplMark } from './TplMark';
 import './legendSidebar.css';
 
-const TECH_ORDER = [
-  { id: 'Solar', label: 'Solar' },
-  { id: 'Wind', label: 'Wind' },
-  { id: 'Hydro', label: 'Hydro' },
-  { id: 'Nuclear', label: 'Nuclear' },
-  { id: 'Natural Gas', label: 'Gas' },
-  { id: 'Coal', label: 'Coal' },
-  { id: 'Storage', label: 'Storage' },
-  { id: 'Oil', label: 'Oil' },
-  { id: 'Geothermal', label: 'Geothermal' },
-  { id: 'Biomass', label: 'Biomass' },
-  { id: 'Other', label: 'Other' },
-];
+const TECH_ORDER = FUEL_TYPES;
 
 const DC_COLORS: { id: string; color: string }[] = [
   { id: 'Hyperscale', color: '#FFD166' },
@@ -37,17 +26,20 @@ interface FilterPanelProps {
   txBands: TxBandFilter;
   onToggleTxBand: (band: keyof TxBandFilter) => void;
   onSearchSelect?: (result: MapSearchHit) => void;
+  relief?: boolean;
+  counts?: { voltage: Record<string, number>; fuel: Record<string, number> } | null;
 }
 
 function Check({ on }: { on: boolean }) {
   return <span className="tpl-legend-check" aria-hidden>{on ? <i /> : null}</span>;
 }
 
-function Row({ on, onClick, swatch, label }: { on: boolean; onClick: () => void; swatch: React.ReactNode; label: string }) {
+function Row({ on, onClick, swatch, label, count }: { on: boolean; onClick: () => void; swatch: React.ReactNode; label: string; count?: number | null }) {
   return (
     <button type="button" className={'tpl-legend-row' + (on ? '' : ' is-off')} onClick={onClick} aria-pressed={on}>
       {swatch}
       <span className="tpl-legend-name">{label}</span>
+      {count != null && <span className="tpl-legend-count">{count > 999 ? '999+' : count}</span>}
       <Check on={on} />
     </button>
   );
@@ -62,8 +54,11 @@ function Line({ color }: { color: string }) {
 function Diamond({ color }: { color: string }) {
   return <span className="tpl-legend-swatch tpl-legend-diamond" style={{ background: color, color }} />;
 }
+function Hall({ color }: { color: string }) {
+  return <span className="tpl-legend-swatch tpl-legend-hall" style={{ background: color, color }} />;
+}
 
-export function FilterPanel({ layerVis, onToggleLayer, techFilter, onToggleTech, txBands, onToggleTxBand, onSearchSelect }: FilterPanelProps) {
+export function FilterPanel({ layerVis, onToggleLayer, techFilter, onToggleTech, txBands, onToggleTxBand, onSearchSelect, relief = false, counts = null }: FilterPanelProps) {
   const phone = usePhonePanel();
   const [collapsed, setCollapsed] = useState(isPhonePanel);
   const [focusSearch, setFocusSearch] = useState(0);
@@ -145,9 +140,17 @@ export function FilterPanel({ layerVis, onToggleLayer, techFilter, onToggleTech,
               on={!!txBands[band.id]}
               onClick={() => onToggleTxBand(band.id)}
               label={band.label}
+              count={counts?.voltage[band.id]}
               swatch={<Line color={band.color} />}
             />
           ))}
+          {open.voltage && (
+            <p className="tpl-legend-note">
+              {relief
+                ? '345 kV and above from the regional view. Lower voltages appear as you zoom in. Lines follow the terrain.'
+                : '345 kV and above from the national view. 230 kV, then 100 kV, then under 100 kV appear as you zoom in.'}
+            </p>
+          )}
         </section>
 
         <section className="tpl-legend-sec">
@@ -161,6 +164,7 @@ export function FilterPanel({ layerVis, onToggleLayer, techFilter, onToggleTech,
               on={techFilter[tech.id] ?? false}
               onClick={() => onToggleTech(tech.id)}
               label={tech.label}
+              count={counts?.fuel[tech.id]}
               swatch={<Dot color={PLANT_TECH_COLORS[tech.id]} />}
             />
           ))}
@@ -181,7 +185,11 @@ export function FilterPanel({ layerVis, onToggleLayer, techFilter, onToggleTech,
               </div>
             ))}
           </div>
-          <p className="tpl-legend-note">Circle area follows megawatts, up to 2,500 MW. Smaller plants appear as you zoom in.</p>
+          <p className="tpl-legend-note">
+            {relief
+              ? 'Marks follow the same fuel colors in 3D. Capacity columns are optional in the terrain panel. 500 MW and up at a national zoom; smaller plants appear closer in.'
+              : 'Circle area follows megawatts, up to 2,500 MW. 500 MW and up at a national zoom; smaller plants appear as you zoom in.'}
+          </p>
         </section>
 
         <section className="tpl-legend-sec">
@@ -190,15 +198,24 @@ export function FilterPanel({ layerVis, onToggleLayer, techFilter, onToggleTech,
             <span>Data centers</span>
             {open.dc ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
           </button>
-          {open.dc && DC_COLORS.map((dc) => (
-            <div key={dc.id} className="tpl-legend-row" style={{ cursor: 'default' }}>
-              <Diamond color={dc.color} />
-              <span className="tpl-legend-name">{dc.id}</span>
-            </div>
-          ))}
+          {open.dc && (
+            <>
+              {DC_COLORS.map((dc) => (
+                <div key={dc.id} className="tpl-legend-row" style={{ cursor: 'default' }}>
+                  <Diamond color={dc.color} />
+                  <span className="tpl-legend-name">{dc.id}</span>
+                </div>
+              ))}
+              <div className="tpl-legend-row" style={{ cursor: 'default' }}>
+                <Hall color={CAMPUS_LANDMARK.color} />
+                <span className="tpl-legend-name">{CAMPUS_LANDMARK.label}</span>
+              </div>
+            </>
+          )}
         </section>
         <OutageLegendNote />
       </div>
+      {!phone && <div id="tpl-legend-live-slot" className="tpl-legend-live-slot" />}
       <div className="tpl-legend-foot">EIA · HIFLD · Natural Earth</div>
     </aside>
   );

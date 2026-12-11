@@ -1,4 +1,5 @@
 import type { Map } from 'maplibre-gl';
+import { gradedTerrainTiles, installGradedDemProtocol } from './gradeDem';
 
 /** AWS Open Data copy of the Mapzen / Tilezen terrarium tiles. No key. */
 export const TERRAIN_SOURCE_ID = 'tpl-terrarium';
@@ -7,6 +8,12 @@ export const TERRAIN_TILES =
   'https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png';
 
 export const TERRAIN_MAX_ZOOM = 15;
+
+/** DEM tiles stop at z15. A camera at z17 must still query the z15 mesh. */
+export function terrainQueryZoom(zoom: number): number {
+  if (!Number.isFinite(zoom)) return TERRAIN_MAX_ZOOM;
+  return Math.min(TERRAIN_MAX_ZOOM, Math.max(0, zoom));
+}
 
 /**
  * Compact form of the credit block required by
@@ -21,30 +28,43 @@ export const TERRAIN_ATTRIBUTION =
   'EU-DEM / Copernicus. ETOPO1 / NOAA. Mexico INEGI. ' +
   'New Zealand Crown copyright. Norway © Kartverket. UK © Environment Agency.';
 
-export function ensureTerrainSource(map: Map): void {
-  if (map.getSource(TERRAIN_SOURCE_ID)) return;
-  map.addSource(TERRAIN_SOURCE_ID, {
-    type: 'raster-dem',
-    tiles: [TERRAIN_TILES],
-    encoding: 'terrarium',
-    tileSize: 256,
-    maxzoom: TERRAIN_MAX_ZOOM,
-    attribution: TERRAIN_ATTRIBUTION,
-  });
+/**
+ * Add the shared Terrarium DEM. Returns false when the stylesheet has not
+ * finished parsing yet (`addSource` throws "Style is not done loading").
+ *
+ * Do not gate this on `map.isStyleLoaded()`. That flag stays false while any
+ * source still has a tile in flight, including power-line tiles that never
+ * finish, so a gate there leaves the mesh off for the whole session.
+ */
+export function ensureTerrainSource(map: Map): boolean {
+  installGradedDemProtocol();
+  try {
+    if (map.getSource(TERRAIN_SOURCE_ID)) return true;
+  } catch {
+    return false;
+  }
+  try {
+    map.addSource(TERRAIN_SOURCE_ID, {
+      type: 'raster-dem',
+      tiles: [gradedTerrainTiles()],
+      encoding: 'terrarium',
+      tileSize: 256,
+      // Tiles exist from z0. The mesh still samples a coarser LOD than the visual zoom
+      // (MapLibre builds the skirt from a lower zoom), so regional relief needs extra exaggeration.
+      minzoom: 0,
+      maxzoom: TERRAIN_MAX_ZOOM,
+      attribution: TERRAIN_ATTRIBUTION,
+    });
+    return true;
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    if (!/not done loading/i.test(message)) console.warn('[terrain] source skipped', err);
+    return false;
+  }
 }
 
-/*
-Unused. The source above is the whole DEM. A later 3D view can turn it on
-without adding another tileset:
-
-export function enableTerrain3D(map: Map): void {
-  ensureTerrainSource(map);
-  map.setTerrain({ source: TERRAIN_SOURCE_ID, exaggeration: 1.4 });
-  map.easeTo({ pitch: 60, duration: 800 });
-}
-
-Buildings and data centers would then be fill-extrusion layers, with height
-taken from building levels or from data-center capacity scaled to meters.
-map.queryTerrainElevation returns a height only after setTerrain is on.
-Do not call this from the public map. Hillshade stays a flat raster layer.
-*/
+/**
+ * The 3D view calls map.setTerrain({ source: TERRAIN_SOURCE_ID }) on this
+ * same keyless raster-dem. Hillshade and the mesh share one tileset.
+ * No API key and no env var. See src/lib/terrain/mode3d.ts.
+ */

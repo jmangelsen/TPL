@@ -1,0 +1,206 @@
+/**
+ * Day and night colors for the draped city: real-width streets, sidewalks,
+ * and plain building masses. No facade texture.
+ */
+
+/** Buildings are clean volumes. This stays false so a window texture cannot sneak back in. */
+export const BUILDING_FACADE_TEXTURE = false;
+
+export const STREET_MIN_ZOOM = 14;
+export const SIDEWALK_MIN_ZOOM = 16;
+export const MASS_MIN_ZOOM = 14;
+export const SIDEWALK_WIDTH_M = 2;
+
+const DAY_WALL: [number, number, number, number] = [212, 206, 196, 255];
+const DAY_ROOF: [number, number, number, number] = [164, 156, 144, 255];
+const DAY_AO: [number, number, number, number] = [150, 142, 130, 255];
+/** Dark slate, the light end of #2b3138–#343b44, so a mass reads against the night basemap. */
+const NIGHT_WALL: [number, number, number, number] = [52, 59, 68, 255];
+/** A step lighter than the wall so the roof plane reads. */
+const NIGHT_ROOF: [number, number, number, number] = [64, 73, 84, 255];
+const NIGHT_EDGE: [number, number, number, number] = [74, 84, 96, 230];
+const WARM: [number, number, number] = [255, 168, 88];
+
+/**
+ * Day masses take the scene sun. Night masses are unlit.
+ * `material: false` does not set the unlit flag, and the night ambient is a dim blue that crushes a dark albedo to a hole.
+ */
+export function buildingMaterial(night: number): {
+  unlit?: boolean;
+  ambient: number;
+  diffuse: number;
+  shininess: number;
+  specularColor: [number, number, number];
+} {
+  if (night >= 0.35) return { unlit: true, ambient: 1, diffuse: 0, shininess: 1, specularColor: [0, 0, 0] };
+  return { ambient: 0.64, diffuse: 0.52, shininess: 28, specularColor: [210, 216, 224] };
+}
+
+export interface StreetClass {
+  id: string;
+  classes: string[];
+  widthM: number;
+}
+
+/**
+ * Asphalt width in true meters. A motorway way is one carriageway.
+ * The ribbon is a ground polygon of this width, so zoom, pitch, and relief do not scale it.
+ * Residential includes the `minor` tag the dark style uses.
+ */
+export const STREET_CLASSES: StreetClass[] = [
+  { id: 'motorway', classes: ['motorway'], widthM: 13 },
+  { id: 'trunk', classes: ['trunk'], widthM: 16 },
+  { id: 'primary', classes: ['primary'], widthM: 14 },
+  { id: 'secondary', classes: ['secondary'], widthM: 12 },
+  { id: 'tertiary', classes: ['tertiary'], widthM: 12 },
+  { id: 'residential', classes: ['residential', 'living_street', 'minor', 'unclassified'], widthM: 8 },
+  { id: 'service', classes: ['service'], widthM: 6 },
+];
+
+const WIDTH_BY_CLASS = new Map<string, number>();
+for (const group of STREET_CLASSES) {
+  for (const cls of group.classes) WIDTH_BY_CLASS.set(cls, group.widthM);
+}
+
+export function roadWidthMeters(cls: string): number | null {
+  return WIDTH_BY_CLASS.get(cls) ?? null;
+}
+
+/** Meter width of the ribbon. Zoom and exaggeration are ignored on purpose: there is no pixel floor. */
+export function ribbonWidthM(cls: string, _zoom?: number, _exaggeration?: number): number | null {
+  return roadWidthMeters(cls);
+}
+
+/**
+ * Deck.gl's meter stroke multiplies by 1/cos(latitude) on top of a scale that
+ * already includes that factor, so an 8 m road draws about 30% wide. Multiplying
+ * the stroke by cos(latitude) cancels it. The factor does not depend on zoom,
+ * pitch, or relief.
+ */
+export function ribbonWidthScale(lat: number): number {
+  const c = Math.cos((lat * Math.PI) / 180);
+  return c > 0.25 ? c : 0.25;
+}
+
+/** Curb sits 2 m outside the asphalt edge. */
+export function curbOffsetMeters(widthM: number): number {
+  return widthM / 2 + 2;
+}
+
+export function metersPerPixel(lat: number, zoom: number): number {
+  return (156543.03392 * Math.cos((lat * Math.PI) / 180)) / 2 ** zoom;
+}
+
+/** Nadir screen pixels of a meter width. Not a line width, and not a minimum. */
+export function ribbonPixels(widthM: number, lat: number, zoom: number): number {
+  const mpp = metersPerPixel(lat, zoom);
+  if (!Number.isFinite(mpp) || mpp <= 0) return 0;
+  return widthM / mpp;
+}
+
+export function asphaltColor(night: number): string {
+  return night >= 0.35 ? '#241f1c' : '#6e6860';
+}
+
+export function asphaltEdgeColor(night: number): string {
+  return night >= 0.35 ? '#3e3934' : '#a09990';
+}
+
+export function concreteColor(night: number): string {
+  return night >= 0.35 ? '#5c564f' : '#cbc3b8';
+}
+
+export function offsetPolyline(line: [number, number][], meters: number): [number, number][] {
+  if (line.length < 2 || meters === 0) return line.map((p) => [p[0], p[1]]);
+  const origin = line[0];
+  const lat = origin[1] * Math.PI / 180;
+  const mx = 111320 * Math.cos(lat);
+  const my = 110540;
+  const local = line.map(([lng, y]) => [(lng - origin[0]) * mx, (y - origin[1]) * my]);
+  const out: [number, number][] = [];
+  for (let i = 0; i < local.length; i++) {
+    const a = local[Math.max(0, i - 1)];
+    const b = local[Math.min(local.length - 1, i + 1)];
+    const dx = b[0] - a[0];
+    const dy = b[1] - a[1];
+    const len = Math.hypot(dx, dy) || 1;
+    const x = local[i][0] + (-dy / len) * meters;
+    const y = local[i][1] + (dx / len) * meters;
+    out.push([origin[0] + x / mx, origin[1] + y / my]);
+  }
+  return out;
+}
+
+export function pointNearPath(
+  lng: number,
+  lat: number,
+  paths: [number, number][][],
+  withinM: number,
+  meters: (aLng: number, aLat: number, bLng: number, bLat: number) => number,
+): boolean {
+  const within = withinM * withinM;
+  for (const path of paths) {
+    for (const p of path) {
+      const d = meters(lng, lat, p[0], p[1]);
+      if (d * d <= within) return true;
+    }
+  }
+  return false;
+}
+
+export interface WallBand {
+  fromM: number;
+  heightM: number;
+  color: [number, number, number, number];
+}
+
+function mixTowardWarm(
+  base: [number, number, number, number],
+  night: number,
+  spill: number,
+  heightT: number,
+): [number, number, number, number] {
+  const fade = (1 - Math.min(1, Math.max(0, heightT))) ** 1.8;
+  const amount = Math.max(0, Math.min(1, night)) * Math.max(0, Math.min(1, spill)) * 0.34 * fade;
+  return [
+    Math.round(base[0] + (WARM[0] - base[0]) * amount),
+    Math.round(base[1] + (WARM[1] - base[1]) * amount),
+    Math.round(base[2] + (WARM[2] - base[2]) * amount),
+    255,
+  ];
+}
+
+/** Wall slices in meters above the pad. Day is one tone plus a short darker base. Night warms the base and fades up. */
+export function wallBands(heightM: number, night: number, spill: number): WallBand[] {
+  const h = Math.max(2.4, heightM);
+  if (night < 0.35) {
+    const ao = Math.min(1.6, h * 0.2);
+    if (h < 4.5) return [{ fromM: 0, heightM: h, color: DAY_WALL }];
+    return [
+      { fromM: 0, heightM: ao, color: DAY_AO },
+      { fromM: ao, heightM: h - ao, color: DAY_WALL },
+    ];
+  }
+  const cuts = [0, 0.22, 0.55, 1];
+  const bands: WallBand[] = [];
+  for (let i = 0; i < 3; i++) {
+    const from = h * cuts[i];
+    const to = h * cuts[i + 1];
+    const mid = (cuts[i] + cuts[i + 1]) / 2;
+    bands.push({ fromM: from, heightM: to - from, color: mixTowardWarm(NIGHT_WALL, night, spill, mid) });
+  }
+  return bands;
+}
+
+export function roofColor(night: number): [number, number, number, number] {
+  return night >= 0.35 ? NIGHT_ROOF : DAY_ROOF;
+}
+
+export function edgeColor(night: number): [number, number, number, number] {
+  return night >= 0.35 ? NIGHT_EDGE : [58, 52, 46, 220];
+}
+
+export function wallTopColor(night: number): [number, number, number, number] {
+  const bands = wallBands(12, night, 0);
+  return bands[bands.length - 1].color;
+}
