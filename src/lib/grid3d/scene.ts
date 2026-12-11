@@ -4,21 +4,21 @@
  */
 
 import type { Feature, FeatureCollection, Point } from 'geojson';
-import { conductorRgba, plantHex, plantRgba, towerSteelRgba, voltageShownAtZoom } from './styleAdapter';
-import { sagMeters, spanElevations } from './catenary';
+import { conductorRgba, plantHex, plantRgba, towerSteelRgba, voltageRgba, voltageShownAtZoom } from './styleAdapter';
 import { plantRecord, solarRecord, towerRecord, turbineRecord, wireRecord } from './cards';
-import { haversineM, offsetPolyline, resamplePolyline, type LngLat } from './geo';
-import { gradePad, seatOnTerrain, squareFootprint } from '../seating';
+import { haversineM, type LngLat } from './geo';
+import { seatOnTerrain } from '../seating';
+import { seatConductor } from './conductors';
+import { placeStructurePad, placeTurbinePad } from './placePad';
 import { BLADE_NATIVE_RADIUS, MODEL_FOOTPRINT, MODEL_NATIVE_HEIGHT, modelForStructure, type ModelKind } from './gltf';
 import type { PlantDraft, SpanDraft, TowerDraft } from './assemble';
 import type { GridRecord } from './records';
 import type { SolarArray, WindTurbine } from './usgs';
 import { panelsInRing, type SolarPanel } from './solarPanels';
-import { structuresForPlant, type SiteStructure, type StructureRole } from './structures';
+import { structuresForPlant, type StructureRole } from './structures';
 
 export type TerrainFn = (lng: number, lat: number) => number | null;
 
-const CLEARANCE_M = 7;
 const EIA_MATCH_M = 2000;
 
 export type SeatedTower = {
@@ -32,6 +32,8 @@ export type SeatedTower = {
 export type SeatedWire = {
   path: [number, number, number][];
   color: [number, number, number, number];
+  /** Voltage color drawn under the metal core so the span reads on the dark basemap. */
+  glow: [number, number, number, number];
   width: number;
   record: GridRecord;
 };
@@ -143,7 +145,7 @@ export function seatScene(opts: {
     }
     for (const span of opts.spans) {
       if (opts.zoom != null && !voltageShownAtZoom(span.voltageKv, opts.zoom)) continue;
-      const built = seatSpan(span, opts.terrain);
+      const built = seatConductor(span, opts.terrain);
       attempted += 1;
       if (!built) {
         missed += 1;
@@ -154,14 +156,15 @@ export function seatScene(opts: {
       records.push(record);
       coveredPaths.push(span.path);
       const color = conductorRgba(span.voltageKv);
+      const glow = voltageRgba(span.voltageKv, 200);
       const lat = span.path[0]?.[1] ?? 39;
       const mpp = (156543.03392 * Math.cos((lat * Math.PI) / 180)) / 2 ** (opts.zoom ?? 16);
       // Three phases only when the spacing is wide enough to read as separate lines.
       if (span.spacingM / mpp >= 7) {
-        for (const path of built.phases) wires.push({ path, color, width: 3.4, record });
-        if (built.shield) wires.push({ path: built.shield, color, width: 1.8, record });
+        for (const path of built.phases) wires.push({ path, color, glow, width: 3.4, record });
+        if (built.shield) wires.push({ path: built.shield, color, glow, width: 1.8, record });
       } else {
-        wires.push({ path: built.centerPath, color, width: 2.6, record });
+        wires.push({ path: built.centerPath, color, glow, width: 2.6, record });
       }
     }
   }
@@ -170,23 +173,13 @@ export function seatScene(opts: {
   if (opts.plantsVisible && techAllowed('Wind', opts.techOn)) {
     for (const turbine of opts.turbines) {
       attempted += 1;
-      const ring = squareFootprint(turbine.lng, turbine.lat, 16);
-      const graded = gradePad(ring, opts.terrain, 8, 0);
-      const point = seatOnTerrain(turbine.lng, turbine.lat, opts.terrain);
-      if (point == null && !graded) {
+      const seated = placeTurbinePad(turbine.lng, turbine.lat, opts.terrain, plantRgba('Wind'));
+      if (!seated) {
         missed += 1;
         continue;
       }
-      const relief = graded ? graded.maxZ - graded.minZ : 0;
-      const usePad = Boolean(graded && relief <= 1.2 && (point == null || Math.abs(point - graded.gradeZ) <= 0.85));
-      const z = usePad && graded ? graded.gradeZ + 0.12 : point;
-      if (z == null) {
-        missed += 1;
-        continue;
-      }
-      if (usePad && graded && graded.skirtM >= 0.35 && graded.skirtM <= 1.2) {
-        skirts.push(skirtFor(ring, z, Math.min(graded.skirtM, 1), plantRgba('Wind')));
-      }
+      const z = seated.z;
+      if (seated.skirt) skirts.push(seated.skirt);
       const record = turbineRecord(turbine);
       records.push(record);
       const drawable = turbine.hubHeightM != null && turbine.rotorDiameterM != null;
@@ -197,9 +190,9 @@ export function seatScene(opts: {
         bladeScale: drawable ? ((turbine.rotorDiameterM as number) / 2) / BLADE_NATIVE_RADIUS : 0,
         nacelleScale: drawable ? Math.min(1.8, Math.max(0.55, (turbine.rotorDiameterM as number) / 130)) : 0,
         record,
-        gradeZ: usePad ? graded?.gradeZ : undefined,
-        skirtBottom: usePad ? graded?.skirtBottom : undefined,
-        padRing: usePad ? ring : undefined,
+        gradeZ: seated.gradeZ,
+        skirtBottom: seated.skirtBottom,
+        padRing: seated.padRing,
       });
     }
   }
@@ -238,7 +231,7 @@ export function seatScene(opts: {
         depthM: plant.depthM,
       }, plant.structures || []);
       for (const structure of structures) {
-        const seated = seatStructure(structure, opts.terrain);
+        const seated = placeStructurePad(structure, opts.terrain, structureColor(structure.role, null));
         if (!seated) continue;
         const model = modelForStructure({
           role: structure.role,
@@ -323,91 +316,6 @@ function structureColor(role: StructureRole, tech: string | null): [number, numb
   return STRUCTURE_COLOR[role];
 }
 
-function seatStructure(structure: SiteStructure, terrain: TerrainFn): {
-  z: number;
-  gradeZ?: number;
-  skirtBottom?: number;
-  padRing?: LngLat[];
-  skirt: SeatedSkirt | null;
-} | null {
-  const wide = Math.max(structure.widthM, structure.depthM);
-  const padRing = wide > 72 ? squareFootprint(structure.lng, structure.lat, 48) : structure.ring;
-  const graded = gradePad(padRing, terrain, 8, 0);
-  const point = seatOnTerrain(structure.lng, structure.lat, terrain);
-  if (point == null && !graded) return null;
-  const relief = graded ? graded.maxZ - graded.minZ : 0;
-  const offPoint = graded && point != null && Math.abs(point - graded.gradeZ) > 0.85;
-  if (!graded || relief > 1.2 || offPoint) {
-    if (point == null) return null;
-    return { z: point, gradeZ: undefined, skirtBottom: undefined, padRing: undefined, skirt: null };
-  }
-  const z = graded.gradeZ + 0.12;
-  const skirt = graded.skirtM >= 0.35 && graded.skirtM <= 1.8
-    ? skirtFor(padRing, z, Math.min(graded.skirtM, 1.4), structureColor(structure.role, null))
-    : null;
-  return { z, gradeZ: graded.gradeZ, skirtBottom: graded.skirtBottom, padRing, skirt };
-}
-
-function skirtFor(ring: LngLat[], padElev: number, skirtDepth: number, color: [number, number, number, number]): SeatedSkirt {
-  const base = padElev - skirtDepth;
-  return {
-    ring: ring.map(([lng, lat]) => [lng, lat, base]),
-    height: skirtDepth,
-    color: [color[0], color[1], color[2], 210],
-  };
-}
-
-function seatSpan(span: SpanDraft, terrain: TerrainFn): { phases: [number, number, number][][]; shield: [number, number, number][] | null; centerPath: [number, number, number][] } | null {
-  const samples = resamplePolyline(span.path, 32);
-  if (samples.length < 2) return null;
-  const ground = sampleGround(samples, terrain);
-  if (!ground) return null;
-  const sag = sagMeters(span.lengthM, span.voltageKv);
-  const tSamples = samples.map((coord, index) => ({ t: index / (samples.length - 1), ground: ground[index] }));
-  const phaseZ = spanElevations({ samples: tSamples, h1: span.h1, h2: span.h2, spanM: span.lengthM, sagM: sag, clearanceM: CLEARANCE_M });
-  const center = samples.map((coord, index) => [coord[0], coord[1], phaseZ[index]] as [number, number, number]);
-  const phases = [-span.spacingM, 0, span.spacingM].map((lateral) => {
-    const shifted = offsetPolyline(samples, lateral);
-    return shifted.map((coord, index) => [coord[0], coord[1], phaseZ[index]] as [number, number, number]);
-  });
-  let shield: [number, number, number][] | null = null;
-  if (span.shield1 != null && span.shield2 != null) {
-    const shieldZ = spanElevations({
-      samples: tSamples,
-      h1: span.shield1,
-      h2: span.shield2,
-      spanM: span.lengthM,
-      sagM: sag * 0.35,
-      clearanceM: CLEARANCE_M,
-    });
-    shield = samples.map((coord, index) => [coord[0], coord[1], shieldZ[index]]);
-  }
-  return { phases, shield, centerPath: center };
-}
-
-function sampleGround(samples: LngLat[], terrain: TerrainFn): number[] | null {
-  const raw = samples.map((coord) => terrain(coord[0], coord[1]));
-  if (raw[0] == null || raw[raw.length - 1] == null) return null;
-  const known: { index: number; z: number }[] = [];
-  raw.forEach((z, index) => {
-    if (z != null) known.push({ index, z });
-  });
-  return raw.map((z, index) => {
-    if (z != null) return z;
-    let prev = known[0];
-    let next = known[known.length - 1];
-    for (const point of known) {
-      if (point.index <= index) prev = point;
-      if (point.index >= index) {
-        next = point;
-        break;
-      }
-    }
-    if (prev.index === next.index) return prev.z;
-    const t = (index - prev.index) / (next.index - prev.index);
-    return prev.z + (next.z - prev.z) * t;
-  });
-}
 
 function techAllowed(tech: string, techOn: Record<string, boolean> | null): boolean {
   if (!techOn) return true;

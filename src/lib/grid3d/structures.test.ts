@@ -4,6 +4,7 @@ import { offsetMeters } from './geo';
 import { uncoveredLines } from './lineMask';
 import { panelMesh, panelsInRing } from './solarPanels';
 import { conductorPixels } from './deckLayers';
+import { flatLinesHidden } from './lod';
 import { conductorRgba, voltageRgba } from './styleAdapter';
 import { measureRing, roleOf, structuresForPlant, type FootprintHit } from './structures';
 import type { LngLat } from './geo';
@@ -46,6 +47,27 @@ test('a coal plant without footprints still gets a typed kit inside the ring', (
     assert.ok(row.lng > ring[0][0] && row.lng < ring[1][0]);
     assert.ok(row.lat < ring[0][1] && row.lat > ring[2][1]);
   }
+});
+
+test('a second stack does not sit on the fallback stack', () => {
+  const centroid: LngLat = [-104.578, 38.2094];
+  const east = offsetMeters(centroid[0], centroid[1], 80, 0);
+  const ring = ringAround(east[0], east[1], 70, 120);
+  const rows = structuresForPlant({
+    id: 'narrow',
+    tech: 'Coal',
+    centroid,
+    rings: [ring],
+    widthM: 200,
+    depthM: 240,
+  }, []);
+  const stacks = rows.filter((row) => row.role === 'stack');
+  assert.equal(stacks.length, 2);
+  const apart = Math.hypot(
+    (stacks[0].lng - stacks[1].lng) * 111320 * Math.cos((centroid[1] * Math.PI) / 180),
+    (stacks[0].lat - stacks[1].lat) * 110540,
+  );
+  assert.ok(apart > 20, String(apart));
 });
 
 test('an industrial building inside the plant is kept and a generator is dropped', () => {
@@ -126,6 +148,12 @@ test('conductor pixels stay thin and shrink as the camera pulls back', () => {
   assert.ok(close >= 2 && close <= 5);
   assert.ok(far < close);
   assert.ok(far >= 1.15 && far <= 2);
+});
+
+test('flat lines stay up until a smoothed chord or seated span is drawing', () => {
+  assert.equal(flatLinesHidden(true, false), false);
+  assert.equal(flatLinesHidden(true, true), true);
+  assert.equal(flatLinesHidden(false, true), false);
 });
 
 test('realistic conductors are dark metal with only a faint voltage tint', () => {

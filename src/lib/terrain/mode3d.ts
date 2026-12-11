@@ -178,16 +178,19 @@ export function syncDrapedSheets(map: Map, on: boolean): void {
   }
   for (const id of ids) {
     if (!map.getLayer(id)) continue;
-    const sheet = SHEET_IDS.has(id) || id.startsWith('landcover') || id.startsWith('landuse') || id.startsWith('live-');
+    const waterFill = id === 'water' || id.startsWith('water');
+    const sheet = SHEET_IDS.has(id) || id.startsWith('landcover') || id.startsWith('landuse') || id.startsWith('live-') || waterFill;
     if (!sheet) continue;
     if (on) {
       if (host.__tplFillOpacity[id] === undefined) {
         try { host.__tplFillOpacity[id] = map.getPaintProperty(id, 'fill-opacity'); }
         catch { host.__tplFillOpacity[id] = 1; }
       }
+      // Basemap water draped across a bank becomes a dark vertical wall. Drop it.
       const faded = id === 'water-stress-fill' ? 0.08
         : id === 'water-lakes-fill' ? 0.12
         : id.startsWith('live-') ? 0.06
+        : id === 'water' ? 0
         : 0.02;
       try {
         if (map.getPaintProperty(id, 'fill-opacity') !== faded) map.setPaintProperty(id, 'fill-opacity', faded);
@@ -235,6 +238,7 @@ export function syncBuildings(map: Map, on: boolean): void {
   try { setCityBuildings(map, on); } catch { /* city scene is optional */ }
   if (on) {
     try { syncCityScene(map); } catch { /* streets follow the lighting pass */ }
+    try { seatBuildingsUnderLines(map); } catch { /* deck order is optional */ }
   }
   reapplyPlantBuildingMask(map);
 }
@@ -245,6 +249,26 @@ function reapplyPlantBuildingMask(map: Map): void {
   void import('../grid3d/drape').then((mod) => {
     try { mod.reapplyBasemapBuildingMask(map); } catch { /* mask is optional */ }
   });
+}
+
+/** Keep building masses under transmission lines, and the deck overlay above both. */
+export function seatBuildingsUnderLines(map: Map): void {
+  const layers = map.getStyle()?.layers ?? [];
+  if (map.getLayer(BUILDING_LAYER)) {
+    const anchor = layers.find((layer) =>
+      layer.id.startsWith('tx-')
+      || layer.id.startsWith('context-transmission')
+      || layer.id === 'tpl-grid3d-fallback-lines',
+    );
+    const buildingAt = layers.findIndex((layer) => layer.id === BUILDING_LAYER);
+    const anchorAt = anchor ? layers.findIndex((layer) => layer.id === anchor.id) : -1;
+    if (anchor && buildingAt > anchorAt) {
+      try { map.moveLayer(BUILDING_LAYER, anchor.id); } catch { /* style settling */ }
+    }
+  }
+  if (map.getLayer('deck-layer-group-last')) {
+    try { map.moveLayer('deck-layer-group-last'); } catch { /* overlay not ready */ }
+  }
 }
 
 function unlockTilt(map: Map): void {

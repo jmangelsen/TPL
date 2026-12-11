@@ -74,9 +74,9 @@ export type SpanSample = {
 
 /**
  * Absolute elevations for one conductor.
- * Ends sit on terrain + attachment height. The catenary hangs under the chord.
- * Samples that would enter the terrain are lifted to ground + clearance so the
- * wire drapes over a ridge instead of cutting it.
+ * Ground is sampled at the two attachments only. The catenary hangs under that
+ * chord. A ridge between the towers does not pull the wire into a drape.
+ * Clearance is measured against the same endpoint chord, not against each bump.
  */
 export function spanElevations(opts: {
   samples: SpanSample[];
@@ -89,14 +89,15 @@ export function spanElevations(opts: {
   clearanceM: number;
 }): number[] {
   const { samples, h1, h2, spanM, sagM, clearanceM } = opts;
-  const out: number[] = [];
-  for (const sample of samples) {
+  if (!samples.length) return [];
+  const g0 = samples[0].ground;
+  const g1 = samples[samples.length - 1].ground;
+  const z0 = g0 + h1;
+  const z1 = g1 + h2;
+  return samples.map((sample) => {
     const t = sample.t;
-    const chord = h1 + (h2 - h1) * t;
-    const above = chord - catenaryDrop(spanM, sagM, t);
-    const absolute = sample.ground + above;
-    const floor = sample.ground + clearanceM;
-    out.push(Math.max(absolute, floor));
-  }
-  return out;
+    const groundChord = g0 + (g1 - g0) * t;
+    const wire = z0 + (z1 - z0) * t - catenaryDrop(spanM, sagM, t);
+    return Math.max(wire, groundChord + clearanceM);
+  });
 }

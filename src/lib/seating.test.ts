@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { patchTerrariumRgba, tileLngLat } from './terrain/gradeDem';
+import { terrainQueryZoom } from './terrain/dem';
 import {
   bufferRing,
   gradePad,
@@ -109,4 +110,10 @@ test('a square footprint is closed and surrounds the point', () => {
   const seat = seatFootprint(ring, () => 1500);
   assert.equal(seat?.padElev, 1500 + PAD_CLEARANCE_M);
   assert.ok(seat != null && Math.abs(seat.skirtDepth - (PAD_CLEARANCE_M + SKIRT_MARGIN_M)) < 1e-6);
+});
+
+test('terrain queries stay on the z15 terrarium mesh', () => {
+  assert.equal(terrainQueryZoom(17), 15);
+  assert.equal(terrainQueryZoom(12.4), 12.4);
+  assert.equal(terrainQueryZoom(Number.NaN), 15);
 });

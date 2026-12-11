@@ -1,0 +1,12 @@
+{
+  "terrainCutM": 1.5,
+  "terrainGapM": 2,
+  "conductorClearanceM": 6,
+  "towerOverlapM": 14,
+  "structureOverlapM2": 40,
+  "assetNearRoadM": 12,
+  "turbineBuildingM": 8,
+  "demZoom": 15,
+  "highM": 8,
+  "mediumM": 3
+}

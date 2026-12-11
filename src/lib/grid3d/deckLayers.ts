@@ -116,6 +116,21 @@ export function staticGridLayers(scene: SeatedScene, zoom = 16): Layer[] {
   }
 
   if (scene.wires.length) {
+    const wireWidth = (row: SeatedWire) => conductorPixels(row.width, row.path[0]?.[1] ?? 39, zoom);
+    layers.push(new PathLayer<SeatedWire>({
+      id: GRID3D_LAYER_IDS.wireGlow,
+      data: scene.wires,
+      pickable: false,
+      billboard: true,
+      jointRounded: true,
+      capRounded: true,
+      widthUnits: 'pixels',
+      widthMinPixels: 2.6,
+      widthMaxPixels: 8,
+      getPath: (row) => row.path,
+      getColor: (row) => row.glow,
+      getWidth: (row) => wireWidth(row) * 2.1,
+    }));
     layers.push(new PathLayer<SeatedWire>({
       id: GRID3D_LAYER_IDS.wire,
       data: scene.wires,
@@ -128,7 +143,7 @@ export function staticGridLayers(scene: SeatedScene, zoom = 16): Layer[] {
       widthMaxPixels: 5,
       getPath: (row) => row.path,
       getColor: (row) => row.color,
-      getWidth: (row) => conductorPixels(row.width, row.path[0]?.[1] ?? 39, zoom),
+      getWidth: wireWidth,
     }));
   }
 

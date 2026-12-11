@@ -64,7 +64,7 @@ test('unequal attachments follow the chord minus the sag', () => {
   assert.ok(Math.abs(chordMid - z[1] - 8) < 1e-3);
 });
 
-test('a ridge lifts the wire to clearance instead of letting it cut the terrain', () => {
+test('a ridge between the towers does not pull the catenary off the endpoint chord', () => {
   const samples = [
     { t: 0, ground: 1000 },
     { t: 0.25, ground: 1025 },
@@ -74,9 +74,8 @@ test('a ridge lifts the wire to clearance instead of letting it cut the terrain'
   ];
   const z = spanElevations({ samples, h1: 40, h2: 40, spanM: 400, sagM: 10, clearanceM: 7 });
   assert.ok(Math.abs(z[0] - 1040) < 1e-6);
-  samples.forEach((sample, index) => {
-    assert.ok(z[index] >= sample.ground + 7 - 1e-6, `sample ${index} dipped to ${z[index]}`);
-  });
+  assert.ok(Math.abs(z[2] - 1030) < 1e-3, `midspan climbed the ridge to ${z[2]}`);
+  assert.ok(z[2] < 1040, 'the wire does not follow the ridge crest');
 });
 
 test('degenerate sag leaves the chord', () => {

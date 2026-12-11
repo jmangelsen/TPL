@@ -5,8 +5,6 @@
 
 import type { Map as MapLibreMap } from 'maplibre-gl';
 import type { LngLat } from './geo';
-import { voltageHex } from './styleAdapter';
-
 const FALLBACK_SOURCE = 'tpl-grid3d-fallback-lines';
 const FALLBACK_LAYER = 'tpl-grid3d-fallback-lines';
 
@@ -34,53 +32,13 @@ export function uncoveredLines(lines: LngLat[][], spans: LngLat[][], matchM = 14
   return out;
 }
 
-/** Hide the doubled centerline by drawing only the HIFLD pieces with no tower span. */
-export function syncFallbackLines(map: MapLibreMap, spans: LngLat[][], active: boolean): void {
-  if (!active || !map.getSource('tpl-power-tiles')) {
-    if (map.getLayer(FALLBACK_LAYER)) map.removeLayer(FALLBACK_LAYER);
-    if (map.getSource(FALLBACK_SOURCE)) map.removeSource(FALLBACK_SOURCE);
-    return;
-  }
-  const raw = map.querySourceFeatures('tpl-power-tiles', { sourceLayer: 'transmission' });
-  const features: { type: 'Feature'; properties: { color: string }; geometry: { type: 'LineString'; coordinates: LngLat[] } }[] = [];
-  for (const feature of raw) {
-    const geom = feature.geometry;
-    if (!geom) continue;
-    const parts = geom.type === 'LineString'
-      ? [geom.coordinates as number[][]]
-      : geom.type === 'MultiLineString'
-        ? geom.coordinates as number[][][]
-        : [];
-    const color = voltageHex(Number(feature.properties?.VOLTAGE) || null);
-    for (const part of parts) {
-      const line = part.map((pair) => [pair[0], pair[1]] as LngLat);
-      if (line.length < 2) continue;
-      for (const piece of uncoveredLines([line], spans)) {
-      features.push({
-        type: 'Feature',
-        properties: { color },
-        geometry: { type: 'LineString', coordinates: piece },
-      });
-    }
-    }
-  }
-  const data = { type: 'FeatureCollection' as const, features };
-  const source = map.getSource(FALLBACK_SOURCE) as { setData?: (d: typeof data) => void } | undefined;
-  if (source?.setData) source.setData(data);
-  else if (!map.getSource(FALLBACK_SOURCE)) map.addSource(FALLBACK_SOURCE, { type: 'geojson', data });
-  if (!map.getLayer(FALLBACK_LAYER)) {
-    map.addLayer({
-      id: FALLBACK_LAYER,
-      type: 'line',
-      source: FALLBACK_SOURCE,
-      layout: { 'line-cap': 'round', 'line-join': 'round' },
-      paint: {
-        'line-color': ['get', 'color'],
-        'line-width': 1.6,
-        'line-opacity': 0.8,
-      },
-    });
-  }
+/**
+ * Drop the old draped HIFLD ribbon. The deck chord in fallbackLines.ts draws
+ * the uncovered pieces, so this layer must not come back and follow the mesh.
+ */
+export function syncFallbackLines(map: MapLibreMap, _spans: LngLat[][], _active: boolean): void {
+  if (map.getLayer(FALLBACK_LAYER)) map.removeLayer(FALLBACK_LAYER);
+  if (map.getSource(FALLBACK_SOURCE)) map.removeSource(FALLBACK_SOURCE);
 }
 
 function spanIndex(spans: LngLat[][]) {

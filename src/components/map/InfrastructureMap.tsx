@@ -29,13 +29,16 @@ import { TERRAIN_SOURCE_ID } from '../../lib/terrain/dem';
 import { readHillshade, syncHillshade, writeHillshade } from '../../lib/terrain/hillshade';
 import { columnFeature, pickPlantColumn } from '../../lib/terrain/plantColumns';
 import { flyToFeature, isTerrainDrawing } from '../../lib/terrain/navigate';
-import { syncDrapedSheets } from '../../lib/terrain/mode3d';
+import { syncDrapedSheets, VIEW3D_MAX_PITCH } from '../../lib/terrain/mode3d';
+import { bindCameraUrl, launchView } from '../../lib/map/cameraLink';
+import { flatLinesHidden } from '../../lib/grid3d/lod';
 
 const TerrainStudio = React.lazy(() => import('./terrain/TerrainStudio'));
 import { DockSkeleton, MapShortcuts } from './terrain/shortcuts';
 import type { MapboxOverlay } from '@deck.gl/mapbox';
 import { GridViewToggle, type GridView } from './grid3d/GridViewToggle';
 import { useGrid3dAssets } from './grid3d/useGrid3dAssets';
+import { ClashMarkers } from './clash/ClashMarkers';
 import { gridRecordCard } from '../../lib/grid3d/cards';
 import { GRID3D_MAP_LAYER_IDS } from '../../lib/grid3d/ids';
 import { pickGrid3dAsset } from '../../lib/grid3d/pick';
@@ -80,12 +83,15 @@ export const InfrastructureMap = () => {
   const [layersAdded, setLayersAdded] = useState(false);
   const [basemap, setBasemap] = useState<BasemapMode>(readBasemap);
   const [hillshade, setHillshade] = useState(readHillshade);
-  const [mode3d, setMode3d] = useState(false);
+  const [launch] = useState(() => launchView(window.location.href, {
+    lon: -98.5795, lat: 39.8283, zoom: 4, pitch: 0, bearing: 0,
+  }));
+  const [mode3d, setMode3d] = useState(launch.pitched);
   const [analysisColumns, setAnalysisColumns] = useState(false);
-  const mode3dRef = useRef(false);
+  const mode3dRef = useRef(launch.pitched);
   mode3dRef.current = mode3d;
-  const [gridView, setGridView] = useState<GridView>('analysis');
-  const gridViewRef = useRef<GridView>('analysis');
+  const [gridView, setGridView] = useState<GridView>(launch.realistic ? 'realistic' : 'analysis');
+  const gridViewRef = useRef<GridView>(launch.realistic ? 'realistic' : 'analysis');
   gridViewRef.current = gridView;
   const [spinBlades, setSpinBlades] = useState(true);
   const deckRef = useRef<MapboxOverlay | null>(null);
@@ -93,11 +99,11 @@ export const InfrastructureMap = () => {
   const grid3d = useGrid3dAssets({
     mapRef,
     ready: mapLoaded && layersAdded,
-    enabled: mode3d && gridView === 'realistic',
+    enabled: mode3d,
     plants: mapData?.plants ?? null,
     techOn: techVisibility,
     bands: txBands,
-    plantsVisible,
+    plantsVisible: plantsVisible && gridView === 'realistic',
     transmissionVisible,
     spin: spinBlades,
   });
@@ -233,11 +239,11 @@ const txColorExpr = (): ExpressionSpecification => [
     const map = new mapboxgl.Map({
       container: mapContainer.current,
       style: BASEMAP_STYLE,
-      center: [-98.5795, 39.8283],
-      zoom: 4,
-      pitch: 0,
-      bearing: 0,
-      maxPitch: 0,
+      center: [launch.view.lon, launch.view.lat],
+      zoom: launch.view.zoom,
+      pitch: launch.view.pitch,
+      bearing: launch.view.bearing,
+      maxPitch: launch.pitched ? VIEW3D_MAX_PITCH : 0,
       dragRotate: false,
       touchPitch: false,
       canvasContextAttributes: { antialias: true },
@@ -262,6 +268,7 @@ const txColorExpr = (): ExpressionSpecification => [
       map.resize();
       setMapError(null);
       setMapLoaded(true);
+      (window as Window & { __tplMap?: maplibregl.Map }).__tplMap = map;
 
       console.log('known-good-line source?', !!map.getSource('known-good-line'));
       console.log('known-good-line-layer?', !!map.getLayer('known-good-line-layer'));
@@ -430,7 +437,7 @@ const txColorExpr = (): ExpressionSpecification => [
 
     // 2. Transmission Visibility & Filtering
     const txLayers = TX_BAND_DEFS.flatMap(b => [`tx-${b.id}`, `tx-glow-${b.id}`]);
-    const ribbonsOff = mode3d && gridView === 'realistic' && grid3d.detail;
+    const ribbonsOff = flatLinesHidden(mode3d, grid3d.linesLive);
 
     txLayers.forEach(id => {
       if (map.getLayer(id)) {
@@ -468,7 +475,7 @@ const txColorExpr = (): ExpressionSpecification => [
     });
     if (map.getTerrain()) syncDrapedSheets(map, true);
 
-  }, [plantsVisible, transmissionVisible, techVisibility, txBands, dcsVisible, substationsVisible, waterVisible, mapLoaded, mapData, layersAdded, mode3d, gridView, grid3d.detail, analysisColumns]);
+  }, [plantsVisible, transmissionVisible, techVisibility, txBands, dcsVisible, substationsVisible, waterVisible, mapLoaded, mapData, layersAdded, mode3d, gridView, grid3d.detail, grid3d.linesLive, analysisColumns]);
 
   useEffect(() => {
     const map = mapRef.current;
@@ -920,7 +927,7 @@ const txColorExpr = (): ExpressionSpecification => [
         9,  widthAt([2.8, 4.0, 6.0, 9.0, 12, 16]),
         12, widthAt([4.0, 6.0, 9.0, 13, 18, 24])
       ];
-      const txGlowBlur: any = ['interpolate', ['linear'], ['zoom'], 3, 3, 6, 4, 9, 6, 12, 8];
+      const txGlowBlur: any = ['interpolate', ['linear'], ['zoom'], 3, 2, 6, 2.4, 9, 1.6, 12, 0.9, 14, 0.35, 16, 0.15];
       const txBandDefs = TX_BAND_DEFS.map(b => ({
         id: b.id,
         color: b.color,
@@ -1174,6 +1181,11 @@ const txColorExpr = (): ExpressionSpecification => [
   }, [inspected]);
 
   useTerrainCamera(mapRef, mapLoaded, mode3d);
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !mapLoaded) return;
+    return bindCameraUrl(map);
+  }, [mapLoaded]);
   // Lines drape on the terrain mesh. Voltage stays in the line color; the old screen-space lift stays off.
   useVoltageLift(mapRef, mapLoaded && layersAdded, false, 0);
   usePlantColumns(
@@ -1290,6 +1302,7 @@ const txColorExpr = (): ExpressionSpecification => [
       <TerrainToggle on={hillshade} onChange={setHillshade} />
       <TerrainReadout mapRef={mapRef} enabled={hillshade && mapLoaded && !mode3d} />
       <MapShortcuts mapRef={mapRef} mode3d={mode3d} setMode3d={setMode3d} />
+      <ClashMarkers mapRef={mapRef} ready={mapLoaded} />
       <FilterPanel
         onSearchSelect={(result) => {
           const map = mapRef.current;
