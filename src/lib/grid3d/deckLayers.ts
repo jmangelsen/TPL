@@ -1,24 +1,48 @@
 import type { Layer } from '@deck.gl/core';
 import { PathLayer, PolygonLayer, ScatterplotLayer } from '@deck.gl/layers';
-import { ScenegraphLayer } from '@deck.gl/mesh-layers';
+import { ScenegraphLayer, SimpleMeshLayer } from '@deck.gl/mesh-layers';
 import { GRID3D_LAYER_IDS } from './ids';
 import { modelAsset, type ModelKind } from './gltf';
 import { plantRgba, plantShadeRgba } from './styleAdapter';
 import { STANDARD_MATERIAL } from '../seating';
+import { panelMesh } from './solarPanels';
 import type { GridRecord } from './records';
 import type { SeatedPlant, SeatedScene, SeatedTower, SeatedTurbine, SeatedWire } from './scene';
 
 type Pickable = { record: GridRecord };
 
-const PLANT_LAYER: Record<SeatedPlant['model'], string> = {
+const PLANT_LAYER: Partial<Record<ModelKind, string>> = {
   'cooling-tower': GRID3D_LAYER_IDS.plantCooling,
   'gas-hall': GRID3D_LAYER_IDS.plantGas,
   dam: GRID3D_LAYER_IDS.plantDam,
   battery: GRID3D_LAYER_IDS.plantBattery,
   hall: GRID3D_LAYER_IDS.plantHall,
+  stack: GRID3D_LAYER_IDS.plantStack,
+  boiler: GRID3D_LAYER_IDS.plantBoiler,
+  coal: GRID3D_LAYER_IDS.plantCoal,
+  switch: GRID3D_LAYER_IDS.plantSwitch,
+  tank: GRID3D_LAYER_IDS.plantTank,
 };
 
-export function staticGridLayers(scene: SeatedScene): Layer[] {
+const PANEL_MESH = (() => {
+  const mesh = panelMesh();
+  return {
+    attributes: {
+      POSITION: { value: mesh.positions, size: 3 },
+      NORMAL: { value: mesh.normals, size: 3 },
+    },
+    indices: { value: mesh.indices, size: 1 },
+  };
+})();
+
+/** Screen pixels for a conductor whose width is given in meters. Clamped so a close view stays about 1–5 px. */
+export function conductorPixels(widthM: number, lat: number, zoom: number): number {
+  const mpp = (156543.03392 * Math.cos((lat * Math.PI) / 180)) / 2 ** zoom;
+  if (!Number.isFinite(mpp) || mpp <= 0) return 1.5;
+  return Math.min(5, Math.max(1.15, widthM / mpp));
+}
+
+export function staticGridLayers(scene: SeatedScene, zoom = 16): Layer[] {
   const layers: Layer[] = [];
   if (scene.skirts.length) {
     layers.push(new PolygonLayer({
@@ -67,9 +91,24 @@ export function staticGridLayers(scene: SeatedScene): Layer[] {
       capRounded: true,
       widthUnits: 'pixels',
       widthMinPixels: 1,
+      widthMaxPixels: 5,
       getPath: (row) => row.path,
       getColor: (row) => row.color,
-      getWidth: (row) => row.width,
+      getWidth: (row) => conductorPixels(row.width, row.path[0]?.[1] ?? 39, zoom),
+    }));
+  }
+
+  if (scene.panels.length) {
+    layers.push(new SimpleMeshLayer({
+      id: GRID3D_LAYER_IDS.solarPanels,
+      data: scene.panels,
+      mesh: PANEL_MESH,
+      pickable: false,
+      material: STANDARD_MATERIAL,
+      getPosition: (row) => row.position,
+      getScale: (row) => [row.lengthM, 1, 1],
+      getColor: [24, 34, 46, 255],
+      getOrientation: [0, 0, 0],
     }));
   }
 
@@ -113,11 +152,13 @@ export function staticGridLayers(scene: SeatedScene): Layer[] {
     plantsByModel.set(plant.model, list);
   }
   for (const [model, rows] of plantsByModel) {
-    layers.push(modelLayer(PLANT_LAYER[model], model, rows, {
+    const id = PLANT_LAYER[model];
+    if (!id) continue;
+    layers.push(modelLayer(id, model, rows, {
       getPosition: (row: SeatedPlant) => row.position,
-      getScale: (row: SeatedPlant) => [row.scale, row.scale, row.scale],
+      getScale: (row: SeatedPlant) => row.scale,
       getColor: (row: SeatedPlant) => row.color,
-      getOrientation: [0, 0, 0],
+      getOrientation: (row: SeatedPlant) => [0, row.heading, 0],
     }));
   }
   return layers;

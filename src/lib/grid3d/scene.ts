@@ -4,16 +4,17 @@
  */
 
 import type { Feature, FeatureCollection, Point } from 'geojson';
-import { plantHex, plantRgba, voltageRgba, voltageShownAtZoom } from './styleAdapter';
+import { conductorRgba, plantHex, plantRgba, towerSteelRgba, voltageShownAtZoom } from './styleAdapter';
 import { sagMeters, spanElevations } from './catenary';
 import { plantRecord, solarRecord, towerRecord, turbineRecord, wireRecord } from './cards';
 import { haversineM, offsetPolyline, resamplePolyline, type LngLat } from './geo';
-import { bufferRing, gradePad, seatFootprint, seatOnTerrain, squareFootprint } from '../seating';
-import { BLADE_NATIVE_RADIUS, MODEL_NATIVE_HEIGHT, type ModelKind } from './gltf';
-import type { PlantDraft, PlantModelKind, SpanDraft, TowerDraft } from './assemble';
+import { gradePad, seatOnTerrain, squareFootprint } from '../seating';
+import { BLADE_NATIVE_RADIUS, MODEL_FOOTPRINT, MODEL_NATIVE_HEIGHT, type ModelKind } from './gltf';
+import type { PlantDraft, SpanDraft, TowerDraft } from './assemble';
 import type { GridRecord } from './records';
 import type { SolarArray, WindTurbine } from './usgs';
-import { voltageColor } from './voltage';
+import { panelsInRing, type SolarPanel } from './solarPanels';
+import { structuresForPlant, type SiteStructure, type StructureRole } from './structures';
 
 export type TerrainFn = (lng: number, lat: number) => number | null;
 
@@ -50,15 +51,17 @@ export type SeatedTurbine = {
 
 export type SeatedPlant = {
   position: [number, number, number];
-  model: PlantModelKind;
-  scale: number;
+  model: ModelKind;
+  scale: [number, number, number];
+  heading: number;
   color: [number, number, number, number];
   record: GridRecord;
-  /** Cut/fill elevation of the footprint, in drawn-mesh meters. */
+  /** Cut/fill elevation of the structure pad, in drawn-mesh meters. */
   gradeZ?: number;
   floorZ?: number;
   skirtBottom?: number;
   padRing?: LngLat[];
+  role?: StructureRole;
 };
 
 export type SeatedSkirt = {
@@ -81,8 +84,11 @@ export type SeatedScene = {
   turbines: SeatedTurbine[];
   plants: SeatedPlant[];
   solar: DrapePolygon[];
+  panels: SolarPanel[];
   footprints: DrapePolygon[];
   skirts: SeatedSkirt[];
+  /** Ground tracks of tower spans. The draped centerline hides these. */
+  coveredPaths: LngLat[][];
   records: GridRecord[];
 };
 
@@ -108,8 +114,10 @@ export function seatScene(opts: {
   const turbines: SeatedTurbine[] = [];
   const plants: SeatedPlant[] = [];
   const solar: DrapePolygon[] = [];
+  const panels: SolarPanel[] = [];
   const footprints: DrapePolygon[] = [];
   const skirts: SeatedSkirt[] = [];
+  const coveredPaths: LngLat[][] = [];
   let missed = 0;
   let attempted = 0;
 
@@ -129,7 +137,7 @@ export function seatScene(opts: {
         position: [tower.lng, tower.lat, z],
         model: tower.kind,
         scale: tower.heightM / native,
-        color: voltageRgba(tower.voltageKv, 255),
+        color: towerSteelRgba(tower.voltageKv),
         record,
       });
     }
@@ -144,9 +152,17 @@ export function seatScene(opts: {
       const mid = built.centerPath[Math.floor(built.centerPath.length / 2)];
       const record = wireRecord(span, [mid[0], mid[1]]);
       records.push(record);
-      const color = voltageColor(span.voltageKv);
-      for (const path of built.phases) wires.push({ path, color, width: 2, record });
-      if (built.shield) wires.push({ path: built.shield, color: voltageColor(span.voltageKv), width: 1.4, record });
+      coveredPaths.push(span.path);
+      const color = conductorRgba(span.voltageKv);
+      const lat = span.path[0]?.[1] ?? 39;
+      const mpp = (156543.03392 * Math.cos((lat * Math.PI) / 180)) / 2 ** (opts.zoom ?? 16);
+      // Three phases only when the spacing is wide enough to read as separate lines.
+      if (span.spacingM / mpp >= 7) {
+        for (const path of built.phases) wires.push({ path, color, width: 3.4, record });
+        if (built.shield) wires.push({ path: built.shield, color, width: 1.8, record });
+      } else {
+        wires.push({ path: built.centerPath, color, width: 2.6, record });
+      }
     }
   }
 
@@ -155,15 +171,21 @@ export function seatScene(opts: {
     for (const turbine of opts.turbines) {
       attempted += 1;
       const ring = squareFootprint(turbine.lng, turbine.lat, 16);
-      const seated = seatFootprint(ring, opts.terrain);
-      if (!seated) {
+      const graded = gradePad(ring, opts.terrain, 8, 0);
+      const point = seatOnTerrain(turbine.lng, turbine.lat, opts.terrain);
+      if (point == null && !graded) {
         missed += 1;
         continue;
       }
-      const graded = gradePad(ring, opts.terrain, 10, 0);
-      const z = seated.padElev;
-      if (seated.skirtDepth > 0) {
-        skirts.push(skirtFor(ring, seated.padElev, seated.skirtDepth, plantRgba('Wind')));
+      const relief = graded ? graded.maxZ - graded.minZ : 0;
+      const usePad = Boolean(graded && relief <= 1.2 && (point == null || Math.abs(point - graded.gradeZ) <= 0.85));
+      const z = usePad && graded ? graded.gradeZ + 0.12 : point;
+      if (z == null) {
+        missed += 1;
+        continue;
+      }
+      if (usePad && graded && graded.skirtM >= 0.35 && graded.skirtM <= 1.2) {
+        skirts.push(skirtFor(ring, z, Math.min(graded.skirtM, 1), plantRgba('Wind')));
       }
       const record = turbineRecord(turbine);
       records.push(record);
@@ -175,9 +197,9 @@ export function seatScene(opts: {
         bladeScale: drawable ? ((turbine.rotorDiameterM as number) / 2) / BLADE_NATIVE_RADIUS : 0,
         nacelleScale: drawable ? Math.min(1.8, Math.max(0.55, (turbine.rotorDiameterM as number) / 130)) : 0,
         record,
-        gradeZ: graded?.gradeZ,
-        skirtBottom: graded?.skirtBottom,
-        padRing: ring,
+        gradeZ: usePad ? graded?.gradeZ : undefined,
+        skirtBottom: usePad ? graded?.skirtBottom : undefined,
+        padRing: usePad ? ring : undefined,
       });
     }
   }
@@ -186,48 +208,60 @@ export function seatScene(opts: {
     for (const array of opts.solar) {
       const record = solarRecord(array);
       records.push(record);
-      solar.push({ gid: record.id, rings: array.rings, color: plantHex('Solar') });
+      solar.push({ gid: record.id, rings: array.rings, color: '#1a2430' });
+      const outer = array.rings.find((ring) => ring.length >= 4);
+      if (outer) panels.push(...panelsInRing(outer, opts.terrain));
     }
   }
 
   if (opts.plantsVisible) {
     for (const plant of opts.plants) {
       if (plant.tech && !techAllowed(plant.tech, opts.techOn)) continue;
-      if (plant.tech === 'Wind' || plant.tech === 'Solar') {
-        // Turbines and arrays come from USWTDB / USPVDB. The OSM polygon is only a footprint.
-      }
-      attempted += 1;
-      const ring = plant.rings.find((row) => row.length >= 4) ?? (plant.rings[0]?.length >= 3 ? plant.rings[0] : undefined);
-      const seated = ring ? seatFootprint(ring, opts.terrain) : null;
-      const graded = ring ? gradePad(ring, opts.terrain, 10, 0) : null;
-      const z = seated?.padElev ?? seatOnTerrain(plant.centroid[0], plant.centroid[1], opts.terrain);
-      if (z == null) {
+      const ground = seatOnTerrain(plant.centroid[0], plant.centroid[1], opts.terrain);
+      if (ground == null) {
         missed += 1;
+        attempted += 1;
         continue;
       }
       const match = nearestEia(plant.centroid, eia);
-      const record = plantRecord(plant, match);
+      const tech = plant.tech || match?.plantType || null;
+      const record = plantRecord({ ...plant, tech }, match);
       records.push(record);
-      const color = plantHex(plant.tech);
-      footprints.push({ gid: record.id, rings: plant.rings, color });
-      if (plant.model && plant.tech !== 'Wind' && plant.tech !== 'Solar') {
-        const shorter = Math.min(plant.widthM, plant.depthM);
-        const scale = Math.min(1.35, Math.max(0.4, shorter / 280));
-        const padRing = ring ? bufferRing(ring, 4) : undefined;
+      footprints.push({ gid: record.id, rings: plant.rings, color: plantHex(tech) });
+      if (tech === 'Wind' || tech === 'Solar') continue;
+      const structures = structuresForPlant({
+        id: plant.id,
+        tech,
+        centroid: plant.centroid,
+        rings: plant.rings,
+        widthM: plant.widthM,
+        depthM: plant.depthM,
+      }, plant.structures || []);
+      for (const structure of structures) {
+        const seated = seatStructure(structure, opts.terrain);
+        if (!seated) continue;
+        const model = modelForRole(structure.role, tech);
+        const footprint = MODEL_FOOTPRINT[model];
+        const nativeH = MODEL_NATIVE_HEIGHT[model];
+        const xy = footprint
+          ? Math.min(2.4, Math.max(structure.widthM, structure.depthM) / Math.max(footprint.w, footprint.d))
+          : 1;
+        const scaleX = footprint ? Math.min(2.6, Math.max(0.2, structure.widthM / footprint.w)) : xy;
+        const scaleY = footprint ? Math.min(2.6, Math.max(0.2, structure.depthM / footprint.d)) : xy;
         plants.push({
-          position: [plant.centroid[0], plant.centroid[1], z],
-          model: plant.model,
-          scale,
-          color: plantRgba(plant.tech),
+          position: [structure.lng, structure.lat, seated.z],
+          model,
+          scale: [scaleX, scaleY, Math.min(2.8, Math.max(0.12, structure.heightM / nativeH))],
+          heading: structure.headingDeg,
+          color: structureColor(structure.role, tech),
           record,
-          gradeZ: graded?.gradeZ,
-          floorZ: graded?.floorZ ?? z,
-          skirtBottom: graded?.skirtBottom,
-          padRing,
+          gradeZ: seated.gradeZ,
+          floorZ: seated.z,
+          skirtBottom: seated.skirtBottom,
+          padRing: seated.padRing,
+          role: structure.role,
         });
-        if (seated && padRing && seated.skirtDepth > 0) {
-          skirts.push(skirtFor(padRing, seated.padElev, seated.skirtDepth, plantRgba(plant.tech)));
-        }
+        if (seated.skirt && seated.padRing) skirts.push(seated.skirt);
       }
     }
   }
@@ -236,17 +270,73 @@ export function seatScene(opts: {
   const zOf = (point?: [number, number, number] | null) => (point ? Math.round(point[2]) : 'x');
   const zKey = `${zOf(towers[0]?.position)}:${zOf(turbines.find((row) => row.base)?.base)}:${zOf(plants[0]?.position)}`;
   return {
-    key: `${opts.bboxKey}:${towers.length}:${wires.length}:${turbines.length}:${plants.length}:${solar.length}:${zKey}`,
+    key: `${opts.bboxKey}:${towers.length}:${wires.length}:${turbines.length}:${plants.length}:${panels.length}:${zKey}`,
     ready,
     towers,
     wires,
     turbines,
     plants,
     solar,
+    panels,
     footprints,
     skirts,
+    coveredPaths,
     records,
   };
+}
+
+const STRUCTURE_COLOR: Record<StructureRole, [number, number, number, number]> = {
+  stack: [214, 210, 202, 255],
+  cooling: [186, 196, 206, 255],
+  boiler: [132, 138, 146, 255],
+  hall: [158, 162, 168, 255],
+  coal: [72, 64, 56, 255],
+  switch: [176, 182, 188, 255],
+  tank: [184, 188, 194, 255],
+};
+
+function structureColor(role: StructureRole, tech: string | null): [number, number, number, number] {
+  if (role === 'boiler' && (tech === 'Natural Gas' || tech === 'Oil')) return plantRgba(tech);
+  return STRUCTURE_COLOR[role];
+}
+
+function modelForRole(role: StructureRole, tech: string | null): ModelKind {
+  if (role === 'stack') return 'stack';
+  if (role === 'cooling') return 'cooling-tower';
+  if (role === 'coal') return 'coal';
+  if (role === 'switch') return 'switch';
+  if (role === 'tank') return 'tank';
+  if (role === 'boiler') {
+    if (tech === 'Natural Gas' || tech === 'Oil') return 'gas-hall';
+    if (tech === 'Hydro') return 'dam';
+    return 'boiler';
+  }
+  return 'hall';
+}
+
+function seatStructure(structure: SiteStructure, terrain: TerrainFn): {
+  z: number;
+  gradeZ?: number;
+  skirtBottom?: number;
+  padRing?: LngLat[];
+  skirt: SeatedSkirt | null;
+} | null {
+  const wide = Math.max(structure.widthM, structure.depthM);
+  const padRing = wide > 72 ? squareFootprint(structure.lng, structure.lat, 48) : structure.ring;
+  const graded = gradePad(padRing, terrain, 8, 0);
+  const point = seatOnTerrain(structure.lng, structure.lat, terrain);
+  if (point == null && !graded) return null;
+  const relief = graded ? graded.maxZ - graded.minZ : 0;
+  const offPoint = graded && point != null && Math.abs(point - graded.gradeZ) > 0.85;
+  if (!graded || relief > 1.2 || offPoint) {
+    if (point == null) return null;
+    return { z: point, gradeZ: undefined, skirtBottom: undefined, padRing: undefined, skirt: null };
+  }
+  const z = graded.gradeZ + 0.12;
+  const skirt = graded.skirtM >= 0.35 && graded.skirtM <= 1.8
+    ? skirtFor(padRing, z, Math.min(graded.skirtM, 1.4), structureColor(structure.role, null))
+    : null;
+  return { z, gradeZ: graded.gradeZ, skirtBottom: graded.skirtBottom, padRing, skirt };
 }
 
 function skirtFor(ring: LngLat[], padElev: number, skirtDepth: number, color: [number, number, number, number]): SeatedSkirt {
