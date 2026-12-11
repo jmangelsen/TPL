@@ -1,4 +1,5 @@
 import type { Map } from 'maplibre-gl';
+import { gradedTerrainTiles, installGradedDemProtocol } from './gradeDem';
 
 /** AWS Open Data copy of the Mapzen / Tilezen terrarium tiles. No key. */
 export const TERRAIN_SOURCE_ID = 'tpl-terrarium';
@@ -22,10 +23,11 @@ export const TERRAIN_ATTRIBUTION =
   'New Zealand Crown copyright. Norway © Kartverket. UK © Environment Agency.';
 
 export function ensureTerrainSource(map: Map): void {
+  installGradedDemProtocol();
   if (map.getSource(TERRAIN_SOURCE_ID)) return;
   map.addSource(TERRAIN_SOURCE_ID, {
     type: 'raster-dem',
-    tiles: [TERRAIN_TILES],
+    tiles: [gradedTerrainTiles()],
     encoding: 'terrarium',
     tileSize: 256,
     // Tiles exist from z0. The mesh still samples a coarser LOD than the visual zoom

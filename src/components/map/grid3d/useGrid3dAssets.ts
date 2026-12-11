@@ -1,10 +1,12 @@
 import { useEffect, useState, type RefObject } from 'react';
 import type { FeatureCollection, Point } from 'geojson';
-import { LngLat, type Map } from 'maplibre-gl';
+import type { Map } from 'maplibre-gl';
+import { sampleSeatingTerrain } from '../../../lib/terrain/drawnElevation';
 import { groundBBox } from '../../../lib/grid3d/geo';
 import { GRID3D_DETAIL_MIN_ZOOM } from '../../../lib/grid3d/lod';
 import { clearGridRecords } from '../../../lib/grid3d/records';
 import { setGrid3dDeckLayers } from './bridge';
+import { reloadGradedTerrain, setTerrainPadGroup, type TerrainPad } from '../../../lib/terrain/gradeDem';
 
 type Runtime = typeof import('../../../lib/grid3d/runtime');
 type BundleResult = Awaited<ReturnType<Runtime['loadBundle']>>;
@@ -45,6 +47,7 @@ export function useGrid3dAssets(opts: {
     let terrainTimer = 0;
     let spinTimer = 0;
     let spinDeg = 0;
+    let padRev = 0;
     let abort: AbortController | null = null;
     let loaded: BundleResult | null = null;
     let lastKey = '';
@@ -98,20 +101,7 @@ export function useGrid3dAssets(opts: {
         setNote('Zoom to 13 for towers, wires, and plant models.');
         return false;
       }
-      const terrain = (lng: number, lat: number) => {
-        try {
-          // queryTerrainElevation returns 0 where the DEM tile has not loaded.
-          // The drawn-mesh sample is undefined until the surface under the model exists.
-          const mesh = (live as Map & {
-            terrain?: { getDrawnElevationForLngLat?: (lnglat: LngLat, ownDemOnly?: boolean) => number | undefined };
-          }).terrain;
-          const drawn = mesh?.getDrawnElevationForLngLat?.(new LngLat(lng, lat));
-          if (drawn == null || !Number.isFinite(drawn)) return null;
-          return drawn;
-        } catch {
-          return null;
-        }
-      };
+      const terrain = (lng: number, lat: number) => sampleSeatingTerrain(live, lng, lat);
       const center = live.getCenter();
       const bboxKey = `${center.lng.toFixed(3)}:${center.lat.toFixed(3)}:${zoom.toFixed(1)}:${opts.plantsVisible}:${opts.transmissionVisible}`;
       const scene = runtime.seatBundle(snapshot.bundle, {
@@ -126,6 +116,17 @@ export function useGrid3dAssets(opts: {
       if (!scene.ready) {
         setNote('Waiting for terrain tiles…');
         return false;
+      }
+      const exaggeration = live.getTerrain()?.exaggeration || 1;
+      const pads: TerrainPad[] = [];
+      for (const plant of scene.plants) {
+        if (!plant.padRing || plant.gradeZ == null) continue;
+        pads.push({ id: plant.record.id, ring: plant.padRing, elevationM: plant.gradeZ / exaggeration });
+      }
+      const rev = setTerrainPadGroup('grid3d', pads);
+      if (rev !== padRev) {
+        padRev = rev;
+        reloadGradedTerrain(live);
       }
       if (scene.key !== lastKey) {
         runtime.syncDrape(live, scene);
@@ -245,6 +246,8 @@ export function useGrid3dAssets(opts: {
       });
       setGrid3dDeckLayers([]);
       clearGridRecords();
+      setTerrainPadGroup('grid3d', []);
+      reloadGradedTerrain(map);
     };
     // The idle listener is removed by the effect cleanup via the same map instance.
     // eslint-disable-next-line react-hooks/exhaustive-deps

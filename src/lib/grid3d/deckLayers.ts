@@ -1,9 +1,10 @@
 import type { Layer } from '@deck.gl/core';
-import { PathLayer, ScatterplotLayer } from '@deck.gl/layers';
+import { PathLayer, PolygonLayer, ScatterplotLayer } from '@deck.gl/layers';
 import { ScenegraphLayer } from '@deck.gl/mesh-layers';
 import { GRID3D_LAYER_IDS } from './ids';
 import { modelAsset, type ModelKind } from './gltf';
 import { plantRgba, plantShadeRgba } from './styleAdapter';
+import { STANDARD_MATERIAL } from '../seating';
 import type { GridRecord } from './records';
 import type { SeatedPlant, SeatedScene, SeatedTower, SeatedTurbine, SeatedWire } from './scene';
 
@@ -102,6 +103,22 @@ export function staticGridLayers(scene: SeatedScene): Layer[] {
       getScale: (row: SeatedPlant) => [row.scale, row.scale, row.scale],
       getColor: (row: SeatedPlant) => row.color,
       getOrientation: [0, 0, 0],
+    }));
+  }
+  const skirts = scene.plants.filter((row) => row.padRing && row.floorZ != null && row.skirtBottom != null);
+  if (skirts.length) {
+    layers.push(new PolygonLayer<SeatedPlant>({
+      id: 'tpl-grid3d-plant-skirt',
+      data: skirts,
+      pickable: false,
+      extruded: true,
+      filled: true,
+      stroked: false,
+      wireframe: false,
+      material: STANDARD_MATERIAL,
+      getPolygon: (row) => (row.padRing || []).map(([lng, lat]) => [lng, lat, row.skirtBottom as number]),
+      getElevation: (row) => Math.max(0.3, (row.floorZ as number) - (row.skirtBottom as number)),
+      getFillColor: (row) => [row.color[0], row.color[1], row.color[2], 230],
     }));
   }
   return layers;

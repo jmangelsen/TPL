@@ -8,6 +8,7 @@ import { plantHex, plantRgba, voltageRgba, voltageShownAtZoom } from './styleAda
 import { sagMeters, spanElevations } from './catenary';
 import { plantRecord, solarRecord, towerRecord, turbineRecord, wireRecord } from './cards';
 import { haversineM, offsetPolyline, resamplePolyline, type LngLat } from './geo';
+import { bufferRing, gradePad, seatOnTerrain } from '../seating';
 import { BLADE_NATIVE_RADIUS, MODEL_NATIVE_HEIGHT, type ModelKind } from './gltf';
 import type { PlantDraft, PlantModelKind, SpanDraft, TowerDraft } from './assemble';
 import type { GridRecord } from './records';
@@ -49,6 +50,11 @@ export type SeatedPlant = {
   scale: number;
   color: [number, number, number, number];
   record: GridRecord;
+  /** Cut/fill elevation of the footprint, in drawn-mesh meters. */
+  gradeZ?: number;
+  floorZ?: number;
+  skirtBottom?: number;
+  padRing?: LngLat[];
 };
 
 export type DrapePolygon = {
@@ -170,7 +176,9 @@ export function seatScene(opts: {
         // Turbines and arrays come from USWTDB / USPVDB. The OSM polygon is only a footprint.
       }
       attempted += 1;
-      const z = opts.terrain(plant.centroid[0], plant.centroid[1]);
+      const ring = plant.rings.find((row) => row.length >= 4);
+      const graded = ring ? gradePad(ring, opts.terrain, 16) : null;
+      const z = graded?.floorZ ?? seatOnTerrain(plant.centroid[0], plant.centroid[1], opts.terrain);
       if (z == null) {
         missed += 1;
         continue;
@@ -189,6 +197,10 @@ export function seatScene(opts: {
           scale,
           color: plantRgba(plant.tech),
           record,
+          gradeZ: graded?.gradeZ,
+          floorZ: graded?.floorZ,
+          skirtBottom: graded?.skirtBottom,
+          padRing: ring ? bufferRing(ring, 4) : undefined,
         });
       }
     }

@@ -1,6 +1,7 @@
 import type { Map } from 'maplibre-gl';
 import {
   PLANT_EXTRUDE_ID,
+  PLANT_FOOT_LINE_ID,
   PLANT_FOOT_SOURCE_ID,
   SOLAR_FILL_ID,
   SOLAR_LINE_ID,
@@ -49,20 +50,30 @@ export function syncDrapedLayers(map: Map, solar: DrapePolygon[], footprints: Dr
   if (!map.getLayer(PLANT_EXTRUDE_ID) && map.getSource(PLANT_FOOT_SOURCE_ID)) {
     map.addLayer({
       id: PLANT_EXTRUDE_ID,
-      type: 'fill-extrusion',
+      type: 'fill',
       source: PLANT_FOOT_SOURCE_ID,
       paint: {
-        'fill-extrusion-color': ['get', 'color'],
-        'fill-extrusion-height': 3,
-        'fill-extrusion-base': 0,
-        'fill-extrusion-opacity': 0.28,
+        'fill-color': ['get', 'color'],
+        'fill-opacity': 0.12,
+      },
+    });
+  }
+  if (!map.getLayer(PLANT_FOOT_LINE_ID) && map.getSource(PLANT_FOOT_SOURCE_ID)) {
+    map.addLayer({
+      id: PLANT_FOOT_LINE_ID,
+      type: 'line',
+      source: PLANT_FOOT_SOURCE_ID,
+      paint: {
+        'line-color': ['get', 'color'],
+        'line-width': 1.25,
+        'line-opacity': 0.85,
       },
     });
   }
 }
 
 export function clearDrapedLayers(map: Map): void {
-  for (const id of [SOLAR_FILL_ID, SOLAR_LINE_ID, PLANT_EXTRUDE_ID]) {
+  for (const id of [SOLAR_FILL_ID, SOLAR_LINE_ID, PLANT_EXTRUDE_ID, PLANT_FOOT_LINE_ID]) {
     if (map.getLayer(id)) map.removeLayer(id);
   }
   for (const id of [SOLAR_SOURCE_ID, PLANT_FOOT_SOURCE_ID]) {
