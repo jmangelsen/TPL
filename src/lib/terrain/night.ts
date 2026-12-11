@@ -1,4 +1,4 @@
-import type { Map } from 'maplibre-gl';
+import type { ImageSource, Map } from 'maplibre-gl';
 import { GRID_BASEMAP, TX_BAND_DEFS } from '../gridTheme';
 import {
   emissiveLineColor,
@@ -12,6 +12,8 @@ import { nightFactor, type SunPose } from './sun';
 
 const VIIRS_SOURCE = 'tpl-viirs';
 const VIIRS_LAYER = 'tpl-viirs';
+const HORIZON_SOURCE = 'tpl-viirs-horizon';
+const HORIZON_LAYER = 'tpl-viirs-horizon';
 const VEIL_SOURCE = 'tpl-night-veil';
 const VEIL_LAYER = 'tpl-night-veil';
 const WINDOW_IMAGE = 'tpl-windows';
@@ -54,7 +56,7 @@ function drapeAnchor(map: Map): string | undefined {
 function stackDrape(map: Map): void {
   const anchor = drapeAnchor(map);
   if (!anchor) return;
-  for (const id of [IMAGERY_LAYER, VEIL_LAYER, HILLSHADE_LAYER, VIIRS_LAYER]) {
+  for (const id of [IMAGERY_LAYER, VEIL_LAYER, HILLSHADE_LAYER, VIIRS_LAYER, HORIZON_LAYER]) {
     if (!map.getLayer(id) || id === anchor) continue;
     try { map.moveLayer(id, anchor); } catch { /* layer was removed mid-update */ }
   }
@@ -122,6 +124,61 @@ function ensureViirs(map: Map): void {
         'raster-brightness-max': 1,
       },
     }, drapeAnchor(map));
+  }
+}
+
+const HORIZON_FALLBACK: [[number, number], [number, number], [number, number], [number, number]] = [
+  [-105.2, 39.9],
+  [-104.7, 39.9],
+  [-104.7, 39.5],
+  [-105.2, 39.5],
+];
+
+function ensureHorizon(map: Map): void {
+  if (!map.getSource(HORIZON_SOURCE)) {
+    map.addSource(HORIZON_SOURCE, {
+      type: 'image',
+      coordinates: HORIZON_FALLBACK,
+    });
+  }
+  if (map.getLayer(HORIZON_LAYER)) return;
+  map.addLayer({
+    id: HORIZON_LAYER,
+    type: 'raster',
+    source: HORIZON_SOURCE,
+    paint: {
+      'raster-opacity': 0,
+      'raster-fade-duration': 0,
+      'raster-resampling': 'linear',
+      'raster-layer-blend': 'plus-lighter',
+    },
+  }, drapeAnchor(map));
+}
+
+/** Distance-masked Black Marble for the ground past the street lamps. Hidden at regional zooms. */
+export function syncHorizonMarble(
+  map: Map,
+  coordinates: [[number, number], [number, number], [number, number], [number, number]] | null,
+  image?: ImageBitmap,
+): void {
+  try {
+    ensureHorizon(map);
+    stackDrape(map);
+  } catch {
+    return;
+  }
+  if (!map.getLayer(HORIZON_LAYER)) return;
+  if (!coordinates || !image) {
+    try { map.setPaintProperty(HORIZON_LAYER, 'raster-opacity', 0); } catch { /* layer gone */ }
+    return;
+  }
+  const source = map.getSource(HORIZON_SOURCE) as ImageSource | undefined;
+  try {
+    source?.updateImage({ image, coordinates });
+    map.setPaintProperty(HORIZON_LAYER, 'raster-opacity', 1);
+    map.setPaintProperty(HORIZON_LAYER, 'raster-layer-blend', 'plus-lighter');
+  } catch {
+    /* image source is optional */
   }
 }
 
@@ -216,6 +273,7 @@ export function syncNightLayers(map: Map, pose: SunPose, cityLights: boolean): v
   const zoom = map.getZoom();
   ensureVeil(map);
   ensureViirs(map);
+  ensureHorizon(map);
   stackDrape(map);
   if (map.getLayer(VEIL_LAYER)) map.setPaintProperty(VEIL_LAYER, 'fill-opacity', nightVeilOpacity(night));
   if (map.getLayer(VIIRS_LAYER)) {
@@ -236,6 +294,7 @@ export function clearNightLayers(map: Map): void {
   syncWindows(map, 0, 0);
   applyNightReadability(map, 0);
   syncNightPoints(map, 0, false);
+  syncHorizonMarble(map, null);
   for (const id of [VIIRS_LAYER, VEIL_LAYER]) {
     if (!map.getLayer(id)) continue;
     try { map.setPaintProperty(id, id === VIIRS_LAYER ? 'raster-opacity' : 'fill-opacity', 0); } catch { /* layer gone */ }

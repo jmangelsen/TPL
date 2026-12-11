@@ -35,6 +35,139 @@ export function lightsPerTile(zoom: number): number {
   return 5000;
 }
 
+export function groundMeters(aLng: number, aLat: number, bLng: number, bLat: number): number {
+  const lat = ((aLat + bLat) / 2) * Math.PI / 180;
+  const dx = (bLng - aLng) * 111320 * Math.cos(lat);
+  const dy = (bLat - aLat) * 110540;
+  return Math.hypot(dx, dy);
+}
+
+/** Horizon roads are one zoom coarser than the camera, so a far tile still traces streets. */
+export function horizonTileZoom(zoom: number): number {
+  if (zoom >= 13) return 12;
+  if (zoom >= 11.5) return 11;
+  return 10;
+}
+
+/** Width of one vector tile at this latitude, in meters. */
+export function tileSpanMeters(zoom: number, lat: number): number {
+  return (40_075_017 * Math.cos((lat * Math.PI) / 180)) / 2 ** zoom;
+}
+
+export interface LampField {
+  lng: number;
+  lat: number;
+  /** Full street grid inside this radius. */
+  nearM: number;
+  /** Opacity starts falling here (the last tile ring). */
+  fullM: number;
+  /** Lamps reach zero here. Marble is fully in beyond it. */
+  outerM: number;
+}
+
+/**
+ * How far the lamps reach. `farM` is the ground distance from the camera
+ * center to the top of the pitched view. The fade band is about one horizon
+ * tile, and never the whole city.
+ */
+export function lampReach(zoom: number, pitch: number, lat: number, farM: number): LampField {
+  const tileM = tileSpanMeters(horizonTileZoom(zoom), lat);
+  const cap = pitch >= 65 ? 72_000 : pitch >= 40 ? 48_000 : 26_000;
+  const outerM = Math.min(cap, Math.max(12_000, farM > 0 ? farM : cap * 0.7));
+  const feather = Math.min(tileM, Math.max(2_800, outerM * 0.22));
+  const fullM = Math.max(8_000, outerM - feather);
+  const nearM = Math.min(16_000, fullM);
+  return { lng: 0, lat, fullM, outerM, nearM };
+}
+
+/**
+ * 1 beside the camera, a little dimmer with distance, and 0 at the lamp range.
+ * The last band is a squared falloff so the tile ring feathers instead of clipping.
+ */
+export function distanceOpacity(meters: number, fullM: number, outerM: number): number {
+  if (outerM <= fullM) return meters >= outerM ? 0 : 1;
+  const depth = 1 - 0.24 * Math.min(1, Math.max(0, meters) / outerM);
+  if (meters <= fullM) return depth;
+  if (meters >= outerM) return 0;
+  const t = (meters - fullM) / (outerM - fullM);
+  return depth * (1 - t) * (1 - t);
+}
+
+/** 1 in the near grid, about 4× coarser at the lamp range. */
+export function distanceLod(meters: number, nearM: number, outerM: number): number {
+  if (meters <= nearM || outerM <= nearM) return 1;
+  if (meters >= outerM) return 4;
+  const t = (meters - nearM) / (outerM - nearM);
+  return 1 + t * 3;
+}
+
+/** 0 where the street grid is full, 1 beyond the lamps, smooth through the feather. */
+export function marbleBeyondLamps(meters: number, fullM: number, outerM: number): number {
+  if (meters <= fullM) return 0;
+  if (meters >= outerM) return 1;
+  const t = (meters - fullM) / (outerM - fullM);
+  return t * t * (3 - 2 * t);
+}
+
+export function lngLatToTile(lng: number, lat: number, z: number): { x: number; y: number; fx: number; fy: number } {
+  const n = 2 ** z;
+  const gx = ((lng + 180) / 360) * n;
+  const latR = (lat * Math.PI) / 180;
+  const gy = ((1 - Math.log(Math.tan(latR) + 1 / Math.cos(latR)) / Math.PI) / 2) * n;
+  const x = Math.floor(gx);
+  const y = Math.floor(gy);
+  return { x, y, fx: gx - x, fy: gy - y };
+}
+
+export function roadTileCovered(lng: number, lat: number, loaded: ReadonlySet<string>): boolean {
+  return finestLoadedTile(lng, lat, loaded) != null;
+}
+
+function finestLoadedTile(
+  lng: number,
+  lat: number,
+  loaded: ReadonlySet<string>,
+): { z: number; x: number; y: number; fx: number; fy: number } | null {
+  for (let z = 14; z >= 10; z--) {
+    const tile = lngLatToTile(lng, lat, z);
+    if (loaded.has(`${z}/${tile.x}/${tile.y}`)) return { z, ...tile };
+  }
+  return null;
+}
+
+/**
+ * Weight for horizon (coarser) roads. 0 where a loaded tile covers the point,
+ * rising to 1 across the first missing tile. Live roads use `1 - seam` on that
+ * outer ring and 0 outside the loaded set. An empty set leaves live roads alone.
+ */
+export function horizonSeam(lng: number, lat: number, loaded: ReadonlySet<string>): number {
+  if (loaded.size === 0) return 0;
+  const cover = finestLoadedTile(lng, lat, loaded);
+  if (cover) {
+    const { z, x, y, fx, fy } = cover;
+    const has = (tx: number, ty: number) => loaded.has(`${z}/${tx}/${ty}`);
+    let edge = 1;
+    if (!has(x + 1, y)) edge = Math.min(edge, 1 - fx);
+    if (!has(x - 1, y)) edge = Math.min(edge, fx);
+    if (!has(x, y + 1)) edge = Math.min(edge, 1 - fy);
+    if (!has(x, y - 1)) edge = Math.min(edge, fy);
+    if (edge >= 0.55) return 0;
+    return (1 - edge / 0.55) * 0.85;
+  }
+  for (let z = 14; z >= 10; z--) {
+    const tile = lngLatToTile(lng, lat, z);
+    const has = (tx: number, ty: number) => loaded.has(`${z}/${tx}/${ty}`);
+    let into = 1;
+    let neighbor = false;
+    if (has(tile.x - 1, tile.y)) { neighbor = true; into = Math.min(into, tile.fx); }
+    if (has(tile.x + 1, tile.y)) { neighbor = true; into = Math.min(into, 1 - tile.fx); }
+    if (has(tile.x, tile.y - 1)) { neighbor = true; into = Math.min(into, tile.fy); }
+    if (has(tile.x, tile.y + 1)) { neighbor = true; into = Math.min(into, 1 - tile.fy); }
+    if (neighbor) return Math.max(0.15, Math.min(1, into / 0.55));
+  }
+  return 1;
+}
+
 export function tileKey(lng: number, lat: number, z = 13): string {
   const n = 2 ** z;
   const x = Math.floor(((lng + 180) / 360) * n);
@@ -209,6 +342,16 @@ export function styleLamp(
   };
 }
 
+/** Scale a lamp's alpha. Below a few percent it is dropped by the caller. */
+export function fadeLamp(point: NightPoint, opacity: number): NightPoint {
+  const o = Math.max(0, Math.min(1, opacity));
+  return {
+    ...point,
+    core: [point.core[0], point.core[1], point.core[2], Math.round(point.core[3] * o)],
+    halo: [point.halo[0], point.halo[1], point.halo[2], Math.round(point.halo[3] * o)],
+  };
+}
+
 export function roadLights(
   cls: string,
   coords: [number, number][],
@@ -216,6 +359,7 @@ export function roadLights(
   _lat: number,
   radiance: (lng: number, lat: number) => number = () => 0.5,
   bounds?: LineBounds,
+  field?: LampField,
 ): NightPoint[] {
   const kind = roadKind(cls);
   if (!kind) return [];
@@ -224,16 +368,22 @@ export function roadLights(
   const spacing = style.meters * lodScale(zoom);
   const out: NightPoint[] = [];
   for (const [lng, lat] of pointsAlongLine(coords, spacing, bounds)) {
+    const dist = field ? groundMeters(field.lng, field.lat, lng, lat) : 0;
+    if (field && dist >= field.outerM) continue;
+    const lod = field ? distanceLod(dist, field.nearM, field.outerM) : 1;
+    if (lod > 1.05 && hash01(lng, lat) > 1 / lod) continue;
     const unit = radiance(lng, lat);
     if (!keepLamp(lng, lat, unit, zoom, style.priority)) continue;
     const look = styleLamp(lng, lat, style.role, lampGain(unit, zoom));
-    out.push({
+    const opacity = field ? distanceOpacity(dist, field.fullM, field.outerM) : 1;
+    if (opacity < 0.04) continue;
+    out.push(fadeLamp({
       lng,
       lat,
       ...look,
       priority: style.priority,
       minZoom: style.minZoom,
-    });
+    }, opacity));
   }
   return out;
 }

@@ -23,13 +23,18 @@ import {
 import {
   capByTile,
   cityRadianceFromLuma,
+  distanceOpacity,
+  horizonSeam,
   keepLamp,
   lampGain,
+  lampReach,
   lodScale,
+  marbleBeyondLamps,
   pointLightsOn,
   pointsAlongLine,
   radianceUnitFromLuma,
   roadLights,
+  roadTileCovered,
   styleLamp,
   type NightPoint,
 } from './nightPoints.ts';
@@ -256,6 +261,31 @@ function near(actual: number, expected: number, tol: number, msg: string): void 
   assert(at(0, 0) === 0, 'blur does not light empty land');
   assert(at(8, 8) > 70, 'a city core stays bright inside the blur');
   assert(at(3, 8) > 0 && at(3, 8) < at(8, 8), 'blur feathers the cell edge');
+  const reach = lampReach(12, 52, 39.74, 40_000);
+  assert(reach.outerM > reach.fullM && reach.fullM > 20_000, 'a pitched city view keeps the grid well past 8 km');
+  assert(distanceOpacity(11_000, reach.fullM, reach.outerM) > 0.7, 'a suburb inside the grid stays bright');
+  assert(distanceOpacity(reach.outerM, reach.fullM, reach.outerM) === 0, 'lamps reach zero at the outer range');
+  assert(distanceOpacity(reach.fullM + (reach.outerM - reach.fullM) * 0.5, reach.fullM, reach.outerM) < 0.5, 'the last ring feathers instead of clipping');
+  assert(marbleBeyondLamps(11_000, reach.fullM, reach.outerM) === 0, 'marble stays out of the street grid');
+  assert(marbleBeyondLamps(reach.outerM + 1_000, reach.fullM, reach.outerM) === 1, 'marble is in beyond the lamps');
+  const block = new Set<string>();
+  for (let dx = -1; dx <= 1; dx++) {
+    for (let dy = -1; dy <= 1; dy++) block.add(`12/${860 + dx}/${1580 + dy}`);
+  }
+  const n = 2 ** 12;
+  const latOf = (y: number) => Math.atan(Math.sinh(Math.PI * (1 - 2 * (y + 0.5) / n))) * 180 / Math.PI;
+  const lngOf = (x: number) => ((x + 0.5) / n) * 360 - 180;
+  assert(horizonSeam(lngOf(860), latOf(1580), block) === 0, 'the middle of a loaded block does not feather');
+  assert(roadTileCovered(lngOf(860), latOf(1580), block), 'a loaded tile counts as covered');
+  assert(horizonSeam(lngOf(863), latOf(1580), block) > 0.5, 'the next tile past the block is horizon');
+  assert(!roadTileCovered(lngOf(863), latOf(1580), block), 'an unloaded tile is not covered');
+  const edgeLng = ((861 + 0.96) / n) * 360 - 180;
+  assert(horizonSeam(edgeLng, latOf(1580), block) > 0.3, 'the outer loaded tile feathers toward the hole');
+  const ranged = roadLights('motorway', line, 12, 39.74, () => 0.5, undefined, {
+    lng: -104.99, lat: 39.74, nearM: 200, fullM: 350, outerM: 700,
+  });
+  assert(ranged.length > 0 && ranged.length < arterial.length, 'lamps stop past the outer range');
+  assert(ranged[ranged.length - 1].core[3] < arterial[0].core[3], 'distance dims the outer lamps');
 }
 
 console.log('terrain analysis tests passed');
