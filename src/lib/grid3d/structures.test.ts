@@ -150,11 +150,10 @@ test('conductor pixels stay thin and shrink as the camera pulls back', () => {
   assert.ok(far >= 1.15 && far <= 2);
 });
 
-test('flat lines stay up until seated wires exist', () => {
-  assert.equal(flatLinesHidden(true, true, true, false), false);
-  assert.equal(flatLinesHidden(true, true, true, true), true);
-  assert.equal(flatLinesHidden(false, true, true, true), false);
-  assert.equal(flatLinesHidden(true, false, true, true), false);
+test('flat lines stay up until a smoothed chord or seated span is drawing', () => {
+  assert.equal(flatLinesHidden(true, false), false);
+  assert.equal(flatLinesHidden(true, true), true);
+  assert.equal(flatLinesHidden(false, true), false);
 });
 
 test('realistic conductors are dark metal with only a faint voltage tint', () => {

@@ -99,11 +99,11 @@ export const InfrastructureMap = () => {
   const grid3d = useGrid3dAssets({
     mapRef,
     ready: mapLoaded && layersAdded,
-    enabled: mode3d && gridView === 'realistic',
+    enabled: mode3d,
     plants: mapData?.plants ?? null,
     techOn: techVisibility,
     bands: txBands,
-    plantsVisible,
+    plantsVisible: plantsVisible && gridView === 'realistic',
     transmissionVisible,
     spin: spinBlades,
   });
@@ -437,7 +437,7 @@ const txColorExpr = (): ExpressionSpecification => [
 
     // 2. Transmission Visibility & Filtering
     const txLayers = TX_BAND_DEFS.flatMap(b => [`tx-${b.id}`, `tx-glow-${b.id}`]);
-    const ribbonsOff = flatLinesHidden(mode3d, gridView === 'realistic', grid3d.detail, grid3d.linesLive);
+    const ribbonsOff = flatLinesHidden(mode3d, grid3d.linesLive);
 
     txLayers.forEach(id => {
       if (map.getLayer(id)) {
@@ -927,7 +927,7 @@ const txColorExpr = (): ExpressionSpecification => [
         9,  widthAt([2.8, 4.0, 6.0, 9.0, 12, 16]),
         12, widthAt([4.0, 6.0, 9.0, 13, 18, 24])
       ];
-      const txGlowBlur: any = ['interpolate', ['linear'], ['zoom'], 3, 3, 6, 4, 9, 6, 12, 8];
+      const txGlowBlur: any = ['interpolate', ['linear'], ['zoom'], 3, 2, 6, 2.4, 9, 1.6, 12, 0.9, 14, 0.35, 16, 0.15];
       const txBandDefs = TX_BAND_DEFS.map(b => ({
         id: b.id,
         color: b.color,

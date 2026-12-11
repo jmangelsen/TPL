@@ -1,8 +1,8 @@
 export type GridView = 'analysis' | 'realistic';
 
 /**
- * Analysis keeps the capacity columns. Realistic swaps in towers, catenary
- * wires, and plant models once the map is at zoom 13 or closer.
+ * Analysis keeps the capacity columns. Towers and catenary wires draw in both
+ * modes from zoom 13. Realistic adds plant, turbine, and solar models.
  */
 export function GridViewToggle({
   view,

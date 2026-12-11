@@ -122,11 +122,11 @@ export const GroundTruthMap = () => {
   const grid3d = useGrid3dAssets({
     mapRef,
     ready: mapLoaded && dataLoaded,
-    enabled: mode3d && gridView === 'realistic',
+    enabled: mode3d,
     plants: plantColumns,
     techOn: null,
     bands: null,
-    plantsVisible: layers.POWER_PLANTS,
+    plantsVisible: layers.POWER_PLANTS && gridView === 'realistic',
     transmissionVisible: layers.TRANSMISSION,
     spin: spinBlades,
   });
@@ -515,7 +515,7 @@ export const GroundTruthMap = () => {
 
     map.setFilter('gt-markers', filterArr as any);
     
-    const txVis = layers.TRANSMISSION && !flatLinesHidden(mode3d, gridView === 'realistic', grid3d.detail, grid3d.linesLive) ? 'visible' : 'none';
+    const txVis = layers.TRANSMISSION && !flatLinesHidden(mode3d, grid3d.linesLive) ? 'visible' : 'none';
     ['context-transmission-glow', 'context-transmission-layer'].forEach(id => {
       if (map.getLayer(id)) {
         map.setLayoutProperty(id, 'visibility', txVis);

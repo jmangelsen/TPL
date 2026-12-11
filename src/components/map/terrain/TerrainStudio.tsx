@@ -208,6 +208,7 @@ export default function TerrainStudio({
   onBasemap?: (mode: BasemapMode) => void;
 }) {
   const [exaggeration, setExaggeration] = useState(DEFAULT_EXAGGERATION);
+  const [meshTick, setMeshTick] = useState(0);
   const [meshEx, setMeshEx] = useState(DEFAULT_EXAGGERATION);
   const [terrainStatus, setTerrainStatus] = useState<'loading' | 'on' | 'failed'>('loading');
   const [intervalFt, setIntervalFt] = useState(50);
@@ -243,13 +244,34 @@ export default function TerrainStudio({
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !active) return;
-    ensureTerrainSource(map);
-    setCloseInExaggeration(map, exaggeration);
-    setMeshEx(syncMeshExaggeration(map));
-    const onZoom = () => setMeshEx(map.getTerrain()?.exaggeration || syncMeshExaggeration(map));
+    const applyMesh = () => {
+      try {
+        if (!ensureTerrainSource(map)) return false;
+        setCloseInExaggeration(map, exaggeration);
+        setMeshEx(syncMeshExaggeration(map, true));
+        if (map.getTerrain()) setTerrainStatus('on');
+        return !!map.getTerrain();
+      } catch (err) {
+        console.warn('[terrain] studio mesh', err);
+        return false;
+      }
+    };
+    if (!applyMesh()) {
+      const retry = () => setMeshTick((n) => n + 1);
+      map.once('style.load', retry);
+      const timer = window.setTimeout(retry, 300);
+      return () => {
+        map.off('style.load', retry);
+        window.clearTimeout(timer);
+      };
+    }
+    const onZoom = () => {
+      try { setMeshEx(map.getTerrain()?.exaggeration || syncMeshExaggeration(map)); }
+      catch { /* style settling */ }
+    };
     map.on('zoom', onZoom);
     return () => { map.off('zoom', onZoom); };
-  }, [mapRef, active, exaggeration]);
+  }, [mapRef, active, exaggeration, meshTick]);
 
   useEffect(() => {
     const map = mapRef.current;
@@ -268,13 +290,18 @@ export default function TerrainStudio({
         if (!host.__tplTerrainError) setTerrainStatus('on');
       }
     };
+    const mark = () => {
+      if (host.__tplTerrainError) setTerrainStatus('failed');
+      else if (map.getSource(TERRAIN_SOURCE_ID) && map.getTerrain()) setTerrainStatus('on');
+    };
     map.on('error', onError);
     map.on('data', onData);
-    if (host.__tplTerrainError) setTerrainStatus('failed');
-    else if (map.getTerrain()) setTerrainStatus('on');
+    map.on('idle', mark);
+    mark();
     return () => {
       map.off('error', onError);
       map.off('data', onData);
+      map.off('idle', mark);
     };
   }, [mapRef, active]);
 

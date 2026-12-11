@@ -1,13 +1,17 @@
 import { useEffect, useState, type RefObject } from 'react';
 import type { FeatureCollection, Point } from 'geojson';
 import type { Map } from 'maplibre-gl';
+import type { Layer } from '@deck.gl/core';
 import { sampleSeatingTerrain } from '../../../lib/terrain/drawnElevation';
-import { groundBBox } from '../../../lib/grid3d/geo';
+import { groundBBox, type LngLat } from '../../../lib/grid3d/geo';
 import { GRID3D_DETAIL_MIN_ZOOM } from '../../../lib/grid3d/lod';
 import { clearGridRecords } from '../../../lib/grid3d/records';
 import { setGrid3dDeckLayers } from './bridge';
 import { reloadGradedTerrain, setTerrainPadGroup, type TerrainPad } from '../../../lib/terrain/gradeDem';
 import { syncFallbackLines } from '../../../lib/grid3d/lineMask';
+import { hifldFallbackLayers, hifldFallbackPaths } from '../../../lib/grid3d/fallbackLines';
+import { voltageShownAtZoom } from '../../../lib/grid3d/styleAdapter';
+import { voltageAllowed } from '../../../lib/grid3d/voltage';
 import { seatBuildingsUnderLines } from '../../../lib/terrain/mode3d';
 
 type Runtime = typeof import('../../../lib/grid3d/runtime');
@@ -16,9 +20,9 @@ type BundleResult = Awaited<ReturnType<Runtime['loadBundle']>>;
 export type Grid3dStatus = { detail: boolean; note: string; linesLive: boolean };
 
 /**
- * Loads realistic grid assets only while 3D realistic view is on.
- * 2D never imports the model code. Deck layers go through the bridge in
- * this folder; usePlantColumns appends them to the overlay.
+ * Loads towers and conductors whenever 3D is on. Plant models stay on the
+ * realistic view. 2D never imports the model code. Deck layers go through
+ * the bridge in this folder; usePlantColumns appends them to the overlay.
  */
 export function useGrid3dAssets(opts: {
   mapRef: RefObject<Map | null>;
@@ -60,7 +64,61 @@ export function useGrid3dAssets(opts: {
     let sourcesPending = false;
     let inflightBox: string | null = null;
     let coveredBox: string | null = null;
+    let coveredPaths: LngLat[][] = [];
+    let extra: Layer[] = [];
     const runtimePromise: Promise<Runtime> = import('../../../lib/grid3d/runtime');
+
+    const readHifld = (live: Map) => {
+      if (!live.isStyleLoaded?.() || !live.getSource('tpl-power-tiles')) return [];
+      let raw: ReturnType<Map['querySourceFeatures']> = [];
+      try { raw = live.querySourceFeatures('tpl-power-tiles', { sourceLayer: 'transmission' }); }
+      catch { return []; }
+      const seen = new Set<string>();
+      const lines: { coords: LngLat[]; voltageKv: number | null }[] = [];
+      for (const feature of raw) {
+        const geom = feature.geometry;
+        if (!geom) continue;
+        const parts = geom.type === 'LineString'
+          ? [geom.coordinates as number[][]]
+          : geom.type === 'MultiLineString'
+            ? geom.coordinates as number[][][]
+            : [];
+        const kv = Number(feature.properties?.VOLTAGE);
+        const voltageKv = Number.isFinite(kv) && kv > 0 ? kv : null;
+        const id = String(feature.properties?.ID ?? feature.id ?? '');
+        for (const part of parts) {
+          const coords = part.map((pair) => [pair[0], pair[1]] as LngLat);
+          if (coords.length < 2) continue;
+          const key = `${id}:${coords[0][0].toFixed(4)}:${coords[0][1].toFixed(4)}:${coords[coords.length - 1][0].toFixed(4)}`;
+          if (seen.has(key)) continue;
+          seen.add(key);
+          lines.push({ coords, voltageKv });
+        }
+      }
+      return lines;
+    };
+
+    const refreshFallback = (live: Map): number => {
+      if (live.isStyleLoaded && !live.isStyleLoaded()) return 0;
+      try { syncFallbackLines(live, [], false); } catch { return 0; }
+      if (!opts.transmissionVisible) {
+        extra = [];
+        return 0;
+      }
+      const exaggeration = live.getTerrain()?.exaggeration || 1;
+      const zoom = live.getZoom();
+      const terrain = (lng: number, lat: number) => {
+        const drawn = sampleSeatingTerrain(live, lng, lat);
+        if (drawn == null) return null;
+        return drawn / exaggeration;
+      };
+      const lines = readHifld(live).filter((line) =>
+        voltageShownAtZoom(line.voltageKv, zoom) && voltageAllowed(line.voltageKv, opts.bands));
+      const covered = zoom >= GRID3D_DETAIL_MIN_ZOOM ? coveredPaths : [];
+      const paths = hifldFallbackPaths(lines, covered, terrain, exaggeration);
+      extra = hifldFallbackLayers(paths);
+      return paths.length;
+    };
 
     const clearSpin = () => {
       if (spinTimer) window.clearInterval(spinTimer);
@@ -72,6 +130,8 @@ export function useGrid3dAssets(opts: {
       const runtime = await runtimePromise;
       if (dead) return;
       runtime.resetLayers();
+      extra = [];
+      coveredPaths = [];
       setGrid3dDeckLayers([]);
       clearGridRecords();
       const live = opts.mapRef.current;
@@ -86,13 +146,13 @@ export function useGrid3dAssets(opts: {
       const runtime = await runtimePromise;
       if (dead) return;
       const zoom = opts.mapRef.current?.getZoom() ?? 16;
-      setGrid3dDeckLayers(runtime.layersFor(scene, spinDeg, rebuild, zoom));
+      setGrid3dDeckLayers([...runtime.layersFor(scene, spinDeg, rebuild, zoom), ...extra]);
       clearSpin();
       if (!opts.spin || !scene.turbines.some((row) => row.bladeScale > 0)) return;
       spinTimer = window.setInterval(() => {
         spinDeg = (spinDeg + 3) % 360;
         void runtimePromise.then((mod) => {
-          if (!dead) setGrid3dDeckLayers(mod.layersFor(scene, spinDeg, false, opts.mapRef.current?.getZoom() ?? 16));
+          if (!dead) setGrid3dDeckLayers([...mod.layersFor(scene, spinDeg, false, opts.mapRef.current?.getZoom() ?? 16), ...extra]);
         });
       }, 125);
     };
@@ -100,15 +160,31 @@ export function useGrid3dAssets(opts: {
     const seat = async (snapshot: BundleResult | null = loaded, token = generation, pending = sourcesPending): Promise<boolean> => {
       const live = opts.mapRef.current;
       const runtime = await runtimePromise;
-      if (dead || token !== generation || !live || !snapshot) return false;
+      if (dead || token !== generation || !live) return false;
+      if (!snapshot) {
+        if (live.getZoom() < GRID3D_DETAIL_MIN_ZOOM) {
+          coveredPaths = [];
+          const count = refreshFallback(live);
+          setLinesLive(count > 0);
+          setDetail(false);
+          setGrid3dDeckLayers(extra);
+          seatBuildingsUnderLines(live);
+          return count > 0;
+        }
+        return false;
+      }
       const zoom = live.getZoom();
       const detailNow = zoom >= GRID3D_DETAIL_MIN_ZOOM;
       setDetail(detailNow);
       if (!detailNow) {
-        setLinesLive(false);
-        await stop();
-        setNote('Zoom to 13 for towers, wires, and plant models.');
-        return false;
+        coveredPaths = [];
+        const count = refreshFallback(live);
+        setLinesLive(count > 0);
+        runtime.resetLayers();
+        setGrid3dDeckLayers(extra);
+        seatBuildingsUnderLines(live);
+        setNote(count > 0 ? 'Zoom to 13 for towers and catenary wires.' : 'Zoom to 13 for towers, wires, and plant models.');
+        return count > 0;
       }
       const terrain = (lng: number, lat: number) => sampleSeatingTerrain(live, lng, lat);
       const center = live.getCenter();
@@ -122,12 +198,18 @@ export function useGrid3dAssets(opts: {
         eia: opts.plants,
       }, terrain, bboxKey, zoom);
       if (dead || token !== generation) return false;
-      if (!scene.ready) {
-        setLinesLive(false);
+      if (!scene.ready && scene.towers.length + scene.wires.length === 0) {
+        coveredPaths = [];
+        const count = refreshFallback(live);
+        setLinesLive(count > 0);
+        setGrid3dDeckLayers(extra);
+        try { seatBuildingsUnderLines(live); } catch { /* style still loading */ }
         setNote('Waiting for terrain tiles…');
         return false;
       }
-      setLinesLive(scene.towers.length > 0 || scene.wires.length > 0);
+      coveredPaths = scene.coveredPaths;
+      const fallbackCount = refreshFallback(live);
+      setLinesLive(scene.towers.length > 0 || scene.wires.length > 0 || fallbackCount > 0);
       const exaggeration = live.getTerrain()?.exaggeration || 1;
       const pads: TerrainPad[] = [];
       for (const plant of scene.plants) {
@@ -171,6 +253,8 @@ export function useGrid3dAssets(opts: {
         })),
         skirts: scene.skirts.length,
         pads: pads.length,
+        towers: scene.towers.length,
+        wires: scene.wires.length,
         structures: scene.plants.map((plant) => ({
           id: plant.record.id,
           role: plant.role ?? null,
@@ -182,7 +266,6 @@ export function useGrid3dAssets(opts: {
           ground: terrain(plant.position[0], plant.position[1]),
         })),
       };
-      syncFallbackLines(live, opts.transmissionVisible ? scene.coveredPaths : [], opts.transmissionVisible);
       seatBuildingsUnderLines(live);
       if (scene.key !== lastKey) {
         runtime.syncDrape(live, scene);
@@ -191,11 +274,12 @@ export function useGrid3dAssets(opts: {
       }
       if (dead || token !== generation) return false;
       const empty = scene.towers.length + scene.wires.length + scene.turbines.length + scene.solar.length + scene.plants.length === 0;
-      if (pending && empty) setNote('Loading 3D grid tiles…');
+      if (!scene.ready && scene.towers.length + scene.wires.length === 0) setNote('Waiting for terrain tiles…');
+      else if (pending && empty) setNote('Loading 3D grid tiles…');
       else if (snapshot.errors.length && empty) setNote('3D grid tiles are not available for this view. The flat lines stay.');
       else if (snapshot.errors.length) setNote('Some asset sources did not respond.');
       else setNote('');
-      return true;
+      return scene.ready;
     };
 
     const fetchAndSeat = async () => {
@@ -204,9 +288,14 @@ export function useGrid3dAssets(opts: {
       if (dead || !live) return;
       if (live.getZoom() < GRID3D_DETAIL_MIN_ZOOM) {
         setDetail(false);
-        setLinesLive(false);
-        await stop();
-        setNote('Zoom to 13 for towers, wires, and plant models.');
+        coveredPaths = [];
+        const count = refreshFallback(live);
+        setLinesLive(count > 0);
+        runtime.resetLayers();
+        setGrid3dDeckLayers(extra);
+        seatBuildingsUnderLines(live);
+        setNote(count > 0 ? 'Zoom to 13 for towers and catenary wires.' : 'Zoom to 13 for towers, wires, and plant models.');
+        awaitingTerrain = count === 0;
         return;
       }
       setDetail(true);
