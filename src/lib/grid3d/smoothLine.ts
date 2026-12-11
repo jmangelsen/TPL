@@ -65,7 +65,7 @@ export function smoothTransmissionLine(
     if (za == null || zb == null) continue;
     const z0 = za * scale + lift;
     const z1 = zb * scale + lift;
-    const steps = Math.max(1, Math.min(32, Math.round(haversineM(a, b) / 80)));
+    const steps = Math.max(1, Math.min(3, Math.round(haversineM(a, b) / 800)));
     const from = path.length ? 1 : 0;
     for (let step = from; step <= steps; step++) {
       const t = step / steps;

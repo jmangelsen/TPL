@@ -10,6 +10,7 @@ let current: Layer[] = [];
 const listeners = new Set<() => void>();
 
 export function setDc3dDeckLayers(layers: Layer[]): void {
+  if (layers.length === 0 && current.length === 0) return;
   current = layers;
   listeners.forEach((fn) => fn());
 }

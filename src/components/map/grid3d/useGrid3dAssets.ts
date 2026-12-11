@@ -13,6 +13,9 @@ import { hifldFallbackLayers, hifldFallbackPaths } from '../../../lib/grid3d/fal
 import { voltageShownAtZoom } from '../../../lib/grid3d/styleAdapter';
 import { voltageAllowed } from '../../../lib/grid3d/voltage';
 import { seatBuildingsUnderLines } from '../../../lib/terrain/mode3d';
+import { setModeledNightLights } from '../../../lib/terrain/nightPointLayer';
+import { plantSiteLights } from '../../../lib/terrain/modeledLights';
+import type { PlantPalette } from '../../../lib/grid3d/deckLayers';
 
 type Runtime = typeof import('../../../lib/grid3d/runtime');
 type BundleResult = Awaited<ReturnType<Runtime['loadBundle']>>;
@@ -20,9 +23,10 @@ type BundleResult = Awaited<ReturnType<Runtime['loadBundle']>>;
 export type Grid3dStatus = { detail: boolean; note: string; linesLive: boolean };
 
 /**
- * Loads towers and conductors whenever 3D is on. Plant models stay on the
- * realistic view. 2D never imports the model code. Deck layers go through
- * the bridge in this folder; usePlantColumns appends them to the overlay.
+ * Loads towers, conductors, and plant kits whenever 3D is on. Analysis uses a
+ * matte palette; the day roof specular stays the shared plant material.
+ * 2D never imports the model code. Deck layers go through the bridge in this
+ * folder; usePlantColumns appends them to the overlay.
  */
 export function useGrid3dAssets(opts: {
   mapRef: RefObject<Map | null>;
@@ -34,6 +38,7 @@ export function useGrid3dAssets(opts: {
   plantsVisible: boolean;
   transmissionVisible: boolean;
   spin: boolean;
+  palette?: PlantPalette;
 }): Grid3dStatus {
   const [detail, setDetail] = useState(false);
   const [note, setNote] = useState('');
@@ -47,6 +52,7 @@ export function useGrid3dAssets(opts: {
       setNote('');
       setGrid3dDeckLayers([]);
       clearGridRecords();
+      setModeledNightLights('plant', []);
       return;
     }
 
@@ -134,6 +140,7 @@ export function useGrid3dAssets(opts: {
       coveredPaths = [];
       setGrid3dDeckLayers([]);
       clearGridRecords();
+      setModeledNightLights('plant', []);
       const live = opts.mapRef.current;
       if (live) {
         runtime.clearDrape(live);
@@ -146,13 +153,13 @@ export function useGrid3dAssets(opts: {
       const runtime = await runtimePromise;
       if (dead) return;
       const zoom = opts.mapRef.current?.getZoom() ?? 16;
-      setGrid3dDeckLayers([...runtime.layersFor(scene, spinDeg, rebuild, zoom), ...extra]);
+      setGrid3dDeckLayers([...runtime.layersFor(scene, spinDeg, rebuild, zoom, opts.palette ?? 'analysis'), ...extra]);
       clearSpin();
       if (!opts.spin || !scene.turbines.some((row) => row.bladeScale > 0)) return;
       spinTimer = window.setInterval(() => {
         spinDeg = (spinDeg + 3) % 360;
         void runtimePromise.then((mod) => {
-          if (!dead) setGrid3dDeckLayers([...mod.layersFor(scene, spinDeg, false, opts.mapRef.current?.getZoom() ?? 16), ...extra]);
+          if (!dead) setGrid3dDeckLayers([...mod.layersFor(scene, spinDeg, false, opts.mapRef.current?.getZoom() ?? 16, opts.palette ?? 'analysis'), ...extra]);
         });
       }, 125);
     };
@@ -267,6 +274,15 @@ export function useGrid3dAssets(opts: {
         })),
       };
       seatBuildingsUnderLines(live);
+      setModeledNightLights('plant', opts.plantsVisible ? plantSiteLights(
+        scene.plants.map((plant) => ({
+          lng: plant.position[0],
+          lat: plant.position[1],
+          model: plant.model,
+          scaleZ: plant.scale[2],
+        })),
+        scene.footprints.flatMap((foot) => foot.rings),
+      ) : []);
       if (scene.key !== lastKey) {
         runtime.syncDrape(live, scene);
         lastKey = scene.key;
@@ -395,6 +411,7 @@ export function useGrid3dAssets(opts: {
       });
       setGrid3dDeckLayers([]);
       clearGridRecords();
+      setModeledNightLights('plant', []);
       setTerrainPadGroup('grid3d', []);
       reloadGradedTerrain(map);
     };
@@ -410,6 +427,7 @@ export function useGrid3dAssets(opts: {
     opts.plantsVisible,
     opts.transmissionVisible,
     opts.spin,
+    opts.palette,
   ]);
 
   return { detail: opts.enabled && detail, note: opts.enabled ? note : '', linesLive: opts.enabled && linesLive };

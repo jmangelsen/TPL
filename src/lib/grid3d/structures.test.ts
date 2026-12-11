@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { offsetMeters } from './geo';
 import { uncoveredLines } from './lineMask';
 import { panelMesh, panelsInRing } from './solarPanels';
-import { conductorPixels } from './deckLayers';
+import { conductorPixels, conductorWorldMeters } from './deckLayers';
 import { flatLinesHidden } from './lod';
 import { conductorRgba, voltageRgba } from './styleAdapter';
 import { measureRing, roleOf, structuresForPlant, type FootprintHit } from './structures';
@@ -140,6 +140,11 @@ test('solar rows tilt the north edge up and leave a gap', () => {
   assert.ok(panels.length > 4);
   const lats = [...new Set(panels.map((row) => row.position[1].toFixed(5)))];
   assert.ok(lats.length >= 2);
+});
+
+test('conductor world width stays a thin meter span', () => {
+  assert.ok(conductorWorldMeters(3.4) <= 1.6);
+  assert.ok(conductorWorldMeters(1.8) >= 0.45);
 });
 
 test('conductor pixels stay thin and shrink as the camera pulls back', () => {

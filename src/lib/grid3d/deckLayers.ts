@@ -36,7 +36,35 @@ const PLANT_LAYER: Partial<Record<ModelKind, string>> = {
   'tank-horizontal': GRID3D_LAYER_IDS.plantTankHorizontal,
 };
 
-const plantMeshes = new Map<ModelKind, ReturnType<typeof meshFromKind>>();
+const plantMeshes = new Map<string, ReturnType<typeof meshFromKind>>();
+
+export type PlantPalette = 'analysis' | 'realistic';
+
+/**
+ * Analysis keeps roof and concrete vertices, which are already neutral, so the
+ * day sun specular on those faces does not change. Warmer siding is pulled
+ * toward gray.
+ */
+function analysisColors(colors: ArrayLike<number>): Float32Array {
+  const out = new Float32Array(colors.length);
+  for (let i = 0; i < colors.length; i += 3) {
+    const r = colors[i];
+    const g = colors[i + 1];
+    const b = colors[i + 2];
+    if (r - b < 0.05) {
+      out[i] = r;
+      out[i + 1] = g;
+      out[i + 2] = b;
+      continue;
+    }
+    const luma = r * 0.3 + g * 0.59 + b * 0.11;
+    const mix = 0.48;
+    out[i] = r * (1 - mix) + luma * mix;
+    out[i + 1] = g * (1 - mix) + luma * mix;
+    out[i + 2] = b * (1 - mix) + luma * mix;
+  }
+  return out;
+}
 
 function meshFromKind(kind: ModelKind) {
   const mesh = buildModelMesh(kind);
@@ -50,12 +78,40 @@ function meshFromKind(kind: ModelKind) {
   };
 }
 
-function plantMesh(kind: ModelKind) {
-  const cached = plantMeshes.get(kind);
+function plantMesh(kind: ModelKind, palette: PlantPalette) {
+  const key = `${palette}:${kind}`;
+  const cached = plantMeshes.get(key);
   if (cached) return cached;
   const mesh = meshFromKind(kind);
-  plantMeshes.set(kind, mesh);
-  return mesh;
+  const stored = palette === 'analysis'
+    ? {
+      attributes: {
+        ...mesh.attributes,
+        COLOR_0: { value: analysisColors(mesh.attributes.COLOR_0.value as ArrayLike<number>), size: 3 },
+      },
+      indices: mesh.indices,
+    }
+    : mesh;
+  plantMeshes.set(key, stored);
+  return stored;
+}
+
+/** World meters for a span. Pixel floors made the far end a wide band. */
+export function conductorWorldMeters(weight: number): number {
+  if (!Number.isFinite(weight) || weight <= 0) return 0.7;
+  return Math.min(1.6, Math.max(0.45, weight * 0.38));
+}
+
+function wirePath(row: SeatedWire): [number, number, number][] {
+  return row.path;
+}
+
+function wireColor(row: SeatedWire): [number, number, number, number] {
+  return row.color;
+}
+
+function wireGlowColor(row: SeatedWire): [number, number, number, number] {
+  return row.glow;
 }
 
 const PANEL_MESH = (() => {
@@ -76,7 +132,7 @@ export function conductorPixels(widthM: number, lat: number, zoom: number): numb
   return Math.min(5, Math.max(1.15, widthM / mpp));
 }
 
-export function staticGridLayers(scene: SeatedScene, zoom = 16): Layer[] {
+export function staticGridLayers(scene: SeatedScene, zoom = 16, palette: PlantPalette = 'analysis'): Layer[] {
   const layers: Layer[] = [];
   if (scene.skirts.length) {
     layers.push(new PolygonLayer({
@@ -116,34 +172,41 @@ export function staticGridLayers(scene: SeatedScene, zoom = 16): Layer[] {
   }
 
   if (scene.wires.length) {
-    const wireWidth = (row: SeatedWire) => conductorPixels(row.width, row.path[0]?.[1] ?? 39, zoom);
-    layers.push(new PathLayer<SeatedWire>({
-      id: GRID3D_LAYER_IDS.wireGlow,
-      data: scene.wires,
-      pickable: false,
-      billboard: true,
-      jointRounded: true,
-      capRounded: true,
-      widthUnits: 'pixels',
-      widthMinPixels: 2.6,
-      widthMaxPixels: 8,
-      getPath: (row) => row.path,
-      getColor: (row) => row.glow,
-      getWidth: (row) => wireWidth(row) * 2.1,
-    }));
+    const lat = scene.wires[0]?.path[0]?.[1] ?? 39;
+    const widthScale = Math.cos((lat * Math.PI) / 180);
+    if (zoom >= 15.5) {
+      layers.push(new PathLayer<SeatedWire>({
+        id: GRID3D_LAYER_IDS.wireGlow,
+        data: scene.wires,
+        pickable: false,
+        billboard: true,
+        jointRounded: false,
+        capRounded: false,
+        widthUnits: 'meters',
+        widthScale,
+        widthMinPixels: 0.35,
+        widthMaxPixels: 2.6,
+        getPath: wirePath,
+        getColor: wireGlowColor,
+        getWidth: (row) => conductorWorldMeters(row.width) * 1.4,
+        updateTriggers: { getWidth: zoom },
+      }));
+    }
     layers.push(new PathLayer<SeatedWire>({
       id: GRID3D_LAYER_IDS.wire,
       data: scene.wires,
       pickable: true,
       billboard: true,
-      jointRounded: true,
-      capRounded: true,
-      widthUnits: 'pixels',
-      widthMinPixels: 1,
-      widthMaxPixels: 5,
-      getPath: (row) => row.path,
-      getColor: (row) => row.color,
-      getWidth: wireWidth,
+      jointRounded: false,
+      capRounded: false,
+      widthUnits: 'meters',
+      widthScale,
+      widthMinPixels: 0.9,
+      widthMaxPixels: 2.1,
+      getPath: wirePath,
+      getColor: wireColor,
+      getWidth: (row) => conductorWorldMeters(row.width),
+      updateTriggers: { getWidth: zoom },
     }));
   }
 
@@ -206,7 +269,7 @@ export function staticGridLayers(scene: SeatedScene, zoom = 16): Layer[] {
     layers.push(new SimpleMeshLayer<SeatedPlant>({
       id,
       data: rows,
-      mesh: plantMesh(model),
+      mesh: plantMesh(model, palette),
       pickable: true,
       // The shared day ambient is about 0.28. A higher material ambient keeps
       // shaded siding and roofs in the gray range instead of dropping to black.

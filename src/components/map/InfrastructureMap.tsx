@@ -103,7 +103,8 @@ export const InfrastructureMap = () => {
     plants: mapData?.plants ?? null,
     techOn: techVisibility,
     bands: txBands,
-    plantsVisible: plantsVisible && gridView === 'realistic',
+    plantsVisible,
+    palette: gridView,
     transmissionVisible,
     spin: spinBlades,
   });
@@ -309,7 +310,7 @@ const txColorExpr = (): ExpressionSpecification => [
             dcReq.current++;
           }
         };
-        if (mode3dRef.current && gridViewRef.current === 'realistic') {
+        if (mode3dRef.current) {
           // GRID3D HOOK — tower, wire, turbine, and plant-model clicks.
           const asset = pickGrid3dAsset(deckRef.current, e.point.x, e.point.y);
           const drapedIds = GRID3D_MAP_LAYER_IDS.filter((id) => map.getLayer(id));
@@ -418,7 +419,7 @@ const txColorExpr = (): ExpressionSpecification => [
       const plantVis = plantsVisible ? 'visible' : 'none';
       // Flat circles step aside while the columns are up. The hit target stays for taps on the base.
       const columnsOn = mode3d && gridView === 'analysis' && analysisColumns;
-      const modelsOn = mode3d && gridView === 'realistic' && grid3d.detail;
+      const modelsOn = mode3d && grid3d.detail && plantsVisible;
       const circleVis = plantsVisible && !columnsOn && !modelsOn ? 'visible' : 'none';
       for (const id of ['plants-fill', 'plants-halo', 'plants-icon']) {
         if (!map.getLayer(id)) continue;
@@ -782,8 +783,8 @@ const txColorExpr = (): ExpressionSpecification => [
             ],
             'text-font': ['Noto Sans Regular'],
             'text-size': ['interpolate', ['linear'], ['zoom'], 8, 10, 11, 13],
-            'text-variable-anchor': ['top', 'bottom', 'left', 'right'],
-            'text-radial-offset': 0.85,
+            'text-variable-anchor': ['left', 'right', 'top', 'bottom'],
+            'text-radial-offset': ['interpolate', ['linear'], ['zoom'], 8, 1.15, 11, 2.0, 13, 2.6],
             'text-justify': 'auto',
             'text-max-width': 10,
             'text-pitch-alignment': 'viewport',

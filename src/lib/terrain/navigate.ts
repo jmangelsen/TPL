@@ -31,7 +31,8 @@ export function orbitBy(
   map.easeTo({
     bearing: map.getBearing() + bearingDelta,
     pitch: clamp(map.getPitch() + pitchDelta, 0, map.getMaxPitch()),
-    duration: 320,
+    duration: 420,
+    easing: (t) => 1 - (1 - t) ** 3,
     essential: true,
   });
 }
@@ -40,7 +41,8 @@ export function orbitBy(
 export function zoomBy(map: Map, delta: number, _around: [number, number] | null): void {
   map.easeTo({
     zoom: clamp(map.getZoom() + delta, map.getMinZoom(), map.getMaxZoom()),
-    duration: 280,
+    duration: 380,
+    easing: (t) => 1 - (1 - t) ** 3,
     essential: true,
   });
 }
