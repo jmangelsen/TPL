@@ -91,3 +91,14 @@ export function syncHillshade(map: Map, on: boolean, relief = false): void {
   map.setPaintProperty(HILLSHADE_LAYER_ID, 'hillshade-exaggeration', exaggeration);
   if (before) map.moveLayer(HILLSHADE_LAYER_ID, before);
 }
+
+/** Point the relief hillshade at the same sun the deck lights use. */
+export function setHillshadeSun(map: Map, direction: number, altitude: number, night: number): void {
+  if (!map.getLayer(HILLSHADE_LAYER_ID)) return;
+  map.setPaintProperty(HILLSHADE_LAYER_ID, 'hillshade-illumination-direction', ((direction % 360) + 360) % 360);
+  map.setPaintProperty(HILLSHADE_LAYER_ID, 'hillshade-illumination-altitude', Math.max(0, Math.min(90, altitude)));
+  map.setPaintProperty(HILLSHADE_LAYER_ID, 'hillshade-shadow-color', night > 0.55 ? '#010204' : '#02040a');
+  map.setPaintProperty(HILLSHADE_LAYER_ID, 'hillshade-highlight-color', night > 0.55 ? '#243040' : '#e7eef6');
+  map.setPaintProperty(HILLSHADE_LAYER_ID, 'hillshade-accent-color', night > 0.55 ? '#1a2430' : '#9aa8b8');
+  map.setPaintProperty(HILLSHADE_LAYER_ID, 'hillshade-exaggeration', night > 0.55 ? 0.16 : 0.32);
+}

@@ -103,6 +103,22 @@ export function detachMiddleOrbit(map: Map): void {
 }
 
 /** North-up at the default terrain pitch, still looking at the same center. */
+/** Ease to a clicked or searched feature without dropping pitch or bearing. */
+export function flyToFeature(map: Map, lngLat: [number, number], floorZoom = 12): void {
+  try {
+    map.flyTo({
+      center: lngLat,
+      zoom: Math.max(map.getZoom(), floorZoom),
+      pitch: map.getPitch(),
+      bearing: map.getBearing(),
+      duration: 1000,
+      essential: true,
+    });
+  } catch {
+    /* map already removed */
+  }
+}
+
 export function resetOrbit(map: Map, _around: [number, number] | null): void {
   map.easeTo({
     bearing: 0,

@@ -134,7 +134,7 @@ function modelLayer<T extends Pickable>(
     data,
     scenegraph: modelAsset(model),
     pickable: true,
-    _lighting: 'flat',
+    _lighting: 'pbr',
     sizeScale: 1,
     onError: (error: Error) => {
       console.error(`[grid3d] model ${id}`, error);
