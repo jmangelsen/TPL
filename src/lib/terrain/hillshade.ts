@@ -101,9 +101,10 @@ export function setHillshadeSun(map: Map, direction: number, altitude: number, n
   if (!map.getLayer(HILLSHADE_LAYER_ID)) return;
   map.setPaintProperty(HILLSHADE_LAYER_ID, 'hillshade-illumination-direction', ((direction % 360) + 360) % 360);
   const moon = night > 0.55;
-  map.setPaintProperty(HILLSHADE_LAYER_ID, 'hillshade-illumination-altitude', moon ? Math.max(22, Math.min(35, altitude)) : Math.max(0, Math.min(90, altitude)));
-  map.setPaintProperty(HILLSHADE_LAYER_ID, 'hillshade-shadow-color', moon ? '#0c1016' : '#02040a');
-  map.setPaintProperty(HILLSHADE_LAYER_ID, 'hillshade-highlight-color', moon ? '#3e5568' : '#e7eef6');
-  map.setPaintProperty(HILLSHADE_LAYER_ID, 'hillshade-accent-color', moon ? '#243240' : '#9aa8b8');
-  map.setPaintProperty(HILLSHADE_LAYER_ID, 'hillshade-exaggeration', moon ? 0.26 : 0.32);
+  // A noon sun at 70° flattens relief. Day stays tied to the sun but capped so ridges still read on the dark basemap.
+  map.setPaintProperty(HILLSHADE_LAYER_ID, 'hillshade-illumination-altitude', moon ? Math.max(22, Math.min(35, altitude)) : Math.max(18, Math.min(46, altitude)));
+  map.setPaintProperty(HILLSHADE_LAYER_ID, 'hillshade-shadow-color', moon ? '#0c1016' : '#05070c');
+  map.setPaintProperty(HILLSHADE_LAYER_ID, 'hillshade-highlight-color', moon ? '#3e5568' : '#f3f7fb');
+  map.setPaintProperty(HILLSHADE_LAYER_ID, 'hillshade-accent-color', moon ? '#243240' : '#7e93a8');
+  map.setPaintProperty(HILLSHADE_LAYER_ID, 'hillshade-exaggeration', moon ? 0.26 : 0.58);
 }

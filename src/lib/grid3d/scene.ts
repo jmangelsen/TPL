@@ -145,7 +145,8 @@ export function seatScene(opts: {
     }
     for (const span of opts.spans) {
       if (opts.zoom != null && !voltageShownAtZoom(span.voltageKv, opts.zoom)) continue;
-      const built = seatConductor(span, opts.terrain);
+      const sampleM = (opts.zoom ?? 16) < 14.5 ? 96 : 24;
+      const built = seatConductor(span, opts.terrain, sampleM);
       attempted += 1;
       if (!built) {
         missed += 1;
@@ -159,8 +160,10 @@ export function seatScene(opts: {
       const glow = voltageRgba(span.voltageKv, 200);
       const lat = span.path[0]?.[1] ?? 39;
       const mpp = (156543.03392 * Math.cos((lat * Math.PI) / 180)) / 2 ** (opts.zoom ?? 16);
-      // Three phases only when the spacing is wide enough to read as separate lines.
-      if (span.spacingM / mpp >= 7) {
+      // Three phases only when the camera is close enough that the spacing is
+      // many pixels. At a horizon pitch a 7 px split plus a pixel-wide glow
+      // reads as a ladder.
+      if ((opts.zoom ?? 16) >= 16.2 && span.spacingM / mpp >= 18) {
         for (const path of built.phases) wires.push({ path, color, glow, width: 3.4, record });
         if (built.shield) wires.push({ path: built.shield, color, glow, width: 1.8, record });
       } else {

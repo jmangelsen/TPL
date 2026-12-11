@@ -5,7 +5,7 @@ import { exaggerationForZoom } from './analysis';
 import { ensureTerrainSource, TERRAIN_SOURCE_ID } from './dem';
 import { clearCityScene, setCityBuildings, syncCityScene } from './cityScene';
 import { setHillshadeSun, syncHillshade } from './hillshade';
-import { attachSceneLighting } from './lighting';
+import { attachSceneLighting, skyFor } from './lighting';
 import { clearNightLayers } from './night';
 
 type TerrainMap = Map & {
@@ -37,15 +37,7 @@ export const BAND_LIFT_PX: Record<string, number> = {
   '69-99': 0,
 };
 
-const SKY_ON = {
-  'sky-color': '#061018',
-  'horizon-color': '#24344a',
-  'fog-color': '#121a24',
-  'sky-horizon-blend': 0.72,
-  'horizon-fog-blend': 0.58,
-  'fog-ground-blend': 0.28,
-  'atmosphere-blend': 0.65,
-};
+const SKY_ON = skyFor(58, 58);
 
 const SKY_OFF = {
   'atmosphere-blend': 0,
@@ -148,16 +140,43 @@ export function syncMeshExaggeration(map: Map, reapply = false): number {
   const next = exaggerationForZoom(map.getZoom(), closeIn);
   host.__tplExaggeration = next;
   const current = map.getTerrain()?.exaggeration;
-  if (reapply || (map.getTerrain() && (current == null || Math.abs(current - next) > 0.02))) {
-    try {
-      map.setTerrain({ source: TERRAIN_SOURCE_ID, exaggeration: next });
-      host.__tplTerrainError = '';
-    } catch (err) {
-      host.__tplTerrainError = err instanceof Error ? err.message : 'terrain failed';
-      console.warn('[terrain] exaggeration update failed', err);
-    }
+  if (!map.getTerrain()) return next;
+  if (current == null) {
+    applyExaggeration(map, next);
+    return next;
   }
+  if (Math.abs(current - next) <= 0.02) return next;
+  if (!reapply && (map.isZooming() || map.isMoving())) return next;
+  easeTerrain(map, current, next);
   return next;
+}
+
+function applyExaggeration(map: Map, value: number): void {
+  const host = map as TerrainMap;
+  try {
+    map.setTerrain({ source: TERRAIN_SOURCE_ID, exaggeration: value });
+    host.__tplTerrainError = '';
+  } catch (err) {
+    host.__tplTerrainError = err instanceof Error ? err.message : 'terrain failed';
+    console.warn('[terrain] exaggeration update failed', err);
+  }
+}
+
+function easeTerrain(map: Map, from: number, to: number): void {
+  const host = map as TerrainMap & { __tplExaggerationEase?: number };
+  if (host.__tplExaggerationEase) window.cancelAnimationFrame(host.__tplExaggerationEase);
+  if (Math.abs(to - from) <= 0.02) {
+    applyExaggeration(map, to);
+    return;
+  }
+  const started = performance.now();
+  const step = (now: number) => {
+    const t = Math.min(1, (now - started) / 320);
+    const eased = 1 - (1 - t) ** 3;
+    applyExaggeration(map, from + (to - from) * eased);
+    host.__tplExaggerationEase = t < 1 ? window.requestAnimationFrame(step) : 0;
+  };
+  host.__tplExaggerationEase = window.requestAnimationFrame(step);
 }
 
 const SHEET_IDS = new Set(['water-lakes-fill', 'water-stress-fill']);
@@ -216,6 +235,13 @@ const BUILDING_LAYER = 'tpl-buildings-3d';
 export function enableTerrainNavigation(map: Map): void {
   map.setMaxPitch(VIEW3D_MAX_PITCH);
   map.dragPan.enable();
+  const pan = map.dragPan as { enable: (options?: object) => void };
+  pan.enable({
+    linearity: 0.25,
+    easing: (t: number) => 1 - (1 - t) ** 3,
+    maxSpeed: 1400,
+    deceleration: 2200,
+  });
   map.scrollZoom.enable();
   map.dragRotate.enable({ around: 'pointer' });
   map.touchZoomRotate.enable();
@@ -310,9 +336,11 @@ export function applyCamera3d(map: Map, on: boolean, animate: boolean): () => vo
       try { detachLight = attachSceneLighting(map); } catch { /* lighting is optional */ }
     };
     const onZoom = () => { syncMeshExaggeration(map); };
+    const onZoomEnd = () => { syncMeshExaggeration(map, true); };
     const onIdle = () => { try { syncDrapedSheets(map, true); } catch { /* fills are optional */ } };
     map.on('style.load', onStyle);
     map.on('zoom', onZoom);
+    map.on('zoomend', onZoomEnd);
     map.on('idle', onIdle);
     if (animate && map.getPitch() < 18) {
       map.easeTo({ pitch: VIEW3D_PITCH, duration: 1100 });
@@ -320,6 +348,7 @@ export function applyCamera3d(map: Map, on: boolean, animate: boolean): () => vo
     return () => {
       map.off('style.load', onStyle);
       map.off('zoom', onZoom);
+      map.off('zoomend', onZoomEnd);
       map.off('idle', onIdle);
       detachLight();
     };

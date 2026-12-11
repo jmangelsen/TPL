@@ -10,6 +10,8 @@ import { loadDc3dGeometry } from '../../../lib/dc3d/load';
 import { campusCard } from '../../../lib/dc3d/popup';
 import { CAMPUS_LANDMARK } from '../../../lib/gridStyle';
 import { sampleSeatingTerrain } from '../../../lib/terrain/drawnElevation';
+import { campusSiteLights } from '../../../lib/terrain/modeledLights';
+import { setModeledNightLights } from '../../../lib/terrain/nightPointLayer';
 import { reloadGradedTerrain, setTerrainPadGroup, terrainPatchStats, type TerrainPad } from '../../../lib/terrain/gradeDem';
 import type { DcCampus, DcGeometryCampus } from '../../../lib/dc3d/types';
 
@@ -251,6 +253,7 @@ export function useDc3dCampuses(opts: {
     const map = mapRef.current;
     if (!map || !ready || !mode3d) {
       setDc3dDeckLayers([]);
+      setModeledNightLights('campus', []);
       return;
     }
 
@@ -264,6 +267,7 @@ export function useDc3dCampuses(opts: {
       if (!geometry || !layers || cancelled) return;
       if (!visibleRef.current || !modelsVisible(true, map.getZoom())) {
         setDc3dDeckLayers([]);
+        setModeledNightLights('campus', []);
         syncSites(map, [], false);
         return;
       }
@@ -274,7 +278,8 @@ export function useDc3dCampuses(opts: {
       const east = b.getEast() + padLng;
       const south = b.getSouth() - padLat;
       const north = b.getNorth() + padLat;
-      const key = `${west.toFixed(2)}:${south.toFixed(2)}:${east.toFixed(2)}:${north.toFixed(2)}:${map.getZoom().toFixed(1)}`;
+      const exaggeration = map.getTerrain()?.exaggeration || 1;
+      const key = `${west.toFixed(2)}:${south.toFixed(2)}:${east.toFixed(2)}:${north.toFixed(2)}:${map.getZoom().toFixed(1)}:${exaggeration.toFixed(2)}`;
       const center = map.getCenter();
       const inView = geometry.filter((g) => {
         const campus = findCampus(g.id);
@@ -285,9 +290,12 @@ export function useDc3dCampuses(opts: {
         return Math.hypot(dx, dy) < 2800;
       });
       if (!inView.length) {
-        setDc3dDeckLayers([]);
-        syncSites(map, [], false);
-        seatKey.current = key;
+        if (seatKey.current !== `empty:${key}`) {
+          setDc3dDeckLayers([]);
+          setModeledNightLights('campus', []);
+          syncSites(map, [], false);
+          seatKey.current = `empty:${key}`;
+        }
         return;
       }
       const seat = (lng: number, lat: number) => sampleSeatingTerrain(map, lng, lat);
@@ -297,14 +305,18 @@ export function useDc3dCampuses(opts: {
         return campus != null && seat(campus.lon, campus.lat) != null;
       });
       if (!markerHit && total && missed >= total * 0.45) {
-        if (!seatKey.current) setDc3dDeckLayers([]);
+        if (!seatKey.current) {
+          setDc3dDeckLayers([]);
+          setModeledNightLights('campus', []);
+        }
         return;
       }
+      if (seatKey.current === key) return;
       seatKey.current = key;
       const built = layers.dc3dLayers(inView, seat);
       setDc3dDeckLayers(built.layers);
+      setModeledNightLights('campus', campusSiteLights(inView));
       syncSites(map, built.sites, true);
-      const exaggeration = map.getTerrain()?.exaggeration || 1;
       let padsChanged = false;
       for (const pad of built.pads) {
         const next = { id: pad.id, ring: pad.ring, elevationM: pad.gradeZ / exaggeration };
@@ -358,6 +370,7 @@ export function useDc3dCampuses(opts: {
       window.clearInterval(retry);
       if (raf) window.cancelAnimationFrame(raf);
       syncSites(map, [], false);
+      setModeledNightLights('campus', []);
       padBook.current.clear();
       padRev.current = setTerrainPadGroup('dc3d', []);
       reloadGradedTerrain(map);

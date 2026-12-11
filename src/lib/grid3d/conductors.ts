@@ -16,8 +16,12 @@ export type SeatedConductor = {
   centerPath: [number, number, number][];
 };
 
-export function seatConductor(span: SpanDraft, terrain: TerrainFn): SeatedConductor | null {
-  const samples = resamplePolyline(span.path, 24, 8, 48);
+export function seatConductor(span: SpanDraft, terrain: TerrainFn, sampleM = 24): SeatedConductor | null {
+  // Sag stays in true meters, the same space as tower height. The ground the
+  // chord hangs from is already the drawn (exaggerated) elevation, so scaling
+  // sag by exaggeration again would drop the wire into an arch.
+  const coarse = sampleM >= 64;
+  const samples = resamplePolyline(span.path, sampleM, coarse ? 4 : 8, coarse ? 10 : 48);
   if (samples.length < 2 || span.path.length < 2) return null;
   const start = span.path[0];
   const end = span.path[span.path.length - 1];

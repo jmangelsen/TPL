@@ -300,6 +300,12 @@
   line-height: 1.4;
 }
 
+.tpl-terrain-toolhead {
+  margin: 2px 0 8px;
+  color: #f4f7fb;
+  font: 600 12px/1.35 Inter, ui-sans-serif, system-ui, sans-serif;
+}
+
 .tpl-lamp-status {
   display: inline-flex;
   margin: 2px 0 8px;
@@ -569,8 +575,37 @@
     top: auto;
     bottom: 8px;
     right: 8px;
-    left: 8px;
+    left: 52px;
     width: auto;
     max-height: min(46vh, 380px);
+  }
+
+  .tpl-dock-bar {
+    overflow-x: auto;
+    padding-left: 10px;
+    padding-right: 8px;
+  }
+
+  .tpl-dock-bar button {
+    flex: 1 0 auto;
+    min-width: 64px;
+    padding: 0 6px;
+    overflow: visible;
+  }
+
+  .tpl-dock-bar button span {
+    white-space: nowrap;
+  }
+
+  .tpl-dock-body {
+    padding: 12px 14px 16px 16px;
+  }
+
+  .tpl-slope-legend {
+    grid-template-columns: 1fr;
+  }
+
+  .tpl-terrain-row label {
+    white-space: nowrap;
   }
 }

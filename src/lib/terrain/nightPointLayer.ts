@@ -81,6 +81,26 @@ export type LampPhase = 'off' | 'building' | 'ready';
 export interface LampStatus { phase: LampPhase; count: number }
 
 let lampStatus: LampStatus = { phase: 'off', count: 0 };
+let boundMap: Map | null = null;
+const modeledBuckets: Record<'plant' | 'campus', NightPoint[]> = { plant: [], campus: [] };
+const modeledSig: Record<'plant' | 'campus', string> = { plant: '', campus: '' };
+
+function lightSig(points: NightPoint[]): string {
+  let hash = points.length;
+  for (const point of points) {
+    hash = (hash * 33 + Math.round(point.lng * 1e4) + Math.round(point.lat * 1e4) + Math.round((point.liftM ?? 0) * 10)) | 0;
+  }
+  return String(hash);
+}
+
+/** Yard floods, beacons, and entrance glow. They share the lamp layer and the 120k cap. */
+export function setModeledNightLights(source: 'plant' | 'campus', points: NightPoint[]): void {
+  const next = lightSig(points);
+  if (modeledSig[source] === next) return;
+  modeledSig[source] = next;
+  modeledBuckets[source] = points;
+  if (wasOn && boundMap) scheduleRebuild(boundMap, 40);
+}
 
 function setLampStatus(phase: LampPhase, count: number): void {
   if (lampStatus.phase === phase && lampStatus.count === count) return;
@@ -447,6 +467,14 @@ function visiblePoints(
     if (opacity < 0.04) continue;
     place(fadeLamp(light, opacity), false);
   }
+  for (const point of modeledBuckets.plant.concat(modeledBuckets.campus)) {
+    if (zoom < point.minZoom) continue;
+    if (point.lng < box.west || point.lng > box.east || point.lat < box.south || point.lat > box.north) continue;
+    const dist = groundMeters(field.lng, field.lat, point.lng, point.lat);
+    const opacity = distanceOpacity(dist, field.fullM, field.outerM);
+    if (opacity < 0.04) continue;
+    gathered.push(opacity > 0.98 ? point : fadeLamp(point, opacity));
+  }
   return capByTile(gathered, lightsPerTile(zoom));
 }
 
@@ -508,12 +536,15 @@ function seat(map: Map, points: NightPoint[], field: LampField): { out: Seated[]
   let fallbacks = 0;
   const center = usableGround(drawnAt(map, field.lng, field.lat), null);
   for (const point of points) {
-    const edge = snapRoadEdge(point.lng, point.lat, 18);
-    if (edge) {
-      const position: [number, number, number] = [edge.lng, edge.lat, edge.z + 2.5];
-      out.push({ position, color: point.halo, radius: point.haloPx });
-      out.push({ position, color: point.core, radius: point.corePx });
-      continue;
+    const lift = point.liftM ?? 0;
+    if (!point.fixed) {
+      const edge = snapRoadEdge(point.lng, point.lat, 18);
+      if (edge) {
+        const position: [number, number, number] = [edge.lng, edge.lat, edge.z + 2.5 + lift];
+        out.push({ position, color: point.halo, radius: point.haloPx });
+        out.push({ position, color: point.core, radius: point.corePx });
+        continue;
+      }
     }
     const qx = Math.round(point.lng / 0.00045) * 0.00045;
     const qy = Math.round(point.lat / 0.00045) * 0.00045;
@@ -535,7 +566,7 @@ function seat(map: Map, points: NightPoint[], field: LampField): { out: Seated[]
       }
     }
     if (fallback) fallbacks += 1;
-    const position: [number, number, number] = [point.lng, point.lat, z + 2.5];
+    const position: [number, number, number] = [point.lng, point.lat, z + 2.5 + lift];
     out.push({ position, color: point.halo, radius: point.haloPx });
     out.push({ position, color: point.core, radius: point.corePx });
   }
@@ -712,6 +743,7 @@ export function reseatLamps(map: Map): void {
 
 /** Rebuild immediately when night turns on, then again when the camera settles. */
 export function syncNightPoints(map: Map, night: number, cityLights: boolean): void {
+  boundMap = map;
   const zoom = map.getZoom();
   const on = pointLightsOn(zoom, night, cityLights);
   if (!on) {

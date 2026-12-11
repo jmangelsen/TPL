@@ -2,7 +2,7 @@ import type { FeatureCollection, Point } from 'geojson';
 import type { Map } from 'maplibre-gl';
 import type { Layer } from '@deck.gl/core';
 import type { PlantDraft, SpanDraft, TowerDraft } from './assemble';
-import { bladeLayer, staticGridLayers } from './deckLayers';
+import { bladeLayer, staticGridLayers, type PlantPalette } from './deckLayers';
 import { clearDrapedLayers, maskBasemapBuildings, syncDrapedLayers } from './drape';
 import type { BBox } from './geo';
 import { rememberGridRecords } from './records';
@@ -93,10 +93,10 @@ export function seatBundle(bundle: Bundle, input: Omit<GridLoadInput, 'signal'>,
 }
 
 /** Deck layers for one scene. Blade orientation is the only thing that changes while spinning. */
-export function layersFor(scene: SeatedScene, spinDeg: number, rebuildStatic: boolean, zoom = 16): Layer[] {
-  const key = `${scene.key}@${zoom.toFixed(1)}`;
+export function layersFor(scene: SeatedScene, spinDeg: number, rebuildStatic: boolean, zoom = 16, palette: PlantPalette = 'analysis'): Layer[] {
+  const key = `${scene.key}@${zoom.toFixed(1)}@${palette}`;
   if (rebuildStatic || key !== staticKey) {
-    staticLayers = staticGridLayers(scene, zoom);
+    staticLayers = staticGridLayers(scene, zoom, palette);
     staticKey = key;
     rememberGridRecords(scene.records);
   }

@@ -126,7 +126,8 @@ export const GroundTruthMap = () => {
     plants: plantColumns,
     techOn: null,
     bands: null,
-    plantsVisible: layers.POWER_PLANTS && gridView === 'realistic',
+    plantsVisible: layers.POWER_PLANTS,
+    palette: gridView,
     transmissionVisible: layers.TRANSMISSION,
     spin: spinBlades,
   });
@@ -393,7 +394,7 @@ export const GroundTruthMap = () => {
           ];
           const box: [[number, number], [number, number]] = [[e.point.x - 4, e.point.y - 4], [e.point.x + 4, e.point.y + 4]];
           for (const [ids, kind] of order) {
-            if (kind === 'plant' && mode3dRef.current && gridViewRef.current === 'realistic') {
+            if (kind === 'plant' && mode3dRef.current) {
               // GRID3D HOOK — tower, wire, turbine, and plant-model clicks.
               const asset = pickGrid3dAsset(deckRef.current, e.point.x, e.point.y);
               const drapedIds = GRID3D_MAP_LAYER_IDS.filter((id) => map.getLayer(id));
@@ -523,7 +524,7 @@ export const GroundTruthMap = () => {
     });
     if (map.getLayer('context-plants-layer')) {
       const columnsOn = mode3d && gridView === 'analysis' && analysisColumns;
-      const modelsOn = mode3d && gridView === 'realistic' && grid3d.detail;
+      const modelsOn = mode3d && grid3d.detail && layers.POWER_PLANTS;
       const plantCircles = layers.POWER_PLANTS && !columnsOn && !modelsOn;
       map.setLayoutProperty('context-plants-layer', 'visibility', plantCircles ? 'visible' : 'none');
     }

@@ -166,21 +166,29 @@ export function usePlantColumns(
     if (!overlay) return;
     let lightKey = '';
     let lights = sceneEffects(map);
+    let prevLayers: unknown[] = [];
+    let moving = false;
     const paint = (layers: unknown[]) => {
       const center = map.getCenter();
       const light = getLighting();
-      const nextKey = `${light.preset}|${light.hour.toFixed(2)}|${light.shadows ? 1 : 0}|${center.lng.toFixed(1)}|${center.lat.toFixed(1)}|${map.getZoom().toFixed(0)}`;
+      const nextKey = `${light.preset}|${light.hour.toFixed(2)}|${light.shadows ? 1 : 0}|${center.lng.toFixed(1)}|${center.lat.toFixed(1)}|${map.getZoom().toFixed(0)}|${map.getPitch() < 20 ? 0 : 1}|${moving ? 1 : 0}`;
+      const sameLayers = layers.length === prevLayers.length && layers.every((layer, index) => layer === prevLayers[index]);
+      if (sameLayers && nextKey === lightKey) return;
       if (nextKey !== lightKey) {
         lightKey = nextKey;
         lights = sceneEffects(map);
       }
+      prevLayers = layers;
+      const flat = map.getPitch() < 20 && map.getZoom() < 14.2;
       overlay.setProps({
         layers: layers as never,
         effects: lights,
-        useDevicePixels: Math.min(2, window.devicePixelRatio || 1),
+        useDevicePixels: moving || flat ? 1 : Math.min(1.5, window.devicePixelRatio || 1),
       });
     };
     let data: ColumnDatum[] = [];
+    let columnLayer: ReturnType<typeof plantColumnLayer> | null = null;
+    let columnStamp = '';
     let seatVersion = 0;
     let bucket = -1;
     let seatKey = '';
@@ -227,14 +235,25 @@ export function usePlantColumns(
         }
       }
       const lat = map.getCenter().lat;
-      // GRID3D HOOK — append realistic towers, wires, and plant models.
-      const columns = columnsRef.current && data.length
-        ? [plantColumnLayer(data, columnElevationScale(zoom, lat), seatVersion)]
-        : [];
+      // GRID3D HOOK — append towers, wires, and plant models.
+      const columnSig = `${seatVersion}:${data.length}:${zoom.toFixed(1)}:${lat.toFixed(2)}`;
+      if (!columnsRef.current || !data.length) columnLayer = null;
+      else if (columnSig !== columnStamp) {
+        columnStamp = columnSig;
+        columnLayer = plantColumnLayer(data, columnElevationScale(zoom, lat), seatVersion);
+      }
+      const columns = columnLayer ? [columnLayer] : [];
       paint([...getCityDeckLayers(), ...getNightDeckLayers(), ...columns, ...getGrid3dDeckLayers(), ...getDc3dDeckLayers()]);
     };
 
     const onMove = () => {
+      if (map.isMoving() || map.isZooming() || map.isRotating()) {
+        if (!moving) {
+          moving = true;
+          push(false);
+        }
+        return;
+      }
       if (raf) return;
       raf = window.requestAnimationFrame(() => {
         raf = 0;
@@ -244,10 +263,15 @@ export function usePlantColumns(
         push(false);
       });
     };
+    const onMoveEnd = () => {
+      moving = false;
+      push(false);
+    };
     const onIdle = () => push(true);
 
     push(true);
     map.on('move', onMove);
+    map.on('moveend', onMoveEnd);
     map.on('idle', onIdle);
     map.on('terrain', onIdle);
     const unsubGrid = subscribeGrid3dDeckLayers(() => push(false));
@@ -281,6 +305,7 @@ export function usePlantColumns(
       unsubLight();
       if (raf) window.cancelAnimationFrame(raf);
       map.off('move', onMove);
+      map.off('moveend', onMoveEnd);
       map.off('idle', onIdle);
       map.off('terrain', onIdle);
       map.off('mousemove', onMouse);

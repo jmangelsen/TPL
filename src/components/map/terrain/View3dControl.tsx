@@ -1,4 +1,4 @@
-import { useEffect, useState, type RefObject } from 'react';
+import { useEffect, useRef, type RefObject } from 'react';
 import type { Map } from 'maplibre-gl';
 import './terrain.css';
 
@@ -34,16 +34,29 @@ export function NorthReset({
   active: boolean;
   besidePanel?: boolean;
 }) {
-  const [bearing, setBearing] = useState(0);
+  const needleRef = useRef<HTMLSpanElement>(null);
 
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !active) return;
-    const sync = () => setBearing(map.getBearing());
-    sync();
+    const needle = () => {
+      const el = needleRef.current;
+      if (!el) return;
+      el.style.transform = `rotate(${-map.getBearing()}deg)`;
+    };
+    let frame = 0;
+    const sync = () => {
+      if (frame) return;
+      frame = window.requestAnimationFrame(() => {
+        frame = 0;
+        needle();
+      });
+    };
+    needle();
     map.on('rotate', sync);
     map.on('move', sync);
     return () => {
+      if (frame) window.cancelAnimationFrame(frame);
       map.off('rotate', sync);
       map.off('move', sync);
     };
@@ -58,7 +71,7 @@ export function NorthReset({
       aria-label="Reset north"
       title="Reset north"
     >
-      <span className="tpl-north-needle" style={{ transform: `rotate(${-bearing}deg)` }} aria-hidden>
+      <span ref={needleRef} className="tpl-north-needle" aria-hidden>
         N
       </span>
     </button>

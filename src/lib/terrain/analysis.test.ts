@@ -39,6 +39,7 @@ import {
   type NightPoint,
 } from './nightPoints.ts';
 import { duskFactor, effectiveDate, nightFactor, sunPose } from './sun.ts';
+import { skyFor } from './lighting.ts';
 import './cityStyle.test.ts';
 import './roadGrade.test.ts';
 
@@ -156,6 +157,15 @@ function near(actual: number, expected: number, tol: number, msg: string): void 
   const solar = effectiveDate('day', 0, 39.74, -104.99, new Date('2026-06-21T12:00:00Z'));
   const posed = sunPose(solar, 39.74, -104.99);
   assert(posed.altitudeDeg > 60, 'the day preset uses solar noon');
+  const day = skyFor(62, 50);
+  const dark = skyFor(-10, 50);
+  const zenith = String(day['sky-color']);
+  const horizon = String(day['horizon-color']);
+  const nightSky = String(dark['sky-color']);
+  assert(zenith.startsWith('#') && parseInt(zenith.slice(1, 3), 16) < 90, 'a high sun is blue, not white');
+  assert(parseInt(horizon.slice(1, 3), 16) > parseInt(zenith.slice(1, 3), 16), 'the day horizon is lighter than the zenith');
+  assert(parseInt(nightSky.slice(1, 3), 16) < 20, 'night sky stays near black');
+  assert(Number(day['atmosphere-blend']) > Number(dark['atmosphere-blend']), 'day atmosphere is stronger than night');
 }
 
 {

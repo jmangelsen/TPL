@@ -20,6 +20,10 @@ export interface NightPoint {
   /** Lower is kept first when a tile runs out of budget. */
   priority: number;
   minZoom: number;
+  /** Extra meters above the ground seat. Stack beacons use the stack height. */
+  liftM?: number;
+  /** Stay on the footprint. Road lamps are the ones that snap to the asphalt edge. */
+  fixed?: boolean;
 }
 
 export type LampRole = 'arterial' | 'collector' | 'residential' | 'downtown' | 'industrial' | 'campus';

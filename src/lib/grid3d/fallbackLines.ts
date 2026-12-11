@@ -23,36 +23,46 @@ export function hifldFallbackPaths(
   return smoothedFallback(lines, covered, terrain, exaggeration);
 }
 
+function pathOf(row: HifldPath): [number, number, number][] {
+  return row.path;
+}
+
 export function hifldFallbackLayers(lines: HifldPath[]): Layer[] {
   if (!lines.length) return [];
+  const lat = lines[0]?.path[0]?.[1] ?? 39;
+  // Meters, then a pixel cap. A pixel floor kept the horizon end as wide as
+  // the near end and the rounded joints reared up into arches.
+  const widthScale = Math.cos((lat * Math.PI) / 180);
   return [
     new PathLayer<HifldPath>({
       id: GLOW_ID,
       data: lines,
       pickable: false,
       billboard: true,
-      jointRounded: true,
-      capRounded: true,
-      widthUnits: 'pixels',
-      widthMinPixels: 2.2,
-      widthMaxPixels: 7,
-      getPath: (row) => row.path,
+      jointRounded: false,
+      capRounded: false,
+      widthUnits: 'meters',
+      widthScale,
+      widthMinPixels: 0.4,
+      widthMaxPixels: 2.8,
+      getPath: pathOf,
       getColor: (row) => voltageRgba(row.voltageKv, 70),
-      getWidth: 4.2,
+      getWidth: 28,
     }),
     new PathLayer<HifldPath>({
       id: CORE_ID,
       data: lines,
       pickable: false,
       billboard: true,
-      jointRounded: true,
-      capRounded: true,
-      widthUnits: 'pixels',
-      widthMinPixels: 1.2,
-      widthMaxPixels: 3.4,
-      getPath: (row) => row.path,
+      jointRounded: false,
+      capRounded: false,
+      widthUnits: 'meters',
+      widthScale,
+      widthMinPixels: 0.9,
+      widthMaxPixels: 1.8,
+      getPath: pathOf,
       getColor: (row) => voltageRgba(row.voltageKv, 230),
-      getWidth: 1.8,
+      getWidth: 16,
     }),
   ];
 }

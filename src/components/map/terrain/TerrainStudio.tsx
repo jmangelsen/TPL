@@ -222,6 +222,8 @@ export default function TerrainStudio({
   const lamps = useSyncExternalStore(subscribeLampStatus, getLampStatus, getLampStatus);
   const [shade, setShade] = useState<Shade>('slope');
   const [tool, setTool] = useState<Tool>('none');
+  const [viewZoom, setViewZoom] = useState(13);
+  const [contourCount, setContourCount] = useState<number | null>(null);
   const [points, setPoints] = useState<[number, number][]>([]);
   const [profile, setProfile] = useState<ProfileSample[] | null>(null);
   const [area, setArea] = useState<AreaStats | null>(null);
@@ -266,8 +268,10 @@ export default function TerrainStudio({
       };
     }
     const onZoom = () => {
-      try { setMeshEx(map.getTerrain()?.exaggeration || syncMeshExaggeration(map)); }
-      catch { /* style settling */ }
+      try {
+        const next = map.getTerrain()?.exaggeration || syncMeshExaggeration(map);
+        setMeshEx((prev) => (Math.abs(prev - next) < 0.05 ? prev : next));
+      } catch { /* style settling */ }
     };
     map.on('zoom', onZoom);
     return () => { map.off('zoom', onZoom); };
@@ -369,6 +373,7 @@ export default function TerrainStudio({
     const paint = () => {
       try {
         const zoom = map.getZoom();
+        setViewZoom((prev) => ((prev < 9) === (zoom < 9) ? prev : zoom));
         const center = map.getCenter();
         const cell = terrariumCellMeters(Math.min(15, zoom), center.lat);
         setNote(`DEM pixel about ${Math.round(cell).toLocaleString('en-US')} m at this view. Terrarium tiles stop at zoom 15, and the source data is often 10–30 m. Numbers are true elevation. The mesh is about 4× at a regional zoom and eases to the close-in slider by zoom 12.`);
@@ -376,6 +381,7 @@ export default function TerrainStudio({
         if (key === paintedKey) return;
         const grid = (contours || shade !== 'off') && zoom >= 9 ? buildGrid(map) : null;
         if ((contours || shade !== 'off') && zoom < 9) {
+          setContourCount(null);
           clearOverlay(map, CONTOUR_SRC);
           clearOverlay(map, SHADE_SRC);
         }
@@ -390,8 +396,13 @@ export default function TerrainStudio({
           if (token !== job) return;
           if (contours) upsertGeo(map, CONTOUR_SRC, contoursGeo, beforeGrid(map), 'line');
           else clearOverlay(map, CONTOUR_SRC);
+          setContourCount((prev) => {
+            const next = contours ? contoursGeo.features.length : null;
+            return prev === next ? prev : next;
+          });
           if (shade !== 'off' && pixels) paintShade(map, grid, pixels);
           else clearOverlay(map, SHADE_SRC);
+          emphasizeAnalysis(map, tab === 'analysis');
           paintedKey = key;
         };
         analyzeTerrain({
@@ -425,7 +436,7 @@ export default function TerrainStudio({
       clearOverlay(map, CONTOUR_SRC);
       clearOverlay(map, SHADE_SRC);
     };
-  }, [mapRef, active, contours, shade, intervalFt, exaggeration]);
+  }, [mapRef, active, contours, shade, intervalFt, exaggeration, tab]);
 
   useEffect(() => {
     const map = mapRef.current;
@@ -540,6 +551,7 @@ export default function TerrainStudio({
                 setCollapsed(false);
                 remember('tpl.dock.collapsed', false);
                 setTab(id);
+                if (id === 'analysis') setTool((current) => (current === 'none' ? 'profile' : current));
               }
             }}
           >
@@ -605,6 +617,15 @@ export default function TerrainStudio({
           )}
           {tab === 'analysis' && (
             <>
+              <p className="tpl-terrain-toolhead">Pick a tool, then click the map</p>
+              {viewZoom < 9 && <p className="tpl-terrain-hint">Zoom in to 9+ for contours and slope</p>}
+              {viewZoom >= 9 && contours && contourCount === 0 && (
+                <p className="tpl-terrain-hint">
+                  {intervalFt <= 10
+                    ? `No contours at ${intervalFt} ft here`
+                    : `No contours at ${intervalFt} ft here — try 10 ft`}
+                </p>
+              )}
               <div className="tpl-terrain-row">
                 <label><input type="checkbox" checked={contours} onChange={(e) => writeContours(e.target.checked)} /> Contours</label>
                 <select value={intervalFt} onChange={(e) => setIntervalFt(Number(e.target.value))} aria-label="Contour interval">
@@ -801,6 +822,22 @@ function upsertGeo(map: Map, id: string, data: FeatureCollection, before: string
     filter: ['==', ['geometry-type'], 'Point'],
     paint: { 'circle-radius': 4, 'circle-color': '#f2d48a', 'circle-stroke-width': 1, 'circle-stroke-color': '#14120c' },
   });
+}
+
+/** The Analysis tab is open: contours and slope have to read on the dark basemap. */
+function emphasizeAnalysis(map: Map, on: boolean): void {
+  if (map.getLayer('tpl-contour-line')) {
+    map.setPaintProperty('tpl-contour-line', 'line-width', on ? 2.6 : 1.1);
+    map.setPaintProperty('tpl-contour-line', 'line-opacity', on ? 1 : 0.85);
+    map.setPaintProperty('tpl-contour-line', 'line-color', on ? '#f7fbff' : '#d5deea');
+  }
+  if (map.getLayer('tpl-contour-label')) {
+    map.setPaintProperty('tpl-contour-label', 'text-halo-width', on ? 1.8 : 1.2);
+    map.setLayoutProperty('tpl-contour-label', 'text-size', on ? 12 : 11);
+  }
+  if (map.getLayer('tpl-shade-raster')) {
+    map.setPaintProperty('tpl-shade-raster', 'raster-opacity', on ? 0.86 : 0.48);
+  }
 }
 
 function paintShade(map: Map, grid: Grid, pixels: Uint8ClampedArray): void {

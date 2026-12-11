@@ -54,22 +54,46 @@ function mixHex(a: string, b: string, t: number): string {
 export function skyFor(altitudeDeg: number, pitch: number): SkySpecification {
   const night = nightFactor(altitudeDeg);
   const dusk = duskFactor(altitudeDeg);
-  const day = { sky: '#061018', horizon: '#24344a', fog: '#121a24' };
+  // High sun is a blue zenith over a pale horizon. A low sun warms the haze.
+  const high = Math.max(0, Math.min(1, (altitudeDeg - 6) / 48));
+  const daySky = mixHex('#c5ddf0', '#3c86c6', high);
+  const dayHorizon = mixHex('#f4dcc0', '#e7f0f7', high);
+  const dayFog = mixHex('#e6d3bc', '#c5d5e2', high * 0.55 + 0.45);
   const warm = { sky: '#2a1424', horizon: '#c46a3a', fog: '#3a221c' };
   const dark = { sky: '#010206', horizon: '#060a10', fog: '#02040a' };
-  const sky = mixHex(mixHex(day.sky, warm.sky, dusk), dark.sky, night);
-  const horizon = mixHex(mixHex(day.horizon, warm.horizon, dusk), dark.horizon, night);
-  const fog = mixHex(mixHex(day.fog, warm.fog, dusk), dark.fog, night);
+  const sky = mixHex(mixHex(daySky, warm.sky, dusk), dark.sky, night);
+  const horizon = mixHex(mixHex(dayHorizon, warm.horizon, dusk), dark.horizon, night);
+  const fog = mixHex(mixHex(dayFog, warm.fog, dusk), dark.fog, night);
   const pitched = Math.min(1, Math.max(0, pitch) / 75);
+  const haze = (1 - high) * (1 - night);
   return {
     'sky-color': sky,
     'horizon-color': horizon,
     'fog-color': fog,
-    'sky-horizon-blend': 0.58 + night * 0.08,
-    'horizon-fog-blend': 0.36 + pitched * 0.2,
-    'fog-ground-blend': 0.08 + pitched * 0.34 * (1 - night * 0.55),
-    'atmosphere-blend': 0.5 + (1 - night) * 0.18,
+    'sky-horizon-blend': 0.38 + haze * 0.2 + night * 0.14,
+    'horizon-fog-blend': 0.22 + pitched * 0.16 + haze * 0.12,
+    'fog-ground-blend': 0.02 + pitched * 0.1 * (1 - night * 0.45) + haze * 0.04,
+    'atmosphere-blend': 0.32 + high * 0.42 + dusk * 0.12,
   };
+}
+
+/** Day lifts the analysis land just enough that hillshade can show ridges. Night stays near black. */
+function dayLand(night: number): string {
+  return mixHex('#2c3b4c', '#05070a', Math.max(0, Math.min(1, night)));
+}
+
+function syncDayLand(map: Map, night: number): void {
+  const land = dayLand(night);
+  const style = map.getStyle();
+  if (!style) return;
+  for (const layer of style.layers) {
+    try {
+      if (layer.type === 'background') map.setPaintProperty(layer.id, 'background-color', land);
+      else if (layer.type === 'fill' && layer.id.startsWith('landcover')) map.setPaintProperty(layer.id, 'fill-color', land);
+    } catch {
+      /* layer has no fill */
+    }
+  }
 }
 
 /** Sun at the camera for the current preset. */
@@ -92,15 +116,18 @@ export function sceneEffects(map: Map): LightingEffect[] {
   const ambientColor: [number, number, number] = night > 0.55 ? [64, 78, 112] : [255, 244, 228];
   const ambient = new AmbientLight({
     color: ambientColor,
-    intensity: 0.28 + night * 0.42,
+    // High enough that a shadow map which misses the terrain cannot turn day into night.
+    intensity: night > 0.55 ? 0.58 : 0.62,
   });
   const sun = new _SunLight({
     timestamp: date,
     color: sunColor,
-    intensity: night > 0.85 ? 0.08 : night > 0.4 ? 0.4 : 1.15,
+    intensity: night > 0.85 ? 0.15 : night > 0.4 ? 0.55 : 1.25,
     _shadow: state.shadows && night < 0.25,
   });
-  return [new LightingEffect({ ambient, sun })];
+  const effect = new LightingEffect({ ambient, sun });
+  if (state.shadows && night < 0.25) effect.shadowColor = [12, 16, 24, 0.42];
+  return [effect];
 }
 
 /** Sky, fog, hillshade direction, and the night drape for the current camera. */
@@ -111,6 +138,7 @@ export function applySceneLighting(map: Map): void {
   } catch {
     /* sky is optional */
   }
+  try { syncDayLand(map, nightFactor(pose.altitudeDeg)); } catch { /* basemap still loading */ }
   try {
     setHillshadeSun(map, pose.hillshadeDirection, pose.hillshadeAltitude, nightFactor(pose.altitudeDeg));
   } catch {
@@ -152,11 +180,16 @@ export function attachSceneLighting(map: Map): () => void {
     if (frame) return;
     frame = window.requestAnimationFrame(() => {
       frame = 0;
+      if (map.isMoving()) {
+        try { map.setSky(skyFor(cameraSun(map).pose.altitudeDeg, map.getPitch())); } catch { /* sky is optional */ }
+        return;
+      }
       apply();
     });
   };
   apply();
   map.on('move', onMove);
+  map.on('moveend', apply);
   const unsub = subscribeLighting(() => {
     key = '';
     apply();
@@ -165,6 +198,7 @@ export function attachSceneLighting(map: Map): () => void {
     unsub();
     if (frame) window.cancelAnimationFrame(frame);
     map.off('move', onMove);
+    map.off('moveend', apply);
     try { clearNightLayers(map); } catch { /* map already gone */ }
   };
 }
