@@ -1,0 +1,245 @@
+/**
+ * Individual structures inside a power-plant polygon.
+ * OSM building and man_made footprints are seated on their own small pads.
+ * A fuel kit is added only for roles the map does not already have, and only
+ * inside the plant ring. The site polygon itself is never a pad.
+ */
+
+import { offsetMeters, haversineM, type LngLat } from './geo';
+import { parseOsmHeightM } from './towerHeight';
+import { pointInRing, squareFootprint } from '../seating';
+
+export type StructureRole = 'stack' | 'cooling' | 'boiler' | 'coal' | 'switch' | 'tank' | 'hall';
+
+export type SiteStructure = {
+  id: string;
+  plantId: string;
+  role: StructureRole;
+  ring: LngLat[];
+  lng: number;
+  lat: number;
+  widthM: number;
+  depthM: number;
+  heightM: number;
+  headingDeg: number;
+};
+
+export type FootprintHit = {
+  id: string;
+  plantId?: string;
+  tags: Record<string, string>;
+  ring: LngLat[];
+  lng: number;
+  lat: number;
+};
+
+type PlantSite = {
+  id: string;
+  tech: string | null;
+  centroid: LngLat;
+  rings: LngLat[][];
+  widthM: number;
+  depthM: number;
+};
+
+const ROLE_HEIGHT: Record<StructureRole, number> = {
+  stack: 155,
+  cooling: 120,
+  boiler: 36,
+  coal: 7,
+  switch: 14,
+  tank: 14,
+  hall: 14,
+};
+
+export function roleOf(tags: Record<string, string>): StructureRole | null {
+  const man = (tags.man_made || '').toLowerCase();
+  const building = (tags.building || '').toLowerCase();
+  const power = (tags.power || '').toLowerCase();
+  const industrial = (tags.industrial || '').toLowerCase();
+  if (power === 'generator' || power === 'plant' || man === 'tower' || man === 'water_well' || man === 'mast') return null;
+  if (man.includes('chimney') || man.includes('smokestack')) return 'stack';
+  if (man.includes('cooling')) return 'cooling';
+  if (power === 'substation' || man.includes('switchgear')) return 'switch';
+  if (man.includes('tank') || building === 'tank' || building === 'silo') return 'tank';
+  if (industrial.includes('depot') || industrial.includes('coal') || tags.resource === 'coal') return 'coal';
+  if (building === 'industrial' || building === 'warehouse' || building === 'yes' || building === 'service' || man === 'works') {
+    return 'hall';
+  }
+  return null;
+}
+
+export function structuresForPlant(plant: PlantSite, hits: FootprintHit[]): SiteStructure[] {
+  const outer = plant.rings.find((ring) => ring.length >= 4) || plant.rings[0];
+  if (!outer || outer.length < 4) return syntheticKit(plant, new Set());
+  const inside = hits.filter((hit) => pointInRing(hit.lng, hit.lat, outer));
+  const parsed: SiteStructure[] = [];
+  for (const hit of inside) {
+    const role = roleOf(hit.tags);
+    if (!role) continue;
+    const metrics = measureRing(hit.ring);
+    if (!metrics || metrics.widthM < 4 || metrics.depthM < 4) continue;
+    const tagged = parseOsmHeightM(hit.tags.height);
+    const promoted = role === 'hall' && Math.max(metrics.widthM, metrics.depthM) >= 28 ? 'boiler' : role;
+    parsed.push(makeStructure(plant.id, hit.id, promoted, hit.ring, metrics, tagged));
+  }
+  const kept = capStructures(parsed);
+  const have = new Set(kept.map((row) => row.role));
+  return [...kept, ...syntheticKit(plant, have)];
+}
+
+function capStructures(rows: SiteStructure[]): SiteStructure[] {
+  const by = (role: StructureRole, limit: number) => rows
+    .filter((row) => row.role === role)
+    .sort((a, b) => b.widthM * b.depthM - a.widthM * a.depthM)
+    .slice(0, limit);
+  return [
+    ...by('stack', 6),
+    ...by('cooling', 8),
+    ...by('boiler', 6),
+    ...by('hall', 8),
+    ...by('switch', 2),
+    ...by('tank', 6),
+    ...by('coal', 2),
+  ];
+}
+
+function syntheticKit(plant: PlantSite, have: Set<StructureRole>): SiteStructure[] {
+  const tech = plant.tech;
+  const wantsStacks = tech === 'Coal' || tech === 'Nuclear' || tech === 'Natural Gas' || tech === 'Oil' || tech === 'Biomass';
+  const wantsCooling = tech === 'Coal' || tech === 'Nuclear';
+  const wantsBoiler = wantsStacks || tech === 'Geothermal';
+  const wantsSwitch = wantsStacks || tech === 'Hydro';
+  const wantsCoal = tech === 'Coal';
+  if (!wantsStacks && !wantsCooling && !wantsBoiler && !wantsCoal) return [];
+  const outer = plant.rings.find((ring) => ring.length >= 4);
+  const out: SiteStructure[] = [];
+  const place = (role: StructureRole, east: number, north: number, width: number, depth: number, height: number) => {
+    if (have.has(role)) return;
+    const at = offsetMeters(plant.centroid[0], plant.centroid[1], east, north);
+    if (outer && !pointInRing(at[0], at[1], outer)) return;
+    const ring = rectRing(at[0], at[1], width, depth, 0);
+    out.push({
+      id: `${plant.id}-${role}`,
+      plantId: plant.id,
+      role,
+      ring,
+      lng: at[0],
+      lat: at[1],
+      widthM: width,
+      depthM: depth,
+      heightM: height,
+      headingDeg: 0,
+    });
+    have.add(role);
+  };
+  place('boiler', 0, 10, 78, 36, 40);
+  place('stack', -18, 42, 14, 14, 165);
+  if (!have.has('stack')) place('stack', 18, 42, 14, 14, 150);
+  place('cooling', 70, -10, 64, 64, 120);
+  place('coal', -80, -20, 70, 46, 7);
+  place('switch', 0, -70, 60, 36, 14);
+  // A second stack when the first placement landed and the role is now taken.
+  if (wantsStacks && out.filter((row) => row.role === 'stack').length === 1) {
+    const at = offsetMeters(plant.centroid[0], plant.centroid[1], 18, 42);
+    if (!outer || pointInRing(at[0], at[1], outer)) {
+      out.push({
+        id: `${plant.id}-stack-b`,
+        plantId: plant.id,
+        role: 'stack',
+        ring: rectRing(at[0], at[1], 12, 12, 0),
+        lng: at[0],
+        lat: at[1],
+        widthM: 12,
+        depthM: 12,
+        heightM: 150,
+        headingDeg: 0,
+      });
+    }
+  }
+  if (!wantsCoal) return out.filter((row) => row.role !== 'coal');
+  if (!wantsCooling) return out.filter((row) => row.role !== 'cooling');
+  if (!wantsSwitch) return out.filter((row) => row.role !== 'switch');
+  return out;
+}
+
+function makeStructure(plantId: string, id: string, role: StructureRole, ring: LngLat[], metrics: RingMetrics, taggedHeight: number | null): SiteStructure {
+  const fallback = defaultHeight(role, metrics);
+  const height = taggedHeight != null
+    ? clamp(taggedHeight, 4, role === 'stack' ? 220 : role === 'cooling' || role === 'boiler' ? 140 : 60)
+    : clamp(fallback, ROLE_HEIGHT[role] * 0.35, ROLE_HEIGHT[role] * 1.35);
+  return {
+    id: `${plantId}-${id}`,
+    plantId,
+    role,
+    ring,
+    lng: metrics.lng,
+    lat: metrics.lat,
+    widthM: metrics.widthM,
+    depthM: metrics.depthM,
+    heightM: height,
+    headingDeg: metrics.headingDeg,
+  };
+}
+
+function defaultHeight(role: StructureRole, metrics: RingMetrics): number {
+  if (role === 'hall') return Math.max(metrics.widthM, metrics.depthM) >= 40 ? 22 : 12;
+  if (role === 'boiler') return 38;
+  return ROLE_HEIGHT[role];
+}
+
+function clamp(value: number, lo: number, hi: number): number {
+  return Math.min(hi, Math.max(lo, value));
+}
+
+type RingMetrics = { lng: number; lat: number; widthM: number; depthM: number; headingDeg: number };
+
+export function measureRing(ring: LngLat[]): RingMetrics | null {
+  if (ring.length < 3) return null;
+  let west = Infinity;
+  let east = -Infinity;
+  let south = Infinity;
+  let north = -Infinity;
+  let sx = 0;
+  let sy = 0;
+  let n = 0;
+  for (const [lng, lat] of ring) {
+    west = Math.min(west, lng);
+    east = Math.max(east, lng);
+    south = Math.min(south, lat);
+    north = Math.max(north, lat);
+    sx += lng;
+    sy += lat;
+    n += 1;
+  }
+  const lng = sx / n;
+  const lat = sy / n;
+  const widthM = haversineM([west, lat], [east, lat]);
+  const depthM = haversineM([lng, south], [lng, north]);
+  let best = 0;
+  let bestLen = 0;
+  for (let i = 1; i < ring.length; i++) {
+    const len = haversineM(ring[i - 1], ring[i]);
+    if (len <= bestLen) continue;
+    bestLen = len;
+    const eastM = (ring[i][0] - ring[i - 1][0]) * (111320 * Math.cos((lat * Math.PI) / 180));
+    const northM = (ring[i][1] - ring[i - 1][1]) * 110540;
+    best = Math.atan2(eastM, northM) * 180 / Math.PI;
+  }
+  return { lng, lat, widthM: Math.max(widthM, 4), depthM: Math.max(depthM, 4), headingDeg: best };
+}
+
+function rectRing(lng: number, lat: number, widthM: number, depthM: number, _heading: number): LngLat[] {
+  return squareFootprint(lng, lat, Math.max(widthM, depthM)).length
+    ? orientedRect(lng, lat, widthM, depthM)
+    : squareFootprint(lng, lat, widthM);
+}
+
+function orientedRect(lng: number, lat: number, widthM: number, depthM: number): LngLat[] {
+  const hw = widthM / 2;
+  const hd = depthM / 2;
+  const corners: [number, number][] = [[-hw, -hd], [hw, -hd], [hw, hd], [-hw, hd]];
+  const ring = corners.map(([east, north]) => offsetMeters(lng, lat, east, north));
+  ring.push(ring[0]);
+  return ring;
+}

@@ -5,11 +5,9 @@ import {
   PLANT_FOOT_SOURCE_ID,
   SOLAR_FILL_ID,
   SOLAR_LINE_ID,
-  SOLAR_PATTERN_ID,
   SOLAR_SOURCE_ID,
 } from './ids';
 import type { DrapePolygon } from './scene';
-import { plantHex } from './styleAdapter';
 
 type FeatureCollection = {
   type: 'FeatureCollection';
@@ -21,7 +19,6 @@ type FeatureCollection = {
 };
 
 export function syncDrapedLayers(map: Map, solar: DrapePolygon[], footprints: DrapePolygon[]): void {
-  ensureSolarPattern(map);
   setCollection(map, SOLAR_SOURCE_ID, toCollection(solar));
   setCollection(map, PLANT_FOOT_SOURCE_ID, toCollection(footprints));
   if (!map.getLayer(SOLAR_FILL_ID) && map.getSource(SOLAR_SOURCE_ID)) {
@@ -30,8 +27,8 @@ export function syncDrapedLayers(map: Map, solar: DrapePolygon[], footprints: Dr
       type: 'fill',
       source: SOLAR_SOURCE_ID,
       paint: {
-        'fill-pattern': SOLAR_PATTERN_ID,
-        'fill-opacity': 0.92,
+        'fill-color': '#121820',
+        'fill-opacity': 0.22,
       },
     });
   }
@@ -41,9 +38,9 @@ export function syncDrapedLayers(map: Map, solar: DrapePolygon[], footprints: Dr
       type: 'line',
       source: SOLAR_SOURCE_ID,
       paint: {
-        'line-color': plantHex('Solar'),
-        'line-width': 1.2,
-        'line-opacity': 0.85,
+        'line-color': '#3d4c5e',
+        'line-width': 1,
+        'line-opacity': 0.7,
       },
     });
   }
@@ -104,24 +101,3 @@ function toCollection(rows: DrapePolygon[]): FeatureCollection {
   };
 }
 
-function ensureSolarPattern(map: Map): void {
-  if (map.hasImage(SOLAR_PATTERN_ID)) return;
-  const canvas = document.createElement('canvas');
-  canvas.width = 64;
-  canvas.height = 64;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) return;
-  ctx.fillStyle = '#16315c';
-  ctx.fillRect(0, 0, 64, 64);
-  ctx.strokeStyle = '#8fb4e8';
-  ctx.lineWidth = 1;
-  for (let i = 0; i < 4; i++) {
-    for (let j = 0; j < 4; j++) {
-      ctx.fillStyle = (i + j) % 2 === 0 ? '#1d4e86' : '#173e6c';
-      ctx.fillRect(i * 16 + 1, j * 16 + 1, 14, 14);
-      ctx.strokeRect(i * 16 + 1, j * 16 + 1, 14, 14);
-    }
-  }
-  const image = ctx.getImageData(0, 0, 64, 64);
-  map.addImage(SOLAR_PATTERN_ID, image, { pixelRatio: 2 });
-}

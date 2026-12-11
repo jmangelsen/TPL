@@ -17,7 +17,12 @@ export type ModelKind =
   | 'gas-hall'
   | 'dam'
   | 'battery'
-  | 'hall';
+  | 'hall'
+  | 'stack'
+  | 'boiler'
+  | 'coal'
+  | 'switch'
+  | 'tank';
 
 /** Native height (Z, meters) of each model before uniform scale. */
 export const MODEL_NATIVE_HEIGHT: Record<ModelKind, number> = {
@@ -32,6 +37,25 @@ export const MODEL_NATIVE_HEIGHT: Record<ModelKind, number> = {
   dam: 22,
   battery: 4,
   hall: 16,
+  stack: 160,
+  boiler: 40,
+  coal: 8,
+  switch: 16,
+  tank: 16,
+};
+
+/** Plan size of a plant model before non-uniform scale, in meters. */
+export const MODEL_FOOTPRINT: Partial<Record<ModelKind, { w: number; d: number }>> = {
+  'cooling-tower': { w: 72, d: 72 },
+  'gas-hall': { w: 44, d: 28 },
+  dam: { w: 80, d: 22 },
+  battery: { w: 46, d: 18 },
+  hall: { w: 36, d: 24 },
+  stack: { w: 12, d: 12 },
+  boiler: { w: 70, d: 34 },
+  coal: { w: 56, d: 36 },
+  switch: { w: 64, d: 40 },
+  tank: { w: 22, d: 22 },
 };
 
 /** Rotor radius of the blade model, meters. Scale by (diameter / 2) / this. */
@@ -185,14 +209,14 @@ function lattice(mesh: Mesh): void {
     [[4, 4, 0], [1.15, 1.15, h]],
     [[-4, 4, 0], [-1.15, 1.15, h]],
   ];
-  for (const [a, b] of legs) mesh.addBeam(a, b, 0.28);
+  for (const [a, b] of legs) mesh.addBeam(a, b, 0.46);
   for (const z of [10, 20, 30]) {
     const t = z / h;
     const w = 4 + (1.15 - 4) * t;
     const ring: Vec3[] = [[-w, -w, z], [w, -w, z], [w, w, z], [-w, w, z]];
-    for (let i = 0; i < 4; i++) mesh.addBeam(ring[i], ring[(i + 1) % 4], 0.16);
-    mesh.addBeam(ring[0], ring[2], 0.12);
-    mesh.addBeam(ring[1], ring[3], 0.12);
+    for (let i = 0; i < 4; i++) mesh.addBeam(ring[i], ring[(i + 1) % 4], 0.28);
+    mesh.addBeam(ring[0], ring[2], 0.2);
+    mesh.addBeam(ring[1], ring[3], 0.2);
   }
   const armZ = h * 0.84;
   mesh.addBox(0, 0, armZ, 16, 0.45, 0.55);
@@ -276,6 +300,44 @@ function hall(mesh: Mesh): void {
   mesh.addAabb([-8, -12, 16], [8, 12, 20]);
 }
 
+function stack(mesh: Mesh): void {
+  const h = MODEL_NATIVE_HEIGHT.stack;
+  mesh.addFrustum(0, 0, 0, h * 0.82, 5.4, 3.6, 10);
+  mesh.addFrustum(0, 0, h * 0.82, h, 3.8, 4.6, 10);
+  mesh.addBox(0, 0, h * 0.04, 14, 14, 1.2);
+}
+
+function boiler(mesh: Mesh): void {
+  const h = MODEL_NATIVE_HEIGHT.boiler;
+  mesh.addAabb([-35, -17, 0], [35, 17, h * 0.72]);
+  mesh.addAabb([-22, -17, h * 0.72], [18, 17, h]);
+  mesh.addAabb([18, -8, h * 0.72], [32, 8, h * 0.92]);
+}
+
+function coalPile(mesh: Mesh): void {
+  mesh.addAabb([-28, -18, 0], [28, 18, 1.2]);
+  mesh.addFrustum(-12, -4, 1.2, 8, 10, 2.5, 8);
+  mesh.addFrustum(8, 3, 1.2, 6.5, 8, 2, 8);
+  mesh.addFrustum(0, -8, 1.2, 5, 7, 1.8, 8);
+}
+
+function switchyard(mesh: Mesh): void {
+  const h = MODEL_NATIVE_HEIGHT.switch;
+  for (const y of [-14, 0, 14]) {
+    mesh.addFrustum(-28, y, 0, h, 0.55, 0.35, 4);
+    mesh.addFrustum(28, y, 0, h, 0.55, 0.35, 4);
+    mesh.addBox(0, y, h * 0.92, 58, 0.35, 0.45);
+    mesh.addBox(0, y, h * 0.55, 58, 0.2, 0.25);
+  }
+  for (const x of [-14, 0, 14]) mesh.addBox(x, 0, 1.2, 6, 22, 2.4);
+}
+
+function tank(mesh: Mesh): void {
+  const h = MODEL_NATIVE_HEIGHT.tank;
+  mesh.addFrustum(0, 0, 0, h * 0.86, 10, 10, 10);
+  mesh.addFrustum(0, 0, h * 0.86, h, 10, 2, 10);
+}
+
 const BUILDERS: Record<ModelKind, (mesh: Mesh) => void> = {
   lattice,
   monopole,
@@ -288,6 +350,11 @@ const BUILDERS: Record<ModelKind, (mesh: Mesh) => void> = {
   dam,
   battery,
   hall,
+  stack,
+  boiler,
+  coal: coalPile,
+  switch: switchyard,
+  tank,
 };
 
 export function buildModelMesh(kind: ModelKind): { positions: Float32Array; normals: Float32Array; indices: Uint16Array } {

@@ -2,9 +2,9 @@
   "command": "npx tsx scripts/build-grid3d-tiles.ts --states CO,TN,MS,TX,VA,OH",
   "fullRun": "npx tsx scripts/build-grid3d-tiles.ts --states all",
   "elapsedSec": 90,
-  "outputBytes": 35121573,
+  "outputBytes": 35260599,
   "outputPath": "public/tiles/grid3d/grid3d.pmtiles",
-  "builtAt": "2026-12-11T02:19:14.486Z",
+  "builtAt": "2026-12-11T03:19:29.519Z",
   "minKv": 69,
   "tileZoom": 12,
   "sources": {

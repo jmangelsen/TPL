@@ -12,6 +12,12 @@ export const GRID3D_LAYER_IDS = {
   plantDam: 'tpl-grid3d-plant-dam',
   plantBattery: 'tpl-grid3d-plant-battery',
   plantHall: 'tpl-grid3d-plant-hall',
+  plantStack: 'tpl-grid3d-plant-stack',
+  plantBoiler: 'tpl-grid3d-plant-boiler',
+  plantCoal: 'tpl-grid3d-plant-coal',
+  plantSwitch: 'tpl-grid3d-plant-switch',
+  plantTank: 'tpl-grid3d-plant-tank',
+  solarPanels: 'tpl-grid3d-solar-panels',
   skirt: 'tpl-grid3d-skirt',
 } as const;
 

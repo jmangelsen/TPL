@@ -4,6 +4,7 @@
  */
 
 import type { PlantDraft, PlantModelKind, SpanDraft, TowerDraft } from './assemble';
+import type { FootprintHit } from './structures';
 import type { StructureKind } from './towerHeight';
 import type { SolarArray, WindTurbine } from './usgs';
 import type { MvtFeature } from './mvt';
@@ -60,6 +61,49 @@ export function plantFeature(plant: PlantDraft): MvtFeature {
       w: Math.round(plant.widthM),
       d: Math.round(plant.depthM),
     },
+  };
+}
+
+export function structureFeature(hit: FootprintHit): MvtFeature {
+  return {
+    geom: { type: 3, rings: [hit.ring] },
+    properties: {
+      id: hit.id,
+      pid: hit.plantId ?? '',
+      mm: hit.tags.man_made ?? '',
+      bld: hit.tags.building ?? '',
+      pwr: hit.tags.power ?? '',
+      ind: hit.tags.industrial ?? '',
+      res: hit.tags.resource ?? '',
+      h: hit.tags.height ?? '',
+    },
+  };
+}
+
+export function structureFromProps(props: Props, ring: LngLat[]): FootprintHit | null {
+  const id = str(props.id);
+  const pid = str(props.pid);
+  if (!id || !pid || ring.length < 3) return null;
+  let lng = 0;
+  let lat = 0;
+  for (const [x, y] of ring) {
+    lng += x;
+    lat += y;
+  }
+  return {
+    id,
+    plantId: pid,
+    tags: {
+      man_made: str(props.mm),
+      building: str(props.bld),
+      power: str(props.pwr),
+      industrial: str(props.ind),
+      resource: str(props.res),
+      height: str(props.h),
+    },
+    ring,
+    lng: lng / ring.length,
+    lat: lat / ring.length,
   };
 }
 

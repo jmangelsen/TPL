@@ -93,10 +93,11 @@ export function seatBundle(bundle: Bundle, input: Omit<GridLoadInput, 'signal'>,
 }
 
 /** Deck layers for one scene. Blade orientation is the only thing that changes while spinning. */
-export function layersFor(scene: SeatedScene, spinDeg: number, rebuildStatic: boolean): Layer[] {
-  if (rebuildStatic || scene.key !== staticKey) {
-    staticLayers = staticGridLayers(scene);
-    staticKey = scene.key;
+export function layersFor(scene: SeatedScene, spinDeg: number, rebuildStatic: boolean, zoom = 16): Layer[] {
+  const key = `${scene.key}@${zoom.toFixed(1)}`;
+  if (rebuildStatic || key !== staticKey) {
+    staticLayers = staticGridLayers(scene, zoom);
+    staticKey = key;
     rememberGridRecords(scene.records);
   }
   const blades = bladeLayer(scene.turbines, spinDeg);

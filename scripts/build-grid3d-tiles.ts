@@ -25,12 +25,14 @@ import { VectorTile } from '@mapbox/vector-tile';
 import { PbfReader } from 'pbf';
 import { assembleOsm, type PlantDraft, type SpanDraft, type TowerDraft } from '../src/lib/grid3d/assemble';
 import type { OsmExtract, OsmNode, OsmRelation, OsmWay } from '../src/lib/grid3d/overpass';
-import { haversineM, type LngLat } from '../src/lib/grid3d/geo';
+import { haversineM, ringCentroid, type LngLat } from '../src/lib/grid3d/geo';
+import { pointInRing as pointInPlant } from '../src/lib/seating';
 import { parseVoltageKv } from '../src/lib/grid3d/voltage';
 import { encodeMvt, tilesCovering, type MvtFeature } from '../src/lib/grid3d/mvt';
 import { writePmtiles } from '../src/lib/grid3d/pmtilesArchive';
 import { GRID3D_TILE_ZOOM } from '../src/lib/grid3d/tileSchema';
-import { plantFeature, solarFeature, spanFeature, towerFeature, turbineFeature } from '../src/lib/grid3d/tileCodec';
+import { plantFeature, solarFeature, spanFeature, structureFeature, towerFeature, turbineFeature } from '../src/lib/grid3d/tileCodec';
+import { roleOf, type FootprintHit } from '../src/lib/grid3d/structures';
 import type { SolarArray, WindTurbine } from '../src/lib/grid3d/usgs';
 import { OVERPASS_ENDPOINTS } from '../src/lib/grid3d/sources';
 import { isoDate, ymdDate } from '../src/lib/grid3d/dates';
@@ -106,6 +108,7 @@ console.log(`USWTDB ${windAll.rows.length} turbines (${windAll.date}), USPVDB ${
 const towers = new Map<string, TowerDraft>();
 const spans = new Map<string, SpanDraft>();
 const plants = new Map<string, PlantDraft>();
+const structures = new Map<string, FootprintHit>();
 const turbines = new Map<string, WindTurbine>();
 const solar = new Map<string, SolarArray>();
 const reports: StateReport[] = [];
@@ -144,11 +147,14 @@ for (const state of selected) {
     spans.set(span.id, span);
   }
   let plantsIn = 0;
+  const statePlants: PlantDraft[] = [];
   for (const plant of assembled.plants) {
     if (!inside(plant.centroid[0], plant.centroid[1])) continue;
     plantsIn += 1;
     plants.set(plant.id, plant);
+    statePlants.push(plant);
   }
+  collectStructures(state.slug, statePlants);
   let turbinesIn = 0;
   for (const turbine of windAll.rows) {
     if (turbine.state !== state.code) continue;
@@ -213,8 +219,81 @@ writeFileSync(path.join(outDir, 'coverage.json'), JSON.stringify(coverage, null,
 console.log(`\nWrote ${path.join(outDir, 'grid3d.pmtiles')} (${(bytes / 1e6).toFixed(1)} MB) in ${elapsedSec}s`);
 console.log(`Full US: npx tsx scripts/build-grid3d-tiles.ts --states all`);
 
+function collectStructures(slug: string, statePlants: PlantDraft[]): void {
+  const raw = path.join(cacheDir, `${slug}-latest.osm.pbf`);
+  if (!existsSync(raw) || statePlants.length === 0) return;
+  const polyPath = path.join(cacheDir, `${slug}-plants.geojson`);
+  const clip = path.join(cacheDir, `${slug}-plant-clip.osm.pbf`);
+  const filtered = path.join(cacheDir, `${slug}-plant-struct.osm.pbf`);
+  const geojson = path.join(cacheDir, `${slug}-plant-struct.geojson`);
+  const polygons = statePlants.flatMap((plant) => plant.rings.filter((ring) => ring.length >= 3).map((ring) => [closeRing(ring)]));
+  if (!polygons.length) return;
+  // osmium extract reads one geometry. A FeatureCollection keeps only the first plant.
+  writeFileSync(polyPath, JSON.stringify({
+    type: 'Feature',
+    properties: {},
+    geometry: { type: 'MultiPolygon', coordinates: polygons },
+  }));
+  console.log(`  extracting building footprints inside ${statePlants.length} plant polygons`);
+  const extracted = spawnSync('osmium', ['extract', '-p', polyPath, '-o', clip, '--overwrite', raw], { stdio: 'inherit' });
+  if (extracted.status !== 0) return;
+  const tagged = spawnSync('osmium', ['tags-filter', clip, 'w/building', 'w/man_made', 'w/power=substation', '-o', filtered, '--overwrite'], { stdio: 'inherit' });
+  if (tagged.status !== 0) return;
+  const exported = spawnSync('osmium', ['export', '-f', 'geojson', '-o', geojson, '--overwrite', filtered], { stdio: 'inherit' });
+  if (exported.status !== 0 || !existsSync(geojson)) return;
+  const doc = JSON.parse(readFileSync(geojson, 'utf8')) as {
+    features?: { id?: string | number; properties?: Record<string, unknown>; geometry?: { type?: string; coordinates?: number[][][] | number[][][][] } }[];
+  };
+  const ordered = [...statePlants].sort((a, b) => a.widthM * a.depthM - b.widthM * b.depthM);
+  let kept = 0;
+  for (const feature of doc.features || []) {
+    const polygons = feature.geometry?.type === 'Polygon'
+      ? [feature.geometry.coordinates as number[][][]]
+      : feature.geometry?.type === 'MultiPolygon'
+        ? feature.geometry.coordinates as number[][][][]
+        : [];
+    const outer = polygons[0]?.[0];
+    if (!outer) continue;
+    const ring = outer.map((pair) => [pair[0], pair[1]] as LngLat);
+    if (ring.length < 4) continue;
+    const [lng, lat] = ringCentroid(ring);
+    const plant = ordered.find((row) => row.rings.some((site) => pointInPlant(lng, lat, site)));
+    if (!plant) continue;
+    const tags = stringTags(feature.properties || {});
+    if (!roleOf(tags)) continue;
+    const id = String(feature.id || `${lng.toFixed(5)},${lat.toFixed(5)}`);
+    structures.set(`${plant.id}:${id}`, {
+      id,
+      plantId: plant.id,
+      tags,
+      ring,
+      lng,
+      lat,
+    });
+    kept += 1;
+  }
+  console.log(`  ${kept} plant structures`);
+}
+
+function closeRing(ring: LngLat[]): number[][] {
+  const coords = ring.map((pair) => [pair[0], pair[1]]);
+  const first = coords[0];
+  const last = coords[coords.length - 1];
+  if (first[0] !== last[0] || first[1] !== last[1]) coords.push([first[0], first[1]]);
+  return coords;
+}
+
+function stringTags(props: Record<string, unknown>): Record<string, string> {
+  const tags: Record<string, string> = {};
+  for (const [key, value] of Object.entries(props)) {
+    if (value == null || key.startsWith('@')) continue;
+    tags[key] = String(value);
+  }
+  return tags;
+}
+
 function writeArchive(): number {
-  type Bucket = { towers: MvtFeature[]; spans: MvtFeature[]; plants: MvtFeature[]; turbines: MvtFeature[]; solar: MvtFeature[] };
+  type Bucket = { towers: MvtFeature[]; spans: MvtFeature[]; plants: MvtFeature[]; structures: MvtFeature[]; turbines: MvtFeature[]; solar: MvtFeature[] };
   const tiles = new Map<string, Bucket>();
   const bucket = (coords: LngLat[]) => {
     const hits = tilesCovering(coords, GRID3D_TILE_ZOOM).slice(0, 8);
@@ -222,7 +301,7 @@ function writeArchive(): number {
       const key = `${tile.x}/${tile.y}`;
       let row = tiles.get(key);
       if (!row) {
-        row = { towers: [], spans: [], plants: [], turbines: [], solar: [] };
+        row = { towers: [], spans: [], plants: [], structures: [], turbines: [], solar: [] };
         tiles.set(key, row);
       }
       return row;
@@ -236,6 +315,9 @@ function writeArchive(): number {
   }
   for (const plant of plants.values()) {
     for (const row of bucket(plant.rings.flat())) row.plants.push(plantFeature(plant));
+  }
+  for (const hit of structures.values()) {
+    for (const row of bucket([[hit.lng, hit.lat]])) row.structures.push(structureFeature(hit));
   }
   for (const turbine of turbines.values()) {
     for (const row of bucket([[turbine.lng, turbine.lat]])) row.turbines.push(turbineFeature(turbine));
@@ -256,6 +338,7 @@ function writeArchive(): number {
       { id: 'towers', fields: { id: 'String', h: 'Number', kind: 'String', kv: 'Number' } },
       { id: 'spans', fields: { id: 'String', h1: 'Number', h2: 'Number', kv: 'Number' } },
       { id: 'plants', fields: { id: 'String', tech: 'String', model: 'String' } },
+      { id: 'structures', fields: { id: 'String', pid: 'String', mm: 'String', bld: 'String', h: 'String' } },
       { id: 'turbines', fields: { id: 'String', hh: 'Number', rd: 'Number' } },
       { id: 'solar', fields: { id: 'String', ac: 'Number' } },
     ],

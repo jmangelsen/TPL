@@ -9,7 +9,8 @@ import { PbfReader } from 'pbf';
 import type { PlantDraft, SpanDraft, TowerDraft } from './assemble';
 import type { BBox, LngLat } from './geo';
 import { GRID3D_TILE_URL, GRID3D_TILE_ZOOM } from './tileSchema';
-import { plantFromProps, solarFromProps, spanFromProps, towerFromProps, turbineFromProps } from './tileCodec';
+import { plantFromProps, solarFromProps, spanFromProps, structureFromProps, towerFromProps, turbineFromProps } from './tileCodec';
+import type { FootprintHit } from './structures';
 import type { SolarArray, WindTurbine } from './usgs';
 
 export type TileBundle = {
@@ -33,6 +34,7 @@ export async function loadGridTiles(bbox: BBox, signal: AbortSignal): Promise<Ti
   const z = Math.min(GRID3D_TILE_ZOOM, header.maxZoom);
   const coords = tilesFor(bbox, z);
   const bundle: TileBundle = { towers: [], spans: [], plants: [], turbines: [], solar: [] };
+  const footprints: FootprintHit[] = [];
   const seen = new Set<string>();
   for (const coord of coords) {
     if (signal.aborted) break;
@@ -55,6 +57,11 @@ export async function loadGridTiles(bbox: BBox, signal: AbortSignal): Promise<Ti
       const row = plantFromProps(feature.properties, rings);
       if (row && hits(row.centroid[0], row.centroid[1], bbox)) bundle.plants.push(row);
     });
+    take(tile, 'structures', coord, seen, (feature) => {
+      const rings = ringsOf(feature.geometry);
+      const row = structureFromProps(feature.properties, rings[0] || []);
+      if (row && hits(row.lng, row.lat, bbox)) footprints.push(row);
+    });
     take(tile, 'turbines', coord, seen, (feature) => {
       const point = feature.geometry.type === 'Point' ? feature.geometry.coordinates as number[] : null;
       if (!point) return;
@@ -66,6 +73,18 @@ export async function loadGridTiles(bbox: BBox, signal: AbortSignal): Promise<Ti
       const row = solarFromProps(feature.properties, rings);
       if (row && hits(row.lng, row.lat, bbox)) bundle.solar.push(row);
     });
+  }
+  const byPlant = new Map<string, FootprintHit[]>();
+  for (const hit of footprints) {
+    const id = hit.plantId;
+    if (!id) continue;
+    const list = byPlant.get(id) || [];
+    list.push(hit);
+    byPlant.set(id, list);
+  }
+  for (const plant of bundle.plants) {
+    const rows = byPlant.get(plant.id);
+    if (rows?.length) plant.structures = rows;
   }
   return bundle;
 }

@@ -428,19 +428,23 @@ const txColorExpr = (): ExpressionSpecification => [
 
     // 2. Transmission Visibility & Filtering
     const txLayers = TX_BAND_DEFS.flatMap(b => [`tx-${b.id}`, `tx-glow-${b.id}`]);
+    const ribbonsOff = mode3d && gridView === 'realistic' && grid3d.detail;
 
     txLayers.forEach(id => {
       if (map.getLayer(id)) {
         let isBandVisible = false;
         const bandKey = id.replace(/^tx-(glow-)?/, '');
         isBandVisible = !!txBands[bandKey];
-        map.setLayoutProperty(id, 'visibility', (transmissionVisible && isBandVisible) ? 'visible' : 'none');
+        map.setLayoutProperty(id, 'visibility', (transmissionVisible && isBandVisible && !ribbonsOff) ? 'visible' : 'none');
         const band = TX_BAND_DEFS.find((item) => item.id === bandKey);
         if (band) {
           try { map.setLayerZoomRange(id, Math.max(0, band.minZoom - 0.5), 24); } catch { /* layer has no zoom range */ }
         }
       }
     });
+    if (map.getLayer('tx-voltage-labels')) {
+      map.setLayoutProperty('tx-voltage-labels', 'visibility', transmissionVisible && !ribbonsOff ? 'visible' : 'none');
+    }
 
     // 3. Substations Visibility
     const subVis = substationsVisible ? 'visible' : 'none';

@@ -6,6 +6,7 @@
 
 import { osmDate } from './dates';
 import { haversineM, polylineLengthM, ringCentroid, ringSizeM, type LngLat } from './geo';
+import type { FootprintHit } from './structures';
 import type { OsmExtract, OsmNode, OsmRelation, OsmTags, OsmWay } from './overpass';
 import {
   MAX_CATENARY_SPAN_M,
@@ -65,6 +66,8 @@ export type PlantDraft = {
   sourceDate: string | null;
   model: PlantModelKind | null;
   tech: string | null;
+  /** Building and man_made footprints inside the plant polygon. */
+  structures?: FootprintHit[];
 };
 
 export type AssembledGrid = {
