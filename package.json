@@ -12,7 +12,7 @@
     "clean": "rm -rf dist",
     "lint": "tsc --noEmit",
     "build:grid3d": "tsx scripts/build-grid3d-tiles.ts",
-    "test:grid3d": "tsx --test src/lib/seating.test.ts src/lib/grid3d/catenary.test.ts src/lib/grid3d/towerHeight.test.ts src/lib/grid3d/gltf.test.ts src/lib/grid3d/assemble.test.ts src/lib/grid3d/pmtilesArchive.test.ts src/lib/grid3d/structures.test.ts",
+    "test:grid3d": "tsx --test src/lib/seating.test.ts src/lib/grid3d/catenary.test.ts src/lib/grid3d/towerHeight.test.ts src/lib/grid3d/gltf.test.ts src/lib/grid3d/assemble.test.ts src/lib/grid3d/pmtilesArchive.test.ts src/lib/grid3d/structures.test.ts src/lib/grid3d/drape.test.ts",
     "test:terrain": "tsx src/lib/terrain/analysis.test.ts",
     "test:rules": "node scripts/test-firestore-rules.mjs",
     "build:map-data": "tsx scripts/build-map-data.ts",

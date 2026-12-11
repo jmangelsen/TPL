@@ -5,7 +5,7 @@ import { uncoveredLines } from './lineMask';
 import { panelMesh, panelsInRing } from './solarPanels';
 import { conductorPixels } from './deckLayers';
 import { conductorRgba, voltageRgba } from './styleAdapter';
-import { roleOf, structuresForPlant, type FootprintHit } from './structures';
+import { measureRing, roleOf, structuresForPlant, type FootprintHit } from './structures';
 import type { LngLat } from './geo';
 
 function ringAround(lng: number, lat: number, eastM: number, northM: number): LngLat[] {
@@ -67,6 +67,36 @@ test('an industrial building inside the plant is kept and a generator is dropped
   }, hits);
   assert.ok(rows.some((row) => row.id.includes('stack') && row.role === 'stack'));
   assert.equal(rows.some((row) => row.id.includes('gen')), false);
+});
+
+test('a long east-west footprint keeps its length along the heading', () => {
+  const ring = ringAround(-104.58, 38.21, 60, 10);
+  const metrics = measureRing(ring);
+  assert.ok(metrics);
+  assert.ok(metrics.widthM > metrics.depthM * 3);
+  assert.ok(Math.abs(Math.abs(metrics.headingDeg) - 90) < 8);
+});
+
+test('a chimney is painted only when the colour tag says red and white', () => {
+  const centroid: LngLat = [-104.5782, 38.2076];
+  const ring = ringAround(centroid[0], centroid[1], 400, 400);
+  const chimney = offsetMeters(centroid[0], centroid[1], 20, 30);
+  const hits: FootprintHit[] = [
+    { id: 'plain', tags: { man_made: 'chimney', height: '154', material: 'concrete' }, ring: ringAround(chimney[0], chimney[1], 6, 6), lng: chimney[0], lat: chimney[1] },
+    { id: 'marked', tags: { man_made: 'chimney', height: '80', colour: 'red;white' }, ring: ringAround(chimney[0], chimney[1], 12, 6), lng: chimney[0], lat: chimney[1] },
+  ];
+  const rows = structuresForPlant({
+    id: 'stacks',
+    tech: 'Coal',
+    centroid,
+    rings: [ring],
+    widthM: 800,
+    depthM: 800,
+  }, hits);
+  const plain = rows.find((row) => row.id.endsWith('plain'));
+  const marked = rows.find((row) => row.id.endsWith('marked'));
+  assert.equal(plain?.painted, false);
+  assert.equal(marked?.painted, true);
 });
 
 test('HIFLD segments under a tower span are hidden', () => {
