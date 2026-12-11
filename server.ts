@@ -12,6 +12,7 @@ import cors from "cors";
 import { geocodeRouter } from "./server/geocode/router.ts";
 import { testFitRouter } from "./server/testfit/adminGate.ts";
 import crypto from "crypto";
+import fs from "fs";
 import firebaseConfig from "./firebase-applet-config.json" with { type: "json" };
 import { mountLiveFeeds } from "./server/live/index.ts";
 import { subscriberFields } from "./server/subscriberFields.ts";
@@ -281,6 +282,50 @@ async function startServer() {
       console.error("Error during CSV export:", error);
     }
     */
+  });
+
+  // GRID3D — static PMTiles archive. Range requests so a CDN or R2 can host the same file later.
+  app.get("/tiles/grid3d/grid3d.pmtiles", (req, res) => {
+    const filePath = path.join(__dirname, "public/tiles/grid3d/grid3d.pmtiles");
+    if (!fs.existsSync(filePath)) {
+      res.status(404).type("text/plain").send("grid3d pmtiles not built");
+      return;
+    }
+    const stat = fs.statSync(filePath);
+    const size = stat.size;
+    res.setHeader("Accept-Ranges", "bytes");
+    res.setHeader("Content-Type", "application/vnd.pmtiles");
+    res.setHeader("Cache-Control", "public, max-age=3600");
+    const header = req.headers.range;
+    if (!header) {
+      res.setHeader("Content-Length", size);
+      if (req.method === "HEAD") {
+        res.end();
+        return;
+      }
+      fs.createReadStream(filePath).pipe(res);
+      return;
+    }
+    const match = /^bytes=(\d*)-(\d*)$/.exec(header);
+    if (!match) {
+      res.status(416).setHeader("Content-Range", `bytes */${size}`).end();
+      return;
+    }
+    let start = match[1] ? Number(match[1]) : 0;
+    let end = match[2] ? Number(match[2]) : size - 1;
+    if (!Number.isFinite(start) || !Number.isFinite(end) || start > end || start >= size) {
+      res.status(416).setHeader("Content-Range", `bytes */${size}`).end();
+      return;
+    }
+    end = Math.min(end, size - 1);
+    res.status(206);
+    res.setHeader("Content-Range", `bytes ${start}-${end}/${size}`);
+    res.setHeader("Content-Length", end - start + 1);
+    if (req.method === "HEAD") {
+      res.end();
+      return;
+    }
+    fs.createReadStream(filePath, { start, end }).pipe(res);
   });
 
   // Vite middleware for development

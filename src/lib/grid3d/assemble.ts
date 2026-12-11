@@ -76,12 +76,30 @@ export type AssembledGrid = {
 const MAX_TOWERS = 1800;
 const MAX_SPANS = 2400;
 
-export function assembleOsm(extract: OsmExtract, bands: Record<string, boolean> | null): AssembledGrid {
+export type AssembleOptions = {
+  maxTowers?: number;
+  maxSpans?: number;
+  /** Drop lines with no voltage tag, and lines below this kV. */
+  minKv?: number;
+};
+
+export function assembleOsm(
+  extract: OsmExtract,
+  bands: Record<string, boolean> | null,
+  options?: AssembleOptions,
+): AssembledGrid {
+  const maxTowers = options?.maxTowers ?? MAX_TOWERS;
+  const maxSpans = options?.maxSpans ?? MAX_SPANS;
+  const minKv = options?.minKv;
+  const lineOk = (kv: number | null) => {
+    if (minKv != null && (kv == null || kv < minKv)) return false;
+    return voltageAllowed(kv, bands);
+  };
   const lineWays = extract.ways.filter((way) => way.tags.power === 'line');
   const voltageByNode = new Map<number, number>();
   for (const way of lineWays) {
     const kv = parseVoltageKv(way.tags.voltage);
-    if (kv == null || !voltageAllowed(kv, bands)) continue;
+    if (!lineOk(kv) || kv == null) continue;
     for (const id of way.nodeIds) {
       const prev = voltageByNode.get(id);
       if (prev == null || kv > prev) voltageByNode.set(id, kv);
@@ -92,7 +110,7 @@ export function assembleOsm(extract: OsmExtract, bands: Record<string, boolean> 
   const seen = new Set<number>();
   for (const way of lineWays) {
     const kv = parseVoltageKv(way.tags.voltage);
-    if (!voltageAllowed(kv, bands)) continue;
+    if (!lineOk(kv)) continue;
     for (const id of way.nodeIds) {
       if (seen.has(id)) continue;
       const node = extract.nodes.get(id);
@@ -104,14 +122,14 @@ export function assembleOsm(extract: OsmExtract, bands: Record<string, boolean> 
     }
   }
   towers.sort((a, b) => (b.voltageKv ?? 0) - (a.voltageKv ?? 0));
-  const kept = towers.slice(0, MAX_TOWERS);
+  const kept = towers.slice(0, maxTowers);
   const keptIds = new Set(kept.map((tower) => tower.osmId));
   const byId = new Map(kept.map((tower) => [tower.osmId, tower]));
 
   const spans: SpanDraft[] = [];
   for (const way of lineWays) {
     const kv = parseVoltageKv(way.tags.voltage);
-    if (!voltageAllowed(kv, bands)) continue;
+    if (!lineOk(kv)) continue;
     const coords: { node: OsmNode; structure: boolean }[] = [];
     for (const id of way.nodeIds) {
       const node = extract.nodes.get(id);
@@ -123,7 +141,7 @@ export function assembleOsm(extract: OsmExtract, bands: Record<string, boolean> 
       if (row.structure) indexes.push(index);
     });
     if (indexes.length < 2) continue;
-    for (let i = 1; i < indexes.length && spans.length < MAX_SPANS; i++) {
+    for (let i = 1; i < indexes.length && spans.length < maxSpans; i++) {
       const from = indexes[i - 1];
       const to = indexes[i];
       const slice = coords.slice(from, to + 1).map((row) => [row.node.lng, row.node.lat] as LngLat);

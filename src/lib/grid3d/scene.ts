@@ -13,6 +13,7 @@ import type { PlantDraft, PlantModelKind, SpanDraft, TowerDraft } from './assemb
 import type { GridRecord } from './records';
 import type { SolarArray, WindTurbine } from './usgs';
 import { voltageColor } from './voltage';
+import { seatFootprint, squareFootprint } from '../seating';
 
 export type TerrainFn = (lng: number, lat: number) => number | null;
 
@@ -51,6 +52,12 @@ export type SeatedPlant = {
   record: GridRecord;
 };
 
+export type SeatedSkirt = {
+  ring: [number, number, number][];
+  height: number;
+  color: [number, number, number, number];
+};
+
 export type DrapePolygon = {
   gid: string;
   rings: LngLat[][];
@@ -66,6 +73,7 @@ export type SeatedScene = {
   plants: SeatedPlant[];
   solar: DrapePolygon[];
   footprints: DrapePolygon[];
+  skirts: SeatedSkirt[];
   records: GridRecord[];
 };
 
@@ -92,6 +100,7 @@ export function seatScene(opts: {
   const plants: SeatedPlant[] = [];
   const solar: DrapePolygon[] = [];
   const footprints: DrapePolygon[] = [];
+  const skirts: SeatedSkirt[] = [];
   let missed = 0;
   let attempted = 0;
 
@@ -136,10 +145,14 @@ export function seatScene(opts: {
   if (opts.plantsVisible && techAllowed('Wind', opts.techOn)) {
     for (const turbine of opts.turbines) {
       attempted += 1;
-      const z = opts.terrain(turbine.lng, turbine.lat);
-      if (z == null) {
+      const seated = seatFootprint(squareFootprint(turbine.lng, turbine.lat, 16), opts.terrain);
+      if (!seated) {
         missed += 1;
         continue;
+      }
+      const z = seated.padElev;
+      if (seated.skirtDepth >= 0.75) {
+        skirts.push(skirtFor(squareFootprint(turbine.lng, turbine.lat, 16), seated.padElev, seated.skirtDepth, plantRgba('Wind')));
       }
       const record = turbineRecord(turbine);
       records.push(record);
@@ -170,11 +183,12 @@ export function seatScene(opts: {
         // Turbines and arrays come from USWTDB / USPVDB. The OSM polygon is only a footprint.
       }
       attempted += 1;
-      const z = opts.terrain(plant.centroid[0], plant.centroid[1]);
-      if (z == null) {
+      const seated = seatFootprint(plant.rings[0] || [], opts.terrain);
+      if (!seated) {
         missed += 1;
         continue;
       }
+      const z = seated.padElev;
       const match = nearestEia(plant.centroid, eia);
       const record = plantRecord(plant, match);
       records.push(record);
@@ -190,6 +204,9 @@ export function seatScene(opts: {
           color: plantRgba(plant.tech),
           record,
         });
+        if (seated.skirtDepth >= 0.25) {
+          skirts.push(skirtFor(plant.rings[0], seated.padElev, seated.skirtDepth, plantRgba(plant.tech)));
+        }
       }
     }
   }
@@ -206,7 +223,17 @@ export function seatScene(opts: {
     plants,
     solar,
     footprints,
+    skirts,
     records,
+  };
+}
+
+function skirtFor(ring: LngLat[], padElev: number, skirtDepth: number, color: [number, number, number, number]): SeatedSkirt {
+  const base = padElev - skirtDepth;
+  return {
+    ring: ring.map(([lng, lat]) => [lng, lat, base]),
+    height: skirtDepth,
+    color: [color[0], color[1], color[2], 210],
   };
 }
 

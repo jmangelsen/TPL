@@ -135,7 +135,7 @@ export function useGrid3dAssets(opts: {
       if (dead || token !== generation) return false;
       const empty = scene.towers.length + scene.wires.length + scene.turbines.length + scene.solar.length + scene.plants.length === 0;
       if (pending && empty) setNote('Loading OpenStreetMap, USWTDB, and USPVDB…');
-      else if (snapshot.errors.length && empty) setNote('Asset sources did not respond. The flat lines stay.');
+      else if (snapshot.errors.length && empty) setNote('3D grid tiles are not available for this view. The flat lines stay.');
       else if (snapshot.errors.length) setNote('Some asset sources did not respond.');
       else setNote('');
       return true;
@@ -204,7 +204,7 @@ export function useGrid3dAssets(opts: {
       } catch (err) {
         if (dead || signal.aborted) return;
         console.warn('[grid3d]', err);
-        setNote('Asset sources did not respond. The flat lines stay.');
+        setNote('3D grid tiles are not available for this view. The flat lines stay.');
       } finally {
         if (!signal.aborted) coveredBox = boxKey;
         if (inflightBox === boxKey) inflightBox = null;

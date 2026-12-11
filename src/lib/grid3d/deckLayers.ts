@@ -1,5 +1,5 @@
 import type { Layer } from '@deck.gl/core';
-import { PathLayer, ScatterplotLayer } from '@deck.gl/layers';
+import { PathLayer, PolygonLayer, ScatterplotLayer } from '@deck.gl/layers';
 import { ScenegraphLayer } from '@deck.gl/mesh-layers';
 import { GRID3D_LAYER_IDS } from './ids';
 import { modelAsset, type ModelKind } from './gltf';
@@ -19,6 +19,17 @@ const PLANT_LAYER: Record<SeatedPlant['model'], string> = {
 
 export function staticGridLayers(scene: SeatedScene): Layer[] {
   const layers: Layer[] = [];
+  if (scene.skirts.length) {
+    layers.push(new PolygonLayer({
+      id: GRID3D_LAYER_IDS.skirt,
+      data: scene.skirts,
+      extruded: true,
+      getPolygon: (row) => row.ring,
+      getElevation: (row) => row.height,
+      getFillColor: (row) => row.color,
+      pickable: false,
+    }));
+  }
   const byKind = new Map<ModelKind, SeatedTower[]>();
   for (const tower of scene.towers) {
     const list = byKind.get(tower.model) || [];
@@ -134,7 +145,9 @@ function modelLayer<T extends Pickable>(
     data,
     scenegraph: modelAsset(model),
     pickable: true,
-    _lighting: 'flat',
+    // PBR so a deck LightingEffect (sun, ambient, night) shades the mesh.
+    // The glTF base color stays white and getColor tints it.
+    _lighting: 'pbr',
     sizeScale: 1,
     onError: (error: Error) => {
       console.error(`[grid3d] model ${id}`, error);
