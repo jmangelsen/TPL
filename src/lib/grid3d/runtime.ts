@@ -3,7 +3,7 @@ import type { Map } from 'maplibre-gl';
 import type { Layer } from '@deck.gl/core';
 import type { PlantDraft, SpanDraft, TowerDraft } from './assemble';
 import { bladeLayer, staticGridLayers } from './deckLayers';
-import { clearDrapedLayers, syncDrapedLayers } from './drape';
+import { clearDrapedLayers, maskBasemapBuildings, syncDrapedLayers } from './drape';
 import type { BBox } from './geo';
 import { rememberGridRecords } from './records';
 import { seatScene, type SeatedScene } from './scene';
@@ -111,6 +111,14 @@ export function resetLayers(): void {
 
 export function syncDrape(map: Map, scene: SeatedScene): void {
   syncDrapedLayers(map, scene.solar, scene.footprints);
+  // OSM extrusions sit in the same footprints and paint pitch-black over the lit models.
+  const modeled = new Set(scene.plants.map((plant) => plant.record.id));
+  const rings: [number, number][][] = [];
+  for (const foot of scene.footprints) {
+    if (!modeled.has(foot.gid)) continue;
+    for (const ring of foot.rings) if (ring.length >= 4) rings.push(ring);
+  }
+  maskBasemapBuildings(map, rings);
 }
 
 export function clearDrape(map: Map): void {

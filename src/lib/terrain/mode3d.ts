@@ -243,8 +243,7 @@ export function syncBuildings(map: Map, on: boolean): void {
 function reapplyPlantBuildingMask(map: Map): void {
   if (!map.getLayer(BUILDING_LAYER)) return;
   void import('../grid3d/drape').then((mod) => {
-    const fn = (mod as { reapplyBasemapBuildingMask?: (map: Map) => void }).reapplyBasemapBuildingMask;
-    try { fn?.(map); } catch { /* mask is optional */ }
+    try { mod.reapplyBasemapBuildingMask(map); } catch { /* mask is optional */ }
   });
 }
 
