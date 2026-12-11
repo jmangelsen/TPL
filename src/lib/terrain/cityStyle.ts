@@ -42,14 +42,18 @@ export interface StreetClass {
   widthM: number;
 }
 
-/** Real asphalt width by OpenMapTiles class. Residential includes the `minor` tag the dark style uses. */
+/**
+ * Asphalt width in true meters. A motorway way is one carriageway.
+ * The ribbon is a ground polygon of this width, so zoom, pitch, and relief do not scale it.
+ * Residential includes the `minor` tag the dark style uses.
+ */
 export const STREET_CLASSES: StreetClass[] = [
-  { id: 'motorway', classes: ['motorway'], widthM: 25 },
-  { id: 'trunk', classes: ['trunk'], widthM: 22 },
-  { id: 'primary', classes: ['primary'], widthM: 16 },
-  { id: 'secondary', classes: ['secondary'], widthM: 13 },
-  { id: 'tertiary', classes: ['tertiary'], widthM: 11 },
-  { id: 'residential', classes: ['residential', 'living_street', 'minor', 'unclassified'], widthM: 9 },
+  { id: 'motorway', classes: ['motorway'], widthM: 13 },
+  { id: 'trunk', classes: ['trunk'], widthM: 16 },
+  { id: 'primary', classes: ['primary'], widthM: 14 },
+  { id: 'secondary', classes: ['secondary'], widthM: 12 },
+  { id: 'tertiary', classes: ['tertiary'], widthM: 12 },
+  { id: 'residential', classes: ['residential', 'living_street', 'minor', 'unclassified'], widthM: 8 },
   { id: 'service', classes: ['service'], widthM: 6 },
 ];
 
@@ -62,6 +66,22 @@ export function roadWidthMeters(cls: string): number | null {
   return WIDTH_BY_CLASS.get(cls) ?? null;
 }
 
+/** Meter width of the ribbon. Zoom and exaggeration are ignored on purpose: there is no pixel floor. */
+export function ribbonWidthM(cls: string, _zoom?: number, _exaggeration?: number): number | null {
+  return roadWidthMeters(cls);
+}
+
+/**
+ * Deck.gl's meter stroke multiplies by 1/cos(latitude) on top of a scale that
+ * already includes that factor, so an 8 m road draws about 30% wide. Multiplying
+ * the stroke by cos(latitude) cancels it. The factor does not depend on zoom,
+ * pitch, or relief.
+ */
+export function ribbonWidthScale(lat: number): number {
+  const c = Math.cos((lat * Math.PI) / 180);
+  return c > 0.25 ? c : 0.25;
+}
+
 /** Curb sits 2 m outside the asphalt edge. */
 export function curbOffsetMeters(widthM: number): number {
   return widthM / 2 + 2;
@@ -71,19 +91,11 @@ export function metersPerPixel(lat: number, zoom: number): number {
   return (156543.03392 * Math.cos((lat * Math.PI) / 180)) / 2 ** zoom;
 }
 
+/** Nadir screen pixels of a meter width. Not a line width, and not a minimum. */
 export function ribbonPixels(widthM: number, lat: number, zoom: number): number {
   const mpp = metersPerPixel(lat, zoom);
-  if (!Number.isFinite(mpp) || mpp <= 0) return 1;
+  if (!Number.isFinite(mpp) || mpp <= 0) return 0;
   return widthM / mpp;
-}
-
-/** Pixel width that tracks `widthM` across zoom. Exponential base 2 matches Web Mercator. */
-export function meterWidthExpression(widthM: number, lat: number): unknown {
-  return [
-    'interpolate', ['exponential', 2], ['zoom'],
-    STREET_MIN_ZOOM, ribbonPixels(widthM, lat, STREET_MIN_ZOOM),
-    18, ribbonPixels(widthM, lat, 18),
-  ];
 }
 
 export function asphaltColor(night: number): string {
