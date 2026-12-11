@@ -3,6 +3,7 @@ import { TX_BAND_DEFS } from '../gridTheme';
 import { VOLTAGE_COLOR_EXPR } from '../gridStyle';
 import { exaggerationForZoom } from './analysis';
 import { ensureTerrainSource, TERRAIN_SOURCE_ID } from './dem';
+import { clearCityScene, setCityBuildings, syncCityScene } from './cityScene';
 import { setHillshadeSun, syncHillshade } from './hillshade';
 import { attachSceneLighting } from './lighting';
 import { clearNightLayers } from './night';
@@ -223,39 +224,28 @@ export function enableTerrainNavigation(map: Map): void {
   map.boxZoom.enable();
 }
 
-/** OpenMapTiles buildings, extruded where the tiles carry a height. City zoom only. */
+/**
+ * Plain building masses live in the deck overlay. Drop any older extrusion
+ * so a facade pattern cannot come back, and show or hide the masses.
+ */
 export function syncBuildings(map: Map, on: boolean): void {
-  if (!on) {
-    if (map.getLayer(BUILDING_LAYER)) map.removeLayer(BUILDING_LAYER);
-    if (map.getLayer('building')) {
-      try { map.setLayoutProperty('building', 'visibility', 'visible'); } catch { /* style has no layout */ }
-    }
-    return;
+  if (map.getLayer(BUILDING_LAYER)) {
+    try { map.removeLayer(BUILDING_LAYER); } catch { /* already gone */ }
   }
-  if (!map.getSource('openmaptiles') || map.getLayer(BUILDING_LAYER)) {
-    if (map.getLayer('building') && map.getLayer(BUILDING_LAYER)) {
-      try { map.setLayoutProperty('building', 'visibility', 'none'); } catch { /* already hidden */ }
-    }
-    return;
+  try { setCityBuildings(map, on); } catch { /* city scene is optional */ }
+  if (on) {
+    try { syncCityScene(map); } catch { /* streets follow the lighting pass */ }
   }
-  try {
-    map.addLayer({
-      id: BUILDING_LAYER,
-      type: 'fill-extrusion',
-      source: 'openmaptiles',
-      'source-layer': 'building',
-      minzoom: 13,
-      paint: {
-        'fill-extrusion-color': '#3a4656',
-        'fill-extrusion-height': ['coalesce', ['to-number', ['get', 'render_height']], 6],
-        'fill-extrusion-base': ['coalesce', ['to-number', ['get', 'render_min_height']], 0],
-        'fill-extrusion-opacity': 0.72,
-      },
-    });
-    if (map.getLayer('building')) map.setLayoutProperty('building', 'visibility', 'none');
-  } catch (err) {
-    console.warn('[3d] buildings skipped', err);
-  }
+  reapplyPlantBuildingMask(map);
+}
+
+/** Grid plants drop basemap extrusions over a modeled site, when that layer still exists. */
+function reapplyPlantBuildingMask(map: Map): void {
+  if (!map.getLayer(BUILDING_LAYER)) return;
+  void import('../grid3d/drape').then((mod) => {
+    const fn = (mod as { reapplyBasemapBuildingMask?: (map: Map) => void }).reapplyBasemapBuildingMask;
+    try { fn?.(map); } catch { /* mask is optional */ }
+  });
 }
 
 function unlockTilt(map: Map): void {
@@ -315,6 +305,7 @@ export function applyCamera3d(map: Map, on: boolean, animate: boolean): () => vo
   try { syncDrapedSheets(map, false); } catch { /* already flat */ }
 
   try { syncBuildings(map, false); } catch { /* already flat */ }
+  try { clearCityScene(map); } catch { /* already flat */ }
   try { clearNightLayers(map); } catch { /* already flat */ }
   try { setHillshadeSun(map, 315, 40, 0); } catch { /* hillshade is optional */ }
   try {

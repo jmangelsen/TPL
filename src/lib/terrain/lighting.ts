@@ -1,6 +1,7 @@
 import { AmbientLight, LightingEffect, _SunLight } from '@deck.gl/core';
 import type { Map, SkySpecification } from 'maplibre-gl';
 import { setHillshadeSun } from './hillshade';
+import { syncCityScene } from './cityScene';
 import { clearNightLayers, syncNightLayers } from './night';
 import {
   duskFactor,
@@ -119,6 +120,11 @@ export function applySceneLighting(map: Map): void {
     syncNightLayers(map, pose, state.cityLights);
   } catch (err) {
     console.warn('[lighting] night layers', err);
+  }
+  if (map.getTerrain()) {
+    try { syncCityScene(map, nightFactor(pose.altitudeDeg)); } catch (err) {
+      console.warn('[lighting] city scene', err);
+    }
   }
 }
 

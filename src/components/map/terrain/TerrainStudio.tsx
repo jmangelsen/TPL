@@ -24,6 +24,7 @@ import {
 import { contourGeoJSON } from '../../../lib/terrain/contours';
 import { shadePixels } from '../../../lib/terrain/shade';
 import { cachedTrueElevation } from '../../../lib/terrain/sampleCache';
+import { getLampStatus, lampStatusText, subscribeLampStatus } from '../../../lib/terrain/nightPointLayer';
 import { DEFAULT_EXAGGERATION, MAX_EXAGGERATION, MIN_EXAGGERATION, setCloseInExaggeration, syncBuildings, syncMeshExaggeration } from '../../../lib/terrain/mode3d';
 import { cameraSun, getLighting, setLighting, subscribeLighting } from '../../../lib/terrain/lighting';
 import { orbitBy, resetOrbit, setTerrainDrawing, zoomBy } from '../../../lib/terrain/navigate';
@@ -217,6 +218,7 @@ export default function TerrainStudio({
   const [buildingsOn, setBuildingsOn] = useState(true);
   const [localBasemap, setLocalBasemap] = useState<BasemapMode>(basemap ?? 'map');
   const light = useSyncExternalStore(subscribeLighting, getLighting, getLighting);
+  const lamps = useSyncExternalStore(subscribeLampStatus, getLampStatus, getLampStatus);
   const [shade, setShade] = useState<Shade>('slope');
   const [tool, setTool] = useState<Tool>('none');
   const [points, setPoints] = useState<[number, number][]>([]);
@@ -642,6 +644,7 @@ export default function TerrainStudio({
           )}
           {tab === 'lighting' && (
             <>
+              <p className="tpl-lamp-status" role="status" aria-live="polite">Lamps: {lampStatusText(lamps)}</p>
               <div className="tpl-terrain-row" role="group" aria-label="Time of day">
                 {(['day', 'dusk', 'night'] as const).map((preset) => (
                   <button key={preset} type="button" aria-pressed={light.preset === preset} onClick={() => setLighting({ preset })}>
@@ -670,7 +673,7 @@ export default function TerrainStudio({
                 <input type="checkbox" checked={light.shadows} onChange={(e) => setLighting({ shadows: e.target.checked })} />
                 Shadows
               </label>
-              <p className="tpl-terrain-hint">The map opens in Day. Dusk, Night, and the hour slider are opt-in; Now follows the clock. At night, zoomed-out views add a faint additive Black Marble glow that gives way to street lamps by zoom 10. The lamps cover the pitched view and thin out across the far tile ring, and the glow comes back past them. Street level adds windows.</p>
+              <p className="tpl-terrain-hint">The map opens in Day. Dusk, Night, and the hour slider are opt-in; Now follows the clock. At night, zoomed-out views add a faint additive Black Marble glow that gives way to street lamps by zoom 10. The lamps cover the pitched view and thin out across the far tile ring, and the glow comes back past them. From zoom 14 the streets are real-width asphalt, sidewalks join at zoom 16, and buildings are plain masses seated on the terrain.</p>
             </>
           )}
           {tab === 'layers' && (
