@@ -41,6 +41,9 @@ export function simplifyLine(coords: LngLat[], toleranceM = HIFLD_SIMPLIFY_M): L
   return coords.filter((_, index) => keep[index]).map((coord) => [coord[0], coord[1]]);
 }
 
+const drapeCache = new Map<string, [number, number, number][]>();
+const DRAPE_CACHE_MAX = 2500;
+
 /** True meters MapLibre can drape. A nodata hole is not a riverbed. */
 function usableGround(meters: number | null): number | null {
   if (meters == null || !Number.isFinite(meters) || meters < -80 || meters > 7000) return null;
@@ -63,8 +66,12 @@ export function smoothTransmissionLine(
   if (simple.length < 2) return null;
   const scale = Number.isFinite(exaggeration) && exaggeration > 0 ? exaggeration : 1;
   const lift = Number.isFinite(liftM) ? liftM : 0;
+  const cacheKey = `${scale.toFixed(2)}|${lift}|${simple.map((point) => `${point[0].toFixed(4)},${point[1].toFixed(4)}`).join(';')}`;
+  const cached = drapeCache.get(cacheKey);
+  if (cached) return cached;
   const path: [number, number, number][] = [];
   let held: number | null = null;
+  let missed = false;
   for (let i = 1; i < simple.length; i++) {
     const a = simple[i - 1];
     const b = simple[i];
@@ -75,13 +82,19 @@ export function smoothTransmissionLine(
       const lng = a[0] + (b[0] - a[0]) * t;
       const lat = a[1] + (b[1] - a[1]) * t;
       const sampled = usableGround(terrain(lng, lat));
+      if (sampled == null) missed = true;
       const meters = sampled ?? held;
       if (meters == null) continue;
       held = sampled ?? held;
       path.push([lng, lat, meters * scale + lift]);
     }
   }
-  return path.length >= 2 ? path : null;
+  if (path.length < 2) return null;
+  if (!missed) {
+    if (drapeCache.size > DRAPE_CACHE_MAX) drapeCache.clear();
+    drapeCache.set(cacheKey, path);
+  }
+  return path;
 }
 
 export type HifldPart = { coords: LngLat[]; voltageKv: number | null };

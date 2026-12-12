@@ -133,6 +133,13 @@ export function conductorPixels(widthM: number, lat: number, zoom: number): numb
   return Math.min(5, Math.max(1.15, widthM / mpp));
 }
 
+const towerPosition = (row: SeatedTower) => row.position;
+const towerScale = (row: SeatedTower) => [row.scale, row.scale, row.scale] as [number, number, number];
+const towerColor = (row: SeatedTower) => row.color;
+const TOWER_FLAT: [number, number, number] = [0, 0, 0];
+const wireGlowWidth = (row: SeatedWire) => conductorWorldMeters(row.width) * 1.4;
+const wireMeterWidth = (row: SeatedWire) => conductorWorldMeters(row.width);
+
 export function staticGridLayers(scene: SeatedScene, zoom = 16, palette: PlantPalette = 'analysis'): Layer[] {
   const fade = detailFade(zoom);
   const layers: Layer[] = [];
@@ -166,10 +173,10 @@ export function staticGridLayers(scene: SeatedScene, zoom = 16, palette: PlantPa
     const id = towerLayerId[kind];
     if (!id || !rows.length) continue;
     layers.push(modelLayer(id, kind, rows, {
-      getPosition: (row: SeatedTower) => row.position,
-      getScale: (row: SeatedTower) => [row.scale, row.scale, row.scale] as [number, number, number],
-      getColor: (row: SeatedTower) => row.color,
-      getOrientation: [0, 0, 0],
+      getPosition: towerPosition,
+      getScale: towerScale,
+      getColor: towerColor,
+      getOrientation: TOWER_FLAT,
       opacity: fade,
     }));
   }
@@ -191,7 +198,7 @@ export function staticGridLayers(scene: SeatedScene, zoom = 16, palette: PlantPa
         widthMaxPixels: 2.6,
         getPath: wirePath,
         getColor: wireGlowColor,
-        getWidth: (row) => conductorWorldMeters(row.width) * 1.4,
+        getWidth: wireGlowWidth,
         opacity: fade,
         updateTriggers: { getWidth: zoom },
       }));
@@ -209,7 +216,7 @@ export function staticGridLayers(scene: SeatedScene, zoom = 16, palette: PlantPa
       widthMaxPixels: 2.1,
       getPath: wirePath,
       getColor: wireColor,
-      getWidth: (row) => conductorWorldMeters(row.width),
+      getWidth: wireMeterWidth,
       opacity: fade,
       updateTriggers: { getWidth: zoom },
     }));

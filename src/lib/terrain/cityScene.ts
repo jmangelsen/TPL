@@ -1,6 +1,7 @@
 import { PathLayer, PolygonLayer } from '@deck.gl/layers';
 import type { Map as MapLibreMap } from 'maplibre-gl';
 import { isCameraMoving, setCameraMoving } from '../map/cameraMotion';
+import { perfMark } from '../map/perf';
 import { pointInRing, seatFootprint, seatOnTerrain, type LngLat } from '../seating';
 import { setCityDeckLayers } from './cityBridge';
 import {
@@ -81,6 +82,9 @@ let nightT = 0;
 let timer = 0;
 let fillOpacity: unknown;
 let massStamp = '';
+let farJob = 0;
+let farCache: { key: string; rows: FarMass[] } | null = null;
+let stockHidden: boolean | null = null;
 let corridorRev = -1;
 let reloadBudget = 0;
 let reloadKey = '';
@@ -471,6 +475,8 @@ function publishMasses(map: MapLibreMap, night: number): void {
   const ex = meshExaggeration(map);
   const viewKey = `${center.lng.toFixed(3)}|${center.lat.toFixed(3)}|${zoom.toFixed(1)}|${night.toFixed(2)}|${ex.toFixed(2)}|${buildingsOn ? 1 : 0}`;
   if (viewKey === massStamp) return;
+  massStamp = viewKey;
+  const cityStarted = performance.now();
   const roads = zoom >= STREET_MIN_ZOOM ? buildRoads(map, night, ex, center.lng, center.lat) : emptyRoads();
   if (zoom < STREET_MIN_ZOOM) {
     syncCorridors(map, zoom, [], center.lng, center.lat);
@@ -565,7 +571,6 @@ function publishMasses(map: MapLibreMap, night: number): void {
   const slices: Slice[] = [];
   const roofs: Roof[] = [];
   const edges: Edge[] = [];
-  const far: FarMass[] = [];
   const edge = edgeColor(night);
   const farColor = wallBands(8, night, 0).at(-1)?.color ?? roofColor(night);
   for (const item of near) {
@@ -599,84 +604,123 @@ function publishMasses(map: MapLibreMap, night: number): void {
     }
     edges.push(roofRing);
   }
-  for (const item of farItems) {
-    const point = seatOnTerrain(item.center[0], item.center[1], terrain);
-    if (point == null) continue;
-    const { lift, height } = heightOf(item.props);
-    const open = item.ring.length > 1 && item.ring[0][0] === item.ring[item.ring.length - 1][0] && item.ring[0][1] === item.ring[item.ring.length - 1][1]
-      ? item.ring.slice(0, -1)
-      : item.ring;
-    const step = open.length > 10 ? Math.ceil(open.length / 10) : 1;
-    const verts = step === 1 ? open : open.filter((_, index) => index % step === 0);
-    if (verts.length < 3) continue;
-    far.push({
-      ring: verts.map(([lng, lat]) => [lng, lat, point + lift]),
-      height,
-    });
+  const farKey = `${center.lng.toFixed(2)}|${center.lat.toFixed(2)}|${Math.round(zoom)}|${ex.toFixed(2)}|${night.toFixed(1)}`;
+  const emit = (rows: FarMass[]) => {
+    hideFlatFootprints(map, slices.length + rows.length > 0);
+    setCityDeckLayers([
+      ...roadLayers(roads, center.lat),
+      new PolygonLayer<FarMass>({
+        id: 'tpl-building-far',
+        data: rows,
+        extruded: true,
+        filled: true,
+        stroked: false,
+        wireframe: false,
+        pickable: false,
+        material: false,
+        getPolygon: (row) => row.ring,
+        getElevation: (row) => row.height,
+        getFillColor: farColor,
+      }),
+      new PolygonLayer<Slice>({
+        id: 'tpl-building-mass',
+        data: slices,
+        extruded: true,
+        filled: true,
+        stroked: false,
+        wireframe: false,
+        pickable: false,
+        material: buildingMaterial(night),
+        getPolygon: (row) => row.ring,
+        getElevation: (row) => row.height,
+        getFillColor: (row) => row.color,
+      }),
+      new PolygonLayer<Roof>({
+        id: 'tpl-building-roof',
+        data: roofs,
+        extruded: false,
+        filled: true,
+        stroked: true,
+        pickable: false,
+        ...(night >= 0.35 ? { material: buildingMaterial(night) } : {}),
+        getPolygon: (row) => row.ring,
+        getFillColor: (row) => row.color,
+        getLineColor: (row) => row.edge,
+        getLineWidth: 1.25,
+        lineWidthUnits: 'pixels',
+        lineWidthMinPixels: 1,
+      }),
+      new PathLayer<Edge>({
+        id: 'tpl-building-edge',
+        data: edges,
+        pickable: false,
+        getPath: (row) => row,
+        getColor: edge,
+        getWidth: 1.15,
+        widthUnits: 'pixels',
+        widthMinPixels: 1,
+      }),
+    ]);
+  };
+  const cachedFar = farCache?.key === farKey ? farCache.rows : null;
+  if (cachedFar) {
+    emit(cachedFar);
+    const bare = roads.fills.length === 0 && slices.length === 0 && cachedFar.length === 0;
+    if (bare && emptyTries < 8) {
+      emptyTries += 1;
+      massStamp = '';
+    } else {
+      if (!bare) emptyTries = 0;
+      massStamp = viewKey;
+    }
+    perfMark('city-scene', performance.now() - cityStarted, `near=${near.length} far=${cachedFar.length} cached`);
+    return;
   }
-  hideFlatFootprints(map, slices.length + far.length > 0);
-  const bare = roads.fills.length === 0 && slices.length === 0 && far.length === 0;
-  if (bare && emptyTries < 8) {
-    emptyTries += 1;
-    massStamp = '';
-  } else {
-    if (!bare) emptyTries = 0;
-    massStamp = viewKey;
-  }
-  setCityDeckLayers([
-    ...roadLayers(roads, center.lat),
-    new PolygonLayer<FarMass>({
-      id: 'tpl-building-far',
-      data: far,
-      extruded: true,
-      filled: true,
-      stroked: false,
-      wireframe: false,
-      pickable: false,
-      material: false,
-      getPolygon: (row) => row.ring,
-      getElevation: (row) => row.height,
-      getFillColor: farColor,
-    }),
-    new PolygonLayer<Slice>({
-      id: 'tpl-building-mass',
-      data: slices,
-      extruded: true,
-      filled: true,
-      stroked: false,
-      wireframe: false,
-      pickable: false,
-      material: buildingMaterial(night),
-      getPolygon: (row) => row.ring,
-      getElevation: (row) => row.height,
-      getFillColor: (row) => row.color,
-    }),
-    new PolygonLayer<Roof>({
-      id: 'tpl-building-roof',
-      data: roofs,
-      extruded: false,
-      filled: true,
-      stroked: true,
-      pickable: false,
-      ...(night >= 0.35 ? { material: buildingMaterial(night) } : {}),
-      getPolygon: (row) => row.ring,
-      getFillColor: (row) => row.color,
-      getLineColor: (row) => row.edge,
-      getLineWidth: 1.25,
-      lineWidthUnits: 'pixels',
-      lineWidthMinPixels: 1,
-    }),
-    new PathLayer<Edge>({
-      id: 'tpl-building-edge',
-      data: edges,
-      pickable: false,
-      getPath: (row) => row,
-      getColor: edge,
-      getWidth: 1.15,
-      widthUnits: 'pixels',
-      widthMinPixels: 1,
-    }),
-  ]);
+  emit([]);
+  const rows: FarMass[] = [];
+  const job = ++farJob;
+  let index = 0;
+  const step = () => {
+    if (job !== farJob) return;
+    if (isCameraMoving()) {
+      if (massStamp === viewKey) massStamp = '';
+      return;
+    }
+    const end = Math.min(farItems.length, index + 600);
+    for (; index < end; index++) {
+      const item = farItems[index];
+      const point = seatOnTerrain(item.center[0], item.center[1], terrain);
+      if (point == null) continue;
+      const { lift, height } = heightOf(item.props);
+      const open = item.ring.length > 1 && item.ring[0][0] === item.ring[item.ring.length - 1][0] && item.ring[0][1] === item.ring[item.ring.length - 1][1]
+        ? item.ring.slice(0, -1)
+        : item.ring;
+      const stride = open.length > 10 ? Math.ceil(open.length / 10) : 1;
+      const verts = stride === 1 ? open : open.filter((_, at) => at % stride === 0);
+      if (verts.length < 3) continue;
+      rows.push({
+        ring: verts.map(([lng, lat]) => [lng, lat, point + lift]),
+        height,
+      });
+    }
+    emit(rows);
+    if (index < farItems.length) {
+      window.setTimeout(step, 0);
+      return;
+    }
+    farCache = { key: farKey, rows: rows.slice() };
+    const bare = roads.fills.length === 0 && slices.length === 0 && rows.length === 0;
+    if (bare && emptyTries < 8) {
+      emptyTries += 1;
+      massStamp = '';
+    } else {
+      if (!bare) emptyTries = 0;
+      massStamp = viewKey;
+    }
+    perfMark('city-scene', performance.now() - cityStarted, `near=${near.length} far=${rows.length}`);
+  };
+  if (farItems.length) window.setTimeout(step, 0);
+  else step();
 }
 
 function refresh(map: MapLibreMap): void {
@@ -687,6 +731,7 @@ function refresh(map: MapLibreMap): void {
     legibleRoadNames(map);
     publishMasses(map, nightT);
   } catch (err) {
+    massStamp = '';
     console.warn('[city] scene update failed', err);
   }
 }
@@ -715,7 +760,13 @@ function hook(map: MapLibreMap): void {
     if (sceneOn) schedule(map, 80);
   });
   map.on('idle', later);
-  map.on('zoom', () => { if (sceneOn) suppressStock(map, map.getZoom()); });
+  map.on('zoom', () => {
+    if (!sceneOn) return;
+    const hide = map.getZoom() >= STREET_MIN_ZOOM;
+    if (hide === stockHidden) return;
+    stockHidden = hide;
+    suppressStock(map, map.getZoom());
+  });
   map.on('sourcedata', (event) => {
     if (!sceneOn) return;
     const update = event as { sourceId?: string; sourceDataType?: string };

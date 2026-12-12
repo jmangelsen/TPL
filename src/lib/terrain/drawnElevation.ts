@@ -15,6 +15,15 @@ function meshOf(map: Map): TerrainMesh | undefined {
   return (map as Map & { terrain?: TerrainMesh }).terrain;
 }
 
+/** ~18 m cells. A line sampled every 60 m reuses the cell instead of asking the mesh again. */
+const SEAT_CELL = 5000;
+const SEAT_CACHE_MAX = 24_000;
+const seatCache = new globalThis.Map<string, number>();
+
+export function clearSeatingCache(): void {
+  seatCache.clear();
+}
+
 export function sampleDrawnTerrain(map: Map, lng: number, lat: number): number | null {
   try {
     const drawn = meshOf(map)?.getDrawnElevationForLngLat?.(new LngLat(lng, lat));
@@ -31,6 +40,18 @@ export function sampleDrawnTerrain(map: Map, lng: number, lat: number): number |
  * pitched frustum so one off-screen footprint does not hide the campus.
  */
 export function sampleSeatingTerrain(map: Map, lng: number, lat: number): number | null {
+  const exaggeration = map.getTerrain()?.exaggeration ?? 1;
+  const key = `${exaggeration.toFixed(2)}|${Math.round(lng * SEAT_CELL)}|${Math.round(lat * SEAT_CELL)}`;
+  const cached = seatCache.get(key);
+  if (cached !== undefined) return cached;
+  const drawn = sampleUncached(map, lng, lat);
+  if (drawn == null) return null;
+  if (seatCache.size > SEAT_CACHE_MAX) seatCache.clear();
+  seatCache.set(key, drawn);
+  return drawn;
+}
+
+function sampleUncached(map: Map, lng: number, lat: number): number | null {
   const drawn = sampleDrawnTerrain(map, lng, lat);
   if (drawn != null) return drawn;
   try {
