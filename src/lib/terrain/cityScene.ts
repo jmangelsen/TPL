@@ -1,5 +1,6 @@
 import { PathLayer, PolygonLayer } from '@deck.gl/layers';
 import type { Map as MapLibreMap } from 'maplibre-gl';
+import { isCameraMoving, setCameraMoving } from '../map/cameraMotion';
 import { pointInRing, seatFootprint, seatOnTerrain, type LngLat } from '../seating';
 import { setCityDeckLayers } from './cityBridge';
 import {
@@ -655,9 +656,11 @@ function refresh(map: MapLibreMap): void {
 }
 
 function schedule(map: MapLibreMap, delay: number): void {
+  if (isCameraMoving()) return;
   if (timer) window.clearTimeout(timer);
   timer = window.setTimeout(() => {
     timer = 0;
+    if (isCameraMoving()) return;
     refresh(map);
   }, delay);
 }
@@ -667,7 +670,14 @@ function hook(map: MapLibreMap): void {
   if (host.__tplCityHooked) return;
   host.__tplCityHooked = true;
   const later = () => { if (sceneOn) schedule(map, 160); };
-  map.on('moveend', later);
+  map.on('movestart', () => {
+    setCameraMoving(true);
+    try { restoreStock(map); } catch { /* stock roads stay as they are */ }
+  });
+  map.on('moveend', () => {
+    setCameraMoving(false);
+    if (sceneOn) schedule(map, 80);
+  });
   map.on('idle', later);
   map.on('zoom', () => { if (sceneOn) suppressStock(map, map.getZoom()); });
   map.on('sourcedata', (event) => {

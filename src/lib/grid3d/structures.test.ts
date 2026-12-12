@@ -155,6 +155,7 @@ test('flat lines stay up until a smoothed chord or seated span is drawing', () =
   assert.equal(flatLinesHidden(true, false), false);
   assert.equal(flatLinesHidden(true, true), true);
   assert.equal(flatLinesHidden(false, true), false);
+  assert.equal(flatLinesHidden(true, true, true), false);
 });
 
 test('a synthetic kit piece does not land on an existing structure pad', () => {

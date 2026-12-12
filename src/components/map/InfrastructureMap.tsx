@@ -31,6 +31,7 @@ import { columnFeature, pickPlantColumn } from '../../lib/terrain/plantColumns';
 import { flyToFeature, isTerrainDrawing } from '../../lib/terrain/navigate';
 import { syncDrapedSheets, VIEW3D_MAX_PITCH } from '../../lib/terrain/mode3d';
 import { bindCameraUrl, launchView } from '../../lib/map/cameraLink';
+import { isCameraMoving, subscribeCameraMotion } from '../../lib/map/cameraMotion';
 import { flatLinesHidden } from '../../lib/grid3d/lod';
 
 const TerrainStudio = React.lazy(() => import('./terrain/TerrainStudio'));
@@ -107,6 +108,7 @@ export const InfrastructureMap = () => {
     transmissionVisible,
     spin: spinBlades,
   });
+  const [cameraMoving, setCameraMovingState] = useState(false);
   const [mapError, setMapError] = useState<string | null>(null);
   const [mapSize, setMapSize] = useState({ width: 0, height: 0 });
 
@@ -140,6 +142,8 @@ export const InfrastructureMap = () => {
       setInspected((prev) => (prev?.pinned ? prev : null));
     });
   };
+
+  useEffect(() => subscribeCameraMotion(() => setCameraMovingState(isCameraMoving())), []);
 
   useEffect(() => {
     const el = mapContainer.current;
@@ -247,7 +251,7 @@ const txColorExpr = (): ExpressionSpecification => [
       dragRotate: false,
       touchPitch: false,
       canvasContextAttributes: { antialias: true },
-      fadeDuration: 300,
+      fadeDuration: 0,
       pixelRatio: Math.min(2, window.devicePixelRatio || 1),
     });
     installMissingStyleImages(map);
@@ -437,7 +441,7 @@ const txColorExpr = (): ExpressionSpecification => [
 
     // 2. Transmission Visibility & Filtering
     const txLayers = TX_BAND_DEFS.flatMap(b => [`tx-${b.id}`, `tx-glow-${b.id}`]);
-    const ribbonsOff = flatLinesHidden(mode3d, grid3d.linesLive);
+    const ribbonsOff = flatLinesHidden(mode3d, grid3d.linesLive, cameraMoving);
 
     txLayers.forEach(id => {
       if (map.getLayer(id)) {
@@ -476,7 +480,7 @@ const txColorExpr = (): ExpressionSpecification => [
     });
     if (map.getTerrain()) syncDrapedSheets(map, true);
 
-  }, [plantsVisible, transmissionVisible, techVisibility, txBands, dcsVisible, substationsVisible, waterVisible, mapLoaded, mapData, layersAdded, mode3d, gridView, grid3d.detail, grid3d.linesLive, analysisColumns]);
+  }, [plantsVisible, transmissionVisible, techVisibility, txBands, dcsVisible, substationsVisible, waterVisible, mapLoaded, mapData, layersAdded, mode3d, gridView, grid3d.detail, grid3d.linesLive, analysisColumns, cameraMoving]);
 
   useEffect(() => {
     const map = mapRef.current;

@@ -1,5 +1,6 @@
 import { AmbientLight, LightingEffect, _SunLight } from '@deck.gl/core';
 import type { Map, SkySpecification } from 'maplibre-gl';
+import { isCameraMoving, setCameraMoving } from '../map/cameraMotion';
 import { setHillshadeSun } from './hillshade';
 import { syncCityScene } from './cityScene';
 import { clearNightLayers, syncNightLayers } from './night';
@@ -149,14 +150,24 @@ export function attachSceneLighting(map: Map): () => void {
     applySceneLighting(map);
   };
   const onMove = () => {
+    if (isCameraMoving()) return;
     if (frame) return;
     frame = window.requestAnimationFrame(() => {
       frame = 0;
+      if (isCameraMoving()) return;
       apply();
     });
   };
+  const onStart = () => setCameraMoving(true);
+  const onEnd = () => {
+    setCameraMoving(false);
+    key = '';
+    apply();
+  };
   apply();
+  map.on('movestart', onStart);
   map.on('move', onMove);
+  map.on('moveend', onEnd);
   const unsub = subscribeLighting(() => {
     key = '';
     apply();
@@ -164,7 +175,9 @@ export function attachSceneLighting(map: Map): () => void {
   return () => {
     unsub();
     if (frame) window.cancelAnimationFrame(frame);
+    map.off('movestart', onStart);
     map.off('move', onMove);
+    map.off('moveend', onEnd);
     try { clearNightLayers(map); } catch { /* map already gone */ }
   };
 }

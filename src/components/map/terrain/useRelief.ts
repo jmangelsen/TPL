@@ -2,6 +2,7 @@ import { useEffect, useRef, type MutableRefObject, type RefObject } from 'react'
 import type { IControl, Map } from 'maplibre-gl';
 import type { FeatureCollection, Point } from 'geojson';
 import { MapboxOverlay } from '@deck.gl/mapbox';
+import { isCameraMoving } from '../../../lib/map/cameraMotion';
 import { offsetMeters } from '../../../lib/terrain/analysis';
 import { getLighting, sceneEffects, subscribeLighting } from '../../../lib/terrain/lighting';
 import { applyCamera3d, syncContextLines, syncVoltageLift } from '../../../lib/terrain/mode3d';
@@ -235,9 +236,11 @@ export function usePlantColumns(
     };
 
     const onMove = () => {
+      if (isCameraMoving()) return;
       if (raf) return;
       raf = window.requestAnimationFrame(() => {
         raf = 0;
+        if (isCameraMoving()) return;
         const zoom = map.getZoom();
         if (Math.abs(zoom - lastZoom) < 0.03) return;
         lastZoom = zoom;
