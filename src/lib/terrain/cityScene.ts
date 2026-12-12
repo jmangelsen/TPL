@@ -209,7 +209,7 @@ function buildRoads(map: MapLibreMap, night: number, exaggeration: number, camLn
   const edgeColorHex = hexRgba(asphaltEdgeColor(night));
   const walkColor = hexRgba(concreteColor(night));
   const seen = new Set<string>();
-  const ranked: { dist: number; cls: string; line: [number, number][] }[] = [];
+  const ranked: { dist: number; cls: string; line: [number, number][]; bridge: boolean }[] = [];
   let attempted = 0;
   let missed = 0;
   for (const feature of query(map, 'transportation', ['match', ['get', 'class'], ROAD_CLASSES, true, false])) {
@@ -228,7 +228,10 @@ function buildRoads(map: MapLibreMap, night: number, exaggeration: number, camLn
       const key = `${cls}:${line[0][0].toFixed(5)}:${line[0][1].toFixed(5)}:${end[0].toFixed(5)}:${end[1].toFixed(5)}:${line.length}`;
       if (seen.has(key)) continue;
       seen.add(key);
-      ranked.push({ dist, cls, line });
+      const brunnel = String(feature.properties?.brunnel ?? '');
+      const bridgeTag = feature.properties?.bridge;
+      const bridge = brunnel === 'bridge' || bridgeTag === 'yes' || bridgeTag === 1 || bridgeTag === true;
+      ranked.push({ dist, cls, line, bridge });
     }
   }
   ranked.sort((a, b) => a.dist - b.dist);
@@ -241,7 +244,11 @@ function buildRoads(map: MapLibreMap, night: number, exaggeration: number, camLn
       missed += 1;
       continue;
     }
-    pushRoad(out, profile, width, item.cls, zoom, ex, edgeColorHex, hexRgba(streetColor(item.cls, night)), walkColor);
+    const deck = item.bridge ? profile.map((sample, index, all) => {
+      const hold = Math.max(all[0].z, all[all.length - 1].z);
+      return { ...sample, z: hold };
+    }) : profile;
+    pushRoad(out, deck, width, item.cls, zoom, ex, edgeColorHex, hexRgba(streetColor(item.cls, night)), walkColor, item.bridge);
   }
   out.missedDem = attempted > 0 && out.fills.length === 0 && missed > 0;
   return out;
@@ -262,6 +269,7 @@ function pushRoad(
   _edgeColorHex: [number, number, number, number],
   fillColor: [number, number, number, number],
   walkColor: [number, number, number, number],
+  bridge = false,
 ): void {
   const path = roadPath(profile, exaggeration);
   const half = width / 2;
@@ -274,7 +282,7 @@ function pushRoad(
     }
   }
   const bed = half + (sidewalk ? SIDEWALK_WIDTH_M + 1 : 0);
-  out.corridors.push({
+  if (!bridge) out.corridors.push({
     id: `${cls}:${profile[0].lng.toFixed(5)}:${profile[0].lat.toFixed(5)}:${profile[profile.length - 1].lng.toFixed(5)}:${profile.length}`,
     samples: profile.map((s) => ({ lng: s.lng, lat: s.lat, z: s.z })),
     halfWidthM: bed,
