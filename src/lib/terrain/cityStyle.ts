@@ -6,7 +6,7 @@
 /** Buildings are clean volumes. This stays false so a window texture cannot sneak back in. */
 export const BUILDING_FACADE_TEXTURE = false;
 
-export const STREET_MIN_ZOOM = 14;
+export const STREET_MIN_ZOOM = 12;
 export const SIDEWALK_MIN_ZOOM = 16;
 /** City-scale oblique views (about z13) still need masses, not only a downtown disk. */
 export const MASS_MIN_ZOOM = 13;
@@ -117,6 +117,22 @@ export function ribbonPixels(widthM: number, lat: number, zoom: number): number 
   const mpp = metersPerPixel(lat, zoom);
   if (!Number.isFinite(mpp) || mpp <= 0) return 0;
   return widthM / mpp;
+}
+
+/** Day color by class so a motorway, a secondary, and a local street do not share one gray. */
+export function streetColor(cls: string, night: number): string {
+  const day: Record<string, string> = {
+    motorway: '#e4c07a',
+    trunk: '#d7b48a',
+    primary: '#c5d0dc',
+    secondary: '#aeb8c4',
+    tertiary: '#9aa6b3',
+  };
+  const hex = day[cls] ?? '#8d97a3';
+  if (night < 0.35) return hex;
+  const n = Number.parseInt(hex.slice(1), 16);
+  const mix = (channel: number) => Math.round(channel * (1 - night) + 58 * night);
+  return `#${mix((n >> 16) & 255).toString(16).padStart(2, '0')}${mix((n >> 8) & 255).toString(16).padStart(2, '0')}${mix(n & 255).toString(16).padStart(2, '0')}`;
 }
 
 export function asphaltColor(night: number): string {

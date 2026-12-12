@@ -10,7 +10,6 @@ import {
   SIDEWALK_WIDTH_M,
   STREET_CLASSES,
   STREET_MIN_ZOOM,
-  asphaltColor,
   asphaltEdgeColor,
   concreteColor,
   curbOffsetMeters,
@@ -19,6 +18,7 @@ import {
   ribbonWidthM,
   ribbonWidthScale,
   roofColor,
+  streetColor,
   visibleMassRadiusM,
   wallBands,
 } from './cityStyle';
@@ -107,7 +107,8 @@ function rememberStock(map: MapLibreMap, id: string): void {
 }
 
 function suppressStock(map: MapLibreMap, zoom: number): void {
-  for (const id of STOCK_ROADS) {
+  const streetIds = new Set([...STOCK_ROADS, ...stockStreetIds(map)]);
+  for (const id of streetIds) {
     rememberStock(map, id);
     if (!map.getLayer(id)) continue;
     try { map.setLayoutProperty(id, 'visibility', zoom >= STREET_MIN_ZOOM ? 'none' : stockVisibility.get(id) ?? 'visible'); }
@@ -140,7 +141,31 @@ function meshExaggeration(map: MapLibreMap): number {
 }
 
 function roadRadius(zoom: number): number {
-  return Math.min(1600, Math.max(280, 7000 / 2 ** (zoom - 14)));
+  return Math.min(8000, Math.max(500, 12000 / 2 ** (zoom - 13)));
+}
+
+function stockStreetIds(map: MapLibreMap): string[] {
+  const ids: string[] = [];
+  for (const layer of map.getStyle()?.layers ?? []) {
+    if (layer.type !== 'line') continue;
+    const sourceLayer = (layer as { 'source-layer'?: string })['source-layer'];
+    if (sourceLayer === 'transportation' && !layer.id.startsWith('tpl-')) ids.push(layer.id);
+  }
+  return ids;
+}
+
+function legibleRoadNames(map: MapLibreMap): void {
+  for (const layer of map.getStyle()?.layers ?? []) {
+    if (layer.type !== 'symbol') continue;
+    const sourceLayer = (layer as { 'source-layer'?: string })['source-layer'];
+    if (sourceLayer !== 'transportation_name') continue;
+    try {
+      map.setLayoutProperty(layer.id, 'text-size', ['interpolate', ['linear'], ['zoom'], 12, 11, 15, 13, 18, 13]);
+      map.setPaintProperty(layer.id, 'text-color', '#e7edf4');
+      map.setPaintProperty(layer.id, 'text-halo-color', '#0b1016');
+      map.setPaintProperty(layer.id, 'text-halo-width', 1.4);
+    } catch { /* name layer is optional */ }
+  }
 }
 
 function hexRgba(hex: string): [number, number, number, number] {
@@ -182,7 +207,6 @@ function buildRoads(map: MapLibreMap, night: number, exaggeration: number, camLn
     return drawn / ex;
   };
   const edgeColorHex = hexRgba(asphaltEdgeColor(night));
-  const fillColor = hexRgba(asphaltColor(night));
   const walkColor = hexRgba(concreteColor(night));
   const seen = new Set<string>();
   const ranked: { dist: number; cls: string; line: [number, number][] }[] = [];
@@ -208,7 +232,7 @@ function buildRoads(map: MapLibreMap, night: number, exaggeration: number, camLn
     }
   }
   ranked.sort((a, b) => a.dist - b.dist);
-  for (const item of ranked.slice(0, 240)) {
+  for (const item of ranked.slice(0, 360)) {
     const width = ribbonWidthM(item.cls, zoom, ex);
     if (width == null) continue;
     attempted += 1;
@@ -217,7 +241,7 @@ function buildRoads(map: MapLibreMap, night: number, exaggeration: number, camLn
       missed += 1;
       continue;
     }
-    pushRoad(out, profile, width, item.cls, zoom, ex, edgeColorHex, fillColor, walkColor);
+    pushRoad(out, profile, width, item.cls, zoom, ex, edgeColorHex, hexRgba(streetColor(item.cls, night)), walkColor);
   }
   out.missedDem = attempted > 0 && out.fills.length === 0 && missed > 0;
   return out;
@@ -235,13 +259,12 @@ function pushRoad(
   cls: string,
   zoom: number,
   exaggeration: number,
-  edgeColorHex: [number, number, number, number],
+  _edgeColorHex: [number, number, number, number],
   fillColor: [number, number, number, number],
   walkColor: [number, number, number, number],
 ): void {
   const path = roadPath(profile, exaggeration);
   const half = width / 2;
-  out.edges.push({ path, width: width + 1.4, color: edgeColorHex });
   out.fills.push({ path, width, color: fillColor });
   const sidewalk = zoom >= SIDEWALK_MIN_ZOOM && wantsSidewalk(cls);
   if (sidewalk) {
@@ -263,7 +286,7 @@ function roadLayers(roads: RoadGeometry, lat: number): PathLayer<RoadStroke>[] {
   const common = {
     widthUnits: 'meters' as const,
     widthScale: ribbonWidthScale(lat),
-    widthMinPixels: 0,
+    widthMinPixels: 1.6,
     capRounded: true,
     jointRounded: true,
     pickable: false,
@@ -649,6 +672,7 @@ function refresh(map: MapLibreMap): void {
   try {
     dropPixelStreets(map);
     suppressStock(map, map.getZoom());
+    legibleRoadNames(map);
     publishMasses(map, nightT);
   } catch (err) {
     console.warn('[city] scene update failed', err);
