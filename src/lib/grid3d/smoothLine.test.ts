@@ -31,6 +31,22 @@ test('a straight HIFLD segment drapes on rough terrain instead of cutting a chor
   assert.ok(offChord > 40, `the slope should leave the endpoint chord, swing was ${offChord.toFixed(1)} m`);
 });
 
+test('a second drape of the same line does not sample the terrain again', () => {
+  const line: [number, number][] = [[-105.2, 40.1], [-105.15, 40.12]];
+  let calls = 0;
+  const terrain = () => {
+    calls += 1;
+    return 1600;
+  };
+  const first = smoothTransmissionLine(line, terrain, 1, 8);
+  const sampled = calls;
+  const second = smoothTransmissionLine(line, terrain, 1, 8);
+  assert.ok(first && second);
+  assert.equal(calls, sampled);
+  assert.equal(second.length, first.length);
+  assert.equal(second[0][2], first[0][2]);
+});
+
 test('a nodata hole does not pull the line underground', () => {
   const line: [number, number][] = [[-105.2, 40.1], [-105.15, 40.12]];
   const terrain = (lng: number) => (lng < -105.18 ? -32768 : 1620);

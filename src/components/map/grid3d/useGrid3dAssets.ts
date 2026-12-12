@@ -2,9 +2,11 @@ import { useEffect, useState, type RefObject } from 'react';
 import type { FeatureCollection, Point } from 'geojson';
 import type { Map } from 'maplibre-gl';
 import type { Layer } from '@deck.gl/core';
+import { isCameraMoving } from '../../../lib/map/cameraMotion';
+import { perfMark } from '../../../lib/map/perf';
 import { sampleSeatingTerrain } from '../../../lib/terrain/drawnElevation';
 import { groundBBox, type LngLat } from '../../../lib/grid3d/geo';
-import { GRID3D_DETAIL_MIN_ZOOM } from '../../../lib/grid3d/lod';
+import { detailFade, GRID3D_DETAIL_MIN_ZOOM } from '../../../lib/grid3d/lod';
 import { clearGridRecords } from '../../../lib/grid3d/records';
 import { setGrid3dDeckLayers } from './bridge';
 import { reloadGradedTerrain, setTerrainPadGroup, type TerrainPad } from '../../../lib/terrain/gradeDem';
@@ -68,6 +70,9 @@ export function useGrid3dAssets(opts: {
     let coveredBox: string | null = null;
     let coveredPaths: LngLat[][] = [];
     let extra: Layer[] = [];
+    let fallbackKey = '';
+    let seatedBucket = '';
+    let seatedFade = -1;
     const runtimePromise: Promise<Runtime> = import('../../../lib/grid3d/runtime');
 
     const readHifld = (live: Map) => {
@@ -100,15 +105,26 @@ export function useGrid3dAssets(opts: {
       return lines;
     };
 
+    const viewBucket = (live: Map) => {
+      const center = live.getCenter();
+      const zoom = live.getZoom();
+      const exaggeration = live.getTerrain()?.exaggeration || 1;
+      return `${center.lng.toFixed(2)}:${center.lat.toFixed(2)}:${zoom.toFixed(0)}:${exaggeration.toFixed(2)}`;
+    };
+
     const refreshFallback = (live: Map): number => {
       if (live.isStyleLoaded && !live.isStyleLoaded()) return 0;
       try { syncFallbackLines(live, [], false); } catch { return 0; }
       if (!opts.transmissionVisible) {
         extra = [];
+        fallbackKey = '';
         return 0;
       }
       const exaggeration = live.getTerrain()?.exaggeration || 1;
       const zoom = live.getZoom();
+      const key = `${viewBucket(live)}|${coveredPaths.length}|${opts.bands ? Object.keys(opts.bands).filter((id) => opts.bands?.[id]).join(',') : '*'}`;
+      if (key === fallbackKey) return extra.length ? 1 : 0;
+      const started = performance.now();
       const terrain = (lng: number, lat: number) => {
         const drawn = sampleSeatingTerrain(live, lng, lat);
         if (drawn == null) return null;
@@ -119,6 +135,8 @@ export function useGrid3dAssets(opts: {
       const covered = zoom >= GRID3D_DETAIL_MIN_ZOOM ? coveredPaths : [];
       const paths = hifldFallbackPaths(lines, covered, terrain, exaggeration);
       extra = hifldFallbackLayers(paths);
+      fallbackKey = key;
+      perfMark('hifld-drape', performance.now() - started, `lines=${lines.length} paths=${paths.length}`);
       return paths.length;
     };
 
@@ -162,7 +180,16 @@ export function useGrid3dAssets(opts: {
     const seat = async (snapshot: BundleResult | null = loaded, token = generation, pending = sourcesPending): Promise<boolean> => {
       const live = opts.mapRef.current;
       const runtime = await runtimePromise;
-      if (dead || token !== generation || !live) return false;
+      if (dead || token !== generation || !live || isCameraMoving()) return false;
+      const bucket = viewBucket(live);
+      if (snapshot && lastScene?.ready && bucket === seatedBucket) {
+        const fade = detailFade(live.getZoom());
+        if (Math.abs(fade - seatedFade) > 0.01) {
+          seatedFade = fade;
+          await publish(lastScene, false);
+        }
+        return true;
+      }
       if (!snapshot) {
         if (live.getZoom() < GRID3D_DETAIL_MIN_ZOOM) {
           coveredPaths = [];
@@ -188,6 +215,7 @@ export function useGrid3dAssets(opts: {
         setNote(count > 0 ? 'Zoom to 11 for towers and catenary wires.' : 'Zoom to 11 for towers, wires, and plant models.');
         return count > 0;
       }
+      const seatStarted = performance.now();
       const terrain = (lng: number, lat: number) => sampleSeatingTerrain(live, lng, lat);
       const center = live.getCenter();
       const bboxKey = `${center.lng.toFixed(3)}:${center.lat.toFixed(3)}:${zoom.toFixed(1)}:${opts.plantsVisible}:${opts.transmissionVisible}`;
@@ -210,6 +238,9 @@ export function useGrid3dAssets(opts: {
         return false;
       }
       coveredPaths = scene.coveredPaths;
+      seatedBucket = bucket;
+      seatedFade = detailFade(zoom);
+      perfMark('grid-seat', performance.now() - seatStarted, `towers=${scene.towers.length} wires=${scene.wires.length}`);
       const fallbackCount = refreshFallback(live);
       setLinesLive(scene.towers.length > 0 || scene.wires.length > 0 || fallbackCount > 0);
       const exaggeration = live.getTerrain()?.exaggeration || 1;
@@ -288,7 +319,7 @@ export function useGrid3dAssets(opts: {
     const fetchAndSeat = async () => {
       const live = opts.mapRef.current;
       const runtime = await runtimePromise;
-      if (dead || !live) return;
+      if (dead || !live || isCameraMoving()) return;
       if (live.getZoom() < GRID3D_DETAIL_MIN_ZOOM) {
         setDetail(false);
         coveredPaths = [];
@@ -367,7 +398,7 @@ export function useGrid3dAssets(opts: {
       timer = window.setTimeout(() => { void fetchAndSeat(); }, 400);
     };
     const retrySeat = () => {
-      if (!awaitingTerrain) return;
+      if (!awaitingTerrain || isCameraMoving()) return;
       void seat().then((ready) => {
         if (ready && !sourcesPending) awaitingTerrain = false;
       });
