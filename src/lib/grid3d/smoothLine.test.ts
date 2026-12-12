@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { offsetMeters } from './geo';
-import { crossTrackM, segmentT, smoothTransmissionLine } from './smoothLine';
+import { haversineM } from './geo';
+import { crossTrackM, prepareLineEnds, segmentT, smoothTransmissionLine, spreadSharedEnds } from './smoothLine';
 
 test('a straight HIFLD segment drapes on rough terrain instead of cutting a chord', () => {
   const a: [number, number] = [-105.2, 39.6];
@@ -36,4 +37,50 @@ test('a nodata hole does not pull the line underground', () => {
   const path = smoothTransmissionLine(line, terrain, 1, 8);
   assert.ok(path && path.length >= 2);
   assert.ok(path.every((point) => point[2] > 1600), 'nodata stays off the path');
+});
+
+const HUB: [number, number] = [-77.15853, 37.43738];
+
+test('three circuits that share one HIFLD vertex stop short of the yard', () => {
+  const arms: [number, number][][] = [
+    [HUB, [-77.12, 37.42]],
+    [HUB, [-77.19, 37.45]],
+    [HUB, [-77.14, 37.46]],
+  ];
+  const spread = spreadSharedEnds(arms);
+  for (const line of spread) {
+    const away = haversineM(line[0], HUB);
+    assert.ok(away > 90 && away < 140, `pullback ${away.toFixed(1)} m`);
+  }
+});
+
+test('a two-line junction is not treated as a substation yard', () => {
+  const arms: [number, number][][] = [
+    [HUB, [-77.12, 37.42]],
+    [HUB, [-77.19, 37.45]],
+  ];
+  const spread = spreadSharedEnds(arms);
+  assert.equal(haversineM(spread[0][0], HUB), 0);
+});
+
+test('a detached end joins the one same-voltage neighbor', () => {
+  const near: [number, number] = [-77.1578, 37.4379];
+  const prepared = prepareLineEnds([
+    { coords: [HUB, [-77.05, 37.40]], voltageKv: 230 },
+    { coords: [near, [-77.10, 37.41]], voltageKv: 230 },
+  ]);
+  assert.equal(prepared.length, 2);
+  const gap = haversineM(prepared[0].coords[0], prepared[1].coords[0]);
+  assert.ok(gap < 1, `the gap closes, remaining ${gap.toFixed(1)} m`);
+});
+
+test('duplicate chords and short dashes are dropped', () => {
+  const far: [number, number] = [-77.05, 37.40];
+  const prepared = prepareLineEnds([
+    { coords: [HUB, far], voltageKv: 230 },
+    { coords: [HUB, far], voltageKv: 230 },
+    { coords: [[-77.1582, 37.4375], [-77.1581, 37.4376]], voltageKv: 115 },
+  ]);
+  assert.equal(prepared.length, 1);
+  assert.equal(prepared[0].voltageKv, 230);
 });

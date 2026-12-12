@@ -86,7 +86,126 @@ export function smoothTransmissionLine(
 
 export type HifldPart = { coords: LngLat[]; voltageKv: number | null };
 
-/** HIFLD pieces with no tower span, each drawn as an exaggerated endpoint chord. */
+/** Ends closer than this are one snapped hub, not separate towers. */
+export const SHARED_END_M = 40;
+/** Pull a shared hub back to the edge of a substation yard. */
+export const YARD_PULLBACK_M = 110;
+/** Leftover pieces shorter than this are the floating dashes, not a circuit. */
+export const STUB_M = 90;
+
+function lineLengthM(coords: LngLat[]): number {
+  let length = 0;
+  for (let i = 1; i < coords.length; i++) length += haversineM(coords[i - 1], coords[i]);
+  return length;
+}
+
+/**
+ * Several circuits that share one HIFLD vertex draw as a fan into a white dot.
+ * Each long approach stops a yard-width short of that hub, along its own heading.
+ * A normal two-line junction is left alone.
+ */
+export function spreadSharedEnds(lines: LngLat[][], yardM = YARD_PULLBACK_M): LngLat[][] {
+  const cell = SHARED_END_M / 111320;
+  const hubs = new Map<string, { at: LngLat; n: number }>();
+  const touch = (point: LngLat) => {
+    const key = `${Math.round(point[0] / cell)}:${Math.round(point[1] / cell)}`;
+    const row = hubs.get(key);
+    if (row) row.n += 1;
+    else hubs.set(key, { at: [point[0], point[1]], n: 1 });
+  };
+  for (const line of lines) {
+    if (line.length < 2) continue;
+    touch(line[0]);
+    touch(line[line.length - 1]);
+  }
+  const shared = [...hubs.values()].filter((hub) => hub.n >= 3);
+  if (!shared.length) return lines;
+  return lines.map((line) => {
+    const next = line.map((point) => [point[0], point[1]] as LngLat);
+    retreat(next, 0, shared, yardM);
+    retreat(next, next.length - 1, shared, yardM);
+    return next;
+  });
+}
+
+function retreat(line: LngLat[], index: number, hubs: { at: LngLat; n: number }[], yardM: number): void {
+  const point = line[index];
+  const hub = hubs.find((row) => haversineM(row.at, point) <= SHARED_END_M);
+  if (!hub || line.length < 2 || lineLengthM(line) < yardM + 20) return;
+  const towardEnd = index !== 0;
+  let left = yardM;
+  let i = towardEnd ? line.length - 1 : 0;
+  const stepDir = towardEnd ? -1 : 1;
+  while (i + stepDir >= 0 && i + stepDir < line.length) {
+    const next = i + stepDir;
+    const step = haversineM(line[i], line[next]);
+    if (step >= left) {
+      const t = step < 1e-6 ? 1 : left / step;
+      const a = line[i];
+      const b = line[next];
+      const moved: LngLat = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+      if (towardEnd) line.splice(i, line.length - i, moved);
+      else line.splice(0, i + 1, moved);
+      return;
+    }
+    left -= step;
+    i = next;
+  }
+}
+
+/** A same-voltage end that stops just short of the next circuit is one line with a gap. */
+export function joinDetachedEnds(lines: HifldPart[], gapM = 120): HifldPart[] {
+  const copy = lines.map((line) => ({
+    voltageKv: line.voltageKv,
+    coords: line.coords.map((point) => [point[0], point[1]] as LngLat),
+  }));
+  for (let i = 0; i < copy.length; i++) {
+    for (const end of [0, 1]) {
+      const index = end === 0 ? 0 : copy[i].coords.length - 1;
+      const point = copy[i].coords[index];
+      const hits: LngLat[] = [];
+      let joined = false;
+      for (let j = 0; j < copy.length; j++) {
+        if (j === i || copy[j].voltageKv !== copy[i].voltageKv) continue;
+        for (const other of [0, copy[j].coords.length - 1]) {
+          const q = copy[j].coords[other];
+          const distance = haversineM(point, q);
+          if (distance < 25) joined = true;
+          else if (distance <= gapM) hits.push(q);
+        }
+      }
+      if (!joined && hits.length === 1) copy[i].coords[index] = [hits[0][0], hits[0][1]];
+    }
+  }
+  return copy;
+}
+
+function dedupeLines(lines: HifldPart[]): HifldPart[] {
+  const seen = new Set<string>();
+  const out: HifldPart[] = [];
+  for (const line of lines) {
+    if (line.coords.length < 2) continue;
+    const key = `${line.voltageKv ?? ''}:${line.coords.map((point) => `${point[0].toFixed(3)},${point[1].toFixed(3)}`).join(';')}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(line);
+  }
+  return out;
+}
+
+/** Drop duplicate chords, close a one-circuit gap, and stop a shared hub at the yard. */
+export function prepareLineEnds(lines: HifldPart[]): HifldPart[] {
+  const joined = joinDetachedEnds(dedupeLines(lines));
+  const spread = spreadSharedEnds(joined.map((line) => line.coords));
+  const out: HifldPart[] = [];
+  for (let i = 0; i < joined.length; i++) {
+    if (lineLengthM(spread[i]) < STUB_M) continue;
+    out.push({ coords: spread[i], voltageKv: joined[i].voltageKv });
+  }
+  return out;
+}
+
+/** HIFLD pieces with no tower span, each drawn seated on the terrain. */
 export function smoothedFallback(
   lines: HifldPart[],
   covered: LngLat[][],
@@ -94,7 +213,7 @@ export function smoothedFallback(
   exaggeration: number,
 ): { path: [number, number, number][]; voltageKv: number | null }[] {
   const out: { path: [number, number, number][]; voltageKv: number | null }[] = [];
-  for (const line of lines) {
+  for (const line of prepareLineEnds(lines)) {
     if (line.coords.length < 2) continue;
     const pieces = covered.length ? uncoveredLines([line.coords], covered) : [line.coords];
     for (const piece of pieces) {
