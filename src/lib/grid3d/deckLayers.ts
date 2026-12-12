@@ -3,6 +3,7 @@ import { PathLayer, PolygonLayer, ScatterplotLayer } from '@deck.gl/layers';
 import { ScenegraphLayer, SimpleMeshLayer } from '@deck.gl/mesh-layers';
 import { GRID3D_LAYER_IDS } from './ids';
 import { buildModelMesh, modelAsset, type ModelKind } from './gltf';
+import { detailFade } from './lod';
 import { plantRgba, plantShadeRgba, voltageRgba } from './styleAdapter';
 import { getLighting } from '../terrain/lighting';
 import { STANDARD_MATERIAL } from '../seating';
@@ -77,7 +78,16 @@ export function conductorPixels(widthM: number, lat: number, zoom: number): numb
   return Math.min(5, Math.max(1.15, widthM / mpp));
 }
 
+const towerPosition = (row: SeatedTower) => row.position;
+const towerScale = (row: SeatedTower) => [row.scale, row.scale, row.scale] as [number, number, number];
+const towerColor = (row: SeatedTower) => row.color;
+const TOWER_FLAT: [number, number, number] = [0, 0, 0];
+const wirePath = (row: SeatedWire) => row.path;
+const wireWidth = (row: SeatedWire) => Math.min(4, Math.max(2, row.width));
+const wireColor = (row: SeatedWire) => voltageRgba(row.voltageKv, 255);
+
 export function staticGridLayers(scene: SeatedScene, zoom = 16): Layer[] {
+  const fade = detailFade(zoom);
   const layers: Layer[] = [];
   if (scene.skirts.length) {
     layers.push(new PolygonLayer({
@@ -109,16 +119,16 @@ export function staticGridLayers(scene: SeatedScene, zoom = 16): Layer[] {
     const id = towerLayerId[kind];
     if (!id || !rows.length) continue;
     layers.push(modelLayer(id, kind, rows, {
-      getPosition: (row: SeatedTower) => row.position,
-      getScale: (row: SeatedTower) => [row.scale, row.scale, row.scale] as [number, number, number],
-      getColor: (row: SeatedTower) => row.color,
-      getOrientation: [0, 0, 0],
+      getPosition: towerPosition,
+      getScale: towerScale,
+      getColor: towerColor,
+      getOrientation: TOWER_FLAT,
+      opacity: fade,
     }));
   }
 
   if (scene.wires.length) {
     const night = getLighting().preset === 'night' || getLighting().preset === 'dusk';
-    const alpha = night ? 215 : 150;
     layers.push(new PathLayer<SeatedWire>({
       id: GRID3D_LAYER_IDS.wire,
       data: scene.wires,
@@ -129,10 +139,11 @@ export function staticGridLayers(scene: SeatedScene, zoom = 16): Layer[] {
       widthUnits: 'pixels',
       widthMinPixels: 2,
       widthMaxPixels: 4,
-      getPath: (row) => row.path,
-      getColor: (row) => voltageRgba(row.voltageKv, alpha),
-      getWidth: (row) => Math.min(4, Math.max(2, row.width)),
-      updateTriggers: { getColor: getLighting().preset },
+      opacity: fade * (night ? 0.84 : 0.59),
+      getPath: wirePath,
+      getColor: wireColor,
+      getWidth: wireWidth,
+      updateTriggers: { getColor: night ? 1 : 0, getWidth: 0 },
     }));
   }
 
@@ -230,6 +241,7 @@ function modelLayer<T extends Pickable>(
     getScale: (row: T) => [number, number, number];
     getColor: ((row: T) => [number, number, number, number]) | [number, number, number, number];
     getOrientation: ((row: T) => [number, number, number]) | [number, number, number];
+    opacity?: number;
   },
 ): ScenegraphLayer<T> {
   return new ScenegraphLayer<T>({
@@ -237,6 +249,7 @@ function modelLayer<T extends Pickable>(
     data,
     scenegraph: modelAsset(model),
     pickable: true,
+    opacity: accessors.opacity ?? 1,
     // PBR so a deck LightingEffect (sun, ambient, night) shades the mesh.
     // The glTF base color stays white and getColor tints it.
     _lighting: 'pbr',

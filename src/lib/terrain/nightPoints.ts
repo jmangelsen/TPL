@@ -302,42 +302,33 @@ export function lampGain(unit: number, zoom: number): number {
   return upClose * (1 - weight) + fromRadiance * weight;
 }
 
-const SODIUM: [number, number, number] = [255, 148, 46];
-const LED: [number, number, number] = [255, 236, 214];
+/** Pale warm white. Kept off the orange used for 230 kV lines. */
+const WARM_WHITE: [number, number, number] = [255, 236, 210];
 
-function scaleRgb(rgb: [number, number, number], gain: number): [number, number, number] {
-  const g = Math.max(0, gain);
-  return [
-    Math.round(Math.min(255, rgb[0] * g)),
-    Math.round(Math.min(255, rgb[1] * g)),
-    Math.round(Math.min(255, rgb[2] * g)),
-  ];
+/** Mid zoom stays dim. The lamps are not removed. */
+export function midZoomDim(zoom: number): number {
+  if (zoom >= 15) return 1;
+  if (zoom <= 11) return 0.16;
+  return 0.16 + ((zoom - 11) / 4) * 0.84;
 }
 
-/** Tiny core plus a soft halo. Arterials and downtowns mix in 4000K LED. */
+/** Tiny warm core plus a wide soft pool. Town light stays below the line color. */
 export function styleLamp(
   lng: number,
   lat: number,
   role: LampRole,
   gain: number,
 ): Pick<NightPoint, 'core' | 'halo' | 'corePx' | 'haloPx'> {
-  const pick = hash01(lng * 2.3, lat * 5.1);
-  const jitter = 0.82 + hash01(lng * 8.1, lat * 3.7) * 0.36;
-  const ledBias = role === 'arterial' || role === 'downtown' || role === 'campus' ? 0.4
-    : role === 'industrial' ? 0.55
-    : role === 'collector' ? 0.16
-    : 0.07;
-  const led = pick < ledBias;
-  const roleGain = role === 'residential' ? 0.7 : role === 'downtown' || role === 'industrial' ? 1.2 : 1;
-  const g = Math.max(0.12, Math.min(1.35, gain * jitter * roleGain));
-  const rgb = scaleRgb(led ? LED : SODIUM, Math.min(1, g));
-  const coreA = Math.round(Math.min(255, 210 * g));
-  const haloA = Math.round(Math.min(88, 46 * g));
-  const haloPx = (role === 'downtown' || role === 'industrial' ? 3.6 : role === 'arterial' ? 2.7 : 2.2) * (0.9 + (jitter - 0.82) * 0.4);
+  const jitter = 0.9 + hash01(lng * 8.1, lat * 3.7) * 0.2;
+  const roleGain = role === 'residential' ? 0.62 : role === 'downtown' || role === 'industrial' ? 0.9 : 0.75;
+  const g = Math.max(0.2, Math.min(1, gain * jitter * roleGain));
+  const coreA = Math.round(Math.min(120, 70 * g));
+  const haloA = Math.round(Math.min(22, 16 * g));
+  const haloPx = (role === 'downtown' || role === 'industrial' ? 4.4 : role === 'arterial' ? 3.8 : 3.2) * jitter;
   return {
-    core: [rgb[0], rgb[1], rgb[2], coreA],
-    halo: [rgb[0], Math.round(rgb[1] * 0.72), Math.round(rgb[2] * 0.45), haloA],
-    corePx: role === 'residential' ? 1.05 : 1.25,
+    core: [WARM_WHITE[0], WARM_WHITE[1], WARM_WHITE[2], coreA],
+    halo: [255, 214, 176, haloA],
+    corePx: 0.65,
     haloPx,
   };
 }
@@ -375,7 +366,7 @@ export function roadLights(
     const unit = radiance(lng, lat);
     if (!keepLamp(lng, lat, unit, zoom, style.priority)) continue;
     const look = styleLamp(lng, lat, style.role, lampGain(unit, zoom));
-    const opacity = field ? distanceOpacity(dist, field.fullM, field.outerM) : 1;
+    const opacity = (field ? distanceOpacity(dist, field.fullM, field.outerM) : 1) * midZoomDim(zoom);
     if (opacity < 0.04) continue;
     out.push(fadeLamp({
       lng,
@@ -413,13 +404,13 @@ export function siteLight(
   const minZoom = kind === 'building' || kind === 'commercial' ? 12 : 10;
   if (zoom < minZoom) return null;
   const gain = Math.max(kind === 'building' ? 0 : 0.85, lampGain(unit, zoom));
-  return {
+  return fadeLamp({
     lng,
     lat,
     ...styleLamp(lng, lat, role, gain),
     priority,
     minZoom,
-  };
+  }, midZoomDim(zoom));
 }
 
 /** Keep the highest-priority lights when a tile is full. */

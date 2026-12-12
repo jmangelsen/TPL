@@ -377,7 +377,7 @@ export default function TerrainStudio({
         const zoom = map.getZoom();
         const center = map.getCenter();
         const cell = terrariumCellMeters(Math.min(15, zoom), center.lat);
-        setNote(`DEM pixel about ${Math.round(cell).toLocaleString('en-US')} m at this view. Terrarium tiles stop at zoom 15, and the source data is often 10–30 m. Numbers are true elevation. The mesh is about 4× at a regional zoom and eases to the close-in slider by zoom 12.`);
+        setNote(`DEM pixel about ${Math.round(cell).toLocaleString('en-US')} m at this view. Terrarium tiles stop at zoom 15, and the source data is often 10–30 m. Numbers are true elevation. The mesh uses the relief slider at every zoom, and it starts at true scale.`);
         const key = `${zoom.toFixed(2)}:${center.lng.toFixed(3)}:${center.lat.toFixed(3)}:${map.getBearing().toFixed(0)}:${map.getPitch().toFixed(0)}:${contours}:${shade}:${intervalFt}`;
         if (key === paintedKey) return;
         const grid = (contours || shade !== 'off') && zoom >= 9 ? buildGrid(map) : null;
@@ -597,7 +597,7 @@ export default function TerrainStudio({
                 <button type="button" onClick={() => mapRef.current && resetOrbit(mapRef.current, pivot())}>Reset</button>
               </div>
               <label className="tpl-terrain-slider">
-                <span>Close-in relief {exaggeration.toFixed(1)}× · {meshEx.toFixed(1)}× here</span>
+                <span>Relief {exaggeration.toFixed(1)}×</span>
                 <input
                   type="range"
                   min={MIN_EXAGGERATION}

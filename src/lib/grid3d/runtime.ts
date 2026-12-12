@@ -9,6 +9,7 @@ import { rememberGridRecords } from './records';
 import { seatScene, type SeatedScene } from './scene';
 import { loadGridTiles } from './tileSource';
 import type { SolarArray, WindTurbine } from './usgs';
+import { detailFade } from './lod';
 import { voltageAllowed } from './voltage';
 
 export type GridLoadInput = {
@@ -30,6 +31,7 @@ type Bundle = {
 const emptyAssembled = (): Bundle['assembled'] => ({ towers: [], spans: [], plants: [] });
 
 let staticKey = '';
+let staticFade = -1;
 let staticLayers: Layer[] = [];
 
 const wantTech = (techOn: Record<string, boolean> | null, tech: string) => techOn == null || techOn[tech] !== false;
@@ -94,11 +96,13 @@ export function seatBundle(bundle: Bundle, input: Omit<GridLoadInput, 'signal'>,
 
 /** Deck layers for one scene. Blade orientation is the only thing that changes while spinning. */
 export function layersFor(scene: SeatedScene, spinDeg: number, rebuildStatic: boolean, zoom = 16): Layer[] {
-  const key = `${scene.key}@${zoom.toFixed(1)}`;
-  if (rebuildStatic || key !== staticKey) {
+  const fade = detailFade(zoom);
+  const geometryChanged = rebuildStatic || scene.key !== staticKey;
+  if (geometryChanged || Math.abs(fade - staticFade) > 0.01) {
     staticLayers = staticGridLayers(scene, zoom);
-    staticKey = key;
-    rememberGridRecords(scene.records);
+    staticKey = scene.key;
+    staticFade = fade;
+    if (geometryChanged) rememberGridRecords(scene.records);
   }
   const blades = bladeLayer(scene.turbines, spinDeg);
   return blades ? [...staticLayers, blades] : staticLayers;
@@ -106,6 +110,7 @@ export function layersFor(scene: SeatedScene, spinDeg: number, rebuildStatic: bo
 
 export function resetLayers(): void {
   staticKey = '';
+  staticFade = -1;
   staticLayers = [];
 }
 

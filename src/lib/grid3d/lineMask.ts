@@ -13,7 +13,7 @@ const CELL_M = 0.04;
 export function uncoveredLines(lines: LngLat[][], spans: LngLat[][], matchM = 140): LngLat[][] {
   const index = spanIndex(spans);
   const out: LngLat[][] = [];
-  for (const line of lines) {
+  for (const line of lines.map((row) => densifyLine(row))) {
     let run: LngLat[] = [];
     for (let i = 1; i < line.length; i++) {
       const a = line[i - 1];
@@ -68,6 +68,24 @@ function spanIndex(spans: LngLat[][]) {
       return false;
     },
   };
+}
+
+/** A long HIFLD chord is tested in pieces, so a tower span hides only the part it covers. */
+function densifyLine(line: LngLat[], maxM = 220): LngLat[] {
+  if (line.length < 2) return line;
+  const out: LngLat[] = [[line[0][0], line[0][1]]];
+  for (let i = 1; i < line.length; i++) {
+    const a = line[i - 1];
+    const b = line[i];
+    const lat = ((a[1] + b[1]) / 2) * Math.PI / 180;
+    const distance = Math.hypot((b[0] - a[0]) * 111320 * Math.cos(lat), (b[1] - a[1]) * 110540);
+    const steps = Math.max(1, Math.min(40, Math.ceil(distance / maxM)));
+    for (let step = 1; step <= steps; step++) {
+      const t = step / steps;
+      out.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]);
+    }
+  }
+  return out;
 }
 
 function cell(point: LngLat): string {

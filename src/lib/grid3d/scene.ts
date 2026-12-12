@@ -6,7 +6,8 @@
 import type { Feature, FeatureCollection, Point } from 'geojson';
 import { plantHex, plantRgba, towerSteelRgba, voltageRgba, voltageShownAtZoom } from './styleAdapter';
 import { plantRecord, solarRecord, towerRecord, turbineRecord, wireRecord } from './cards';
-import { haversineM, type LngLat } from './geo';
+import { haversineM, polylineLengthM, type LngLat } from './geo';
+import { spreadSharedEnds } from './smoothLine';
 import { seatOnTerrain } from '../seating';
 import { seatConductor } from './conductors';
 import { placeStructurePad, placeTurbinePad } from './placePad';
@@ -127,6 +128,12 @@ export function seatScene(opts: {
 
   if (opts.transmissionVisible) {
     const prepared = prepareTransmission(opts.towers, opts.spans, opts.terrain);
+    const spreadPaths = spreadSharedEnds(prepared.spans.map((span) => span.path));
+    const seatedSpans = prepared.spans.map((span, index) => {
+      const path = spreadPaths[index];
+      if (path === span.path) return span;
+      return { ...span, path, lengthM: polylineLengthM(path) };
+    });
     for (const tower of prepared.towers) {
       if (opts.zoom != null && !voltageShownAtZoom(tower.voltageKv, opts.zoom)) continue;
       attempted += 1;
@@ -146,7 +153,7 @@ export function seatScene(opts: {
         record,
       });
     }
-    for (const span of prepared.spans) {
+    for (const span of seatedSpans) {
       if (opts.zoom != null && !voltageShownAtZoom(span.voltageKv, opts.zoom)) continue;
       const built = seatConductor(span, opts.terrain);
       attempted += 1;

@@ -4,7 +4,7 @@ import { offsetMeters } from './geo';
 import { uncoveredLines } from './lineMask';
 import { panelMesh, panelsInRing } from './solarPanels';
 import { conductorPixels } from './deckLayers';
-import { flatLinesHidden } from './lod';
+import { detailFade, flatLinesHidden } from './lod';
 import { conductorRgba, voltageRgba } from './styleAdapter';
 import { measureRing, roleOf, structurePadRing, structuresForPlant, type FootprintHit } from './structures';
 import { intersectionAreaM2 } from '../clash/geometry';
@@ -155,6 +155,12 @@ test('flat lines stay up until a smoothed chord or seated span is drawing', () =
   assert.equal(flatLinesHidden(true, false), false);
   assert.equal(flatLinesHidden(true, true), true);
   assert.equal(flatLinesHidden(false, true), false);
+  assert.equal(flatLinesHidden(true, true, true), false);
+  assert.equal(flatLinesHidden(true, true, false, 11), false);
+  assert.equal(flatLinesHidden(true, true, false, 12), true);
+  assert.ok(detailFade(10.9) === 0);
+  assert.ok(detailFade(11) > 0.3 && detailFade(11) < 0.5);
+  assert.equal(detailFade(12), 1);
 });
 
 test('a synthetic kit piece does not land on an existing structure pad', () => {

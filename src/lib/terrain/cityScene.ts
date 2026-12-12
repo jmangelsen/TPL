@@ -1,5 +1,7 @@
 import { PathLayer, PolygonLayer } from '@deck.gl/layers';
 import type { Map as MapLibreMap } from 'maplibre-gl';
+import { isCameraMoving, setCameraMoving } from '../map/cameraMotion';
+import { perfMark } from '../map/perf';
 import { pointInRing, seatFootprint, seatOnTerrain, type LngLat } from '../seating';
 import { setCityDeckLayers } from './cityBridge';
 import {
@@ -9,7 +11,6 @@ import {
   SIDEWALK_WIDTH_M,
   STREET_CLASSES,
   STREET_MIN_ZOOM,
-  asphaltColor,
   asphaltEdgeColor,
   concreteColor,
   curbOffsetMeters,
@@ -18,6 +19,8 @@ import {
   ribbonWidthM,
   ribbonWidthScale,
   roofColor,
+  streetColor,
+  visibleMassRadiusM,
   wallBands,
 } from './cityStyle';
 import { sampleSeatingTerrain } from './drawnElevation';
@@ -59,6 +62,11 @@ interface Slice {
   color: [number, number, number, number];
 }
 
+interface FarMass {
+  ring: [number, number, number][];
+  height: number;
+}
+
 interface Roof {
   ring: [number, number, number][];
   color: [number, number, number, number];
@@ -74,6 +82,9 @@ let nightT = 0;
 let timer = 0;
 let fillOpacity: unknown;
 let massStamp = '';
+let farJob = 0;
+let farCache: { key: string; rows: FarMass[] } | null = null;
+let stockHidden: boolean | null = null;
 let corridorRev = -1;
 let reloadBudget = 0;
 let reloadKey = '';
@@ -100,7 +111,8 @@ function rememberStock(map: MapLibreMap, id: string): void {
 }
 
 function suppressStock(map: MapLibreMap, zoom: number): void {
-  for (const id of STOCK_ROADS) {
+  const streetIds = new Set([...STOCK_ROADS, ...stockStreetIds(map)]);
+  for (const id of streetIds) {
     rememberStock(map, id);
     if (!map.getLayer(id)) continue;
     try { map.setLayoutProperty(id, 'visibility', zoom >= STREET_MIN_ZOOM ? 'none' : stockVisibility.get(id) ?? 'visible'); }
@@ -133,7 +145,31 @@ function meshExaggeration(map: MapLibreMap): number {
 }
 
 function roadRadius(zoom: number): number {
-  return Math.min(1600, Math.max(280, 7000 / 2 ** (zoom - 14)));
+  return Math.min(8000, Math.max(500, 12000 / 2 ** (zoom - 13)));
+}
+
+function stockStreetIds(map: MapLibreMap): string[] {
+  const ids: string[] = [];
+  for (const layer of map.getStyle()?.layers ?? []) {
+    if (layer.type !== 'line') continue;
+    const sourceLayer = (layer as { 'source-layer'?: string })['source-layer'];
+    if (sourceLayer === 'transportation' && !layer.id.startsWith('tpl-')) ids.push(layer.id);
+  }
+  return ids;
+}
+
+function legibleRoadNames(map: MapLibreMap): void {
+  for (const layer of map.getStyle()?.layers ?? []) {
+    if (layer.type !== 'symbol') continue;
+    const sourceLayer = (layer as { 'source-layer'?: string })['source-layer'];
+    if (sourceLayer !== 'transportation_name') continue;
+    try {
+      map.setLayoutProperty(layer.id, 'text-size', ['interpolate', ['linear'], ['zoom'], 12, 11, 15, 13, 18, 13]);
+      map.setPaintProperty(layer.id, 'text-color', '#e7edf4');
+      map.setPaintProperty(layer.id, 'text-halo-color', '#0b1016');
+      map.setPaintProperty(layer.id, 'text-halo-width', 1.4);
+    } catch { /* name layer is optional */ }
+  }
 }
 
 function hexRgba(hex: string): [number, number, number, number] {
@@ -145,6 +181,13 @@ interface RoadStroke {
   path: [number, number, number][];
   width: number;
   color: [number, number, number, number];
+  floor: number;
+}
+
+function roadFloorPx(cls: string): number {
+  if (cls === 'motorway' || cls === 'trunk') return 3.6;
+  if (cls === 'primary' || cls === 'secondary') return 2.6;
+  return 1.9;
 }
 
 interface RoadGeometry {
@@ -175,10 +218,9 @@ function buildRoads(map: MapLibreMap, night: number, exaggeration: number, camLn
     return drawn / ex;
   };
   const edgeColorHex = hexRgba(asphaltEdgeColor(night));
-  const fillColor = hexRgba(asphaltColor(night));
   const walkColor = hexRgba(concreteColor(night));
   const seen = new Set<string>();
-  const ranked: { dist: number; cls: string; line: [number, number][] }[] = [];
+  const ranked: { dist: number; cls: string; line: [number, number][]; bridge: boolean }[] = [];
   let attempted = 0;
   let missed = 0;
   for (const feature of query(map, 'transportation', ['match', ['get', 'class'], ROAD_CLASSES, true, false])) {
@@ -197,11 +239,14 @@ function buildRoads(map: MapLibreMap, night: number, exaggeration: number, camLn
       const key = `${cls}:${line[0][0].toFixed(5)}:${line[0][1].toFixed(5)}:${end[0].toFixed(5)}:${end[1].toFixed(5)}:${line.length}`;
       if (seen.has(key)) continue;
       seen.add(key);
-      ranked.push({ dist, cls, line });
+      const brunnel = String(feature.properties?.brunnel ?? '');
+      const bridgeTag = feature.properties?.bridge;
+      const bridge = brunnel === 'bridge' || bridgeTag === 'yes' || bridgeTag === 1 || bridgeTag === true;
+      ranked.push({ dist, cls, line, bridge });
     }
   }
   ranked.sort((a, b) => a.dist - b.dist);
-  for (const item of ranked.slice(0, 240)) {
+  for (const item of ranked.slice(0, 360)) {
     const width = ribbonWidthM(item.cls, zoom, ex);
     if (width == null) continue;
     attempted += 1;
@@ -210,7 +255,11 @@ function buildRoads(map: MapLibreMap, night: number, exaggeration: number, camLn
       missed += 1;
       continue;
     }
-    pushRoad(out, profile, width, item.cls, zoom, ex, edgeColorHex, fillColor, walkColor);
+    const deck = item.bridge ? profile.map((sample, index, all) => {
+      const hold = Math.max(all[0].z, all[all.length - 1].z);
+      return { ...sample, z: hold };
+    }) : profile;
+    pushRoad(out, deck, width, item.cls, zoom, ex, edgeColorHex, hexRgba(streetColor(item.cls, night)), walkColor, item.bridge);
   }
   out.missedDem = attempted > 0 && out.fills.length === 0 && missed > 0;
   return out;
@@ -228,23 +277,23 @@ function pushRoad(
   cls: string,
   zoom: number,
   exaggeration: number,
-  edgeColorHex: [number, number, number, number],
+  _edgeColorHex: [number, number, number, number],
   fillColor: [number, number, number, number],
   walkColor: [number, number, number, number],
+  bridge = false,
 ): void {
   const path = roadPath(profile, exaggeration);
   const half = width / 2;
-  out.edges.push({ path, width: width + 1.4, color: edgeColorHex });
-  out.fills.push({ path, width, color: fillColor });
+  out.fills.push({ path, width, color: fillColor, floor: roadFloorPx(cls) });
   const sidewalk = zoom >= SIDEWALK_MIN_ZOOM && wantsSidewalk(cls);
   if (sidewalk) {
     const shift = curbOffsetMeters(width);
     for (const side of [shift, -shift]) {
-      out.walks.push({ path: roadPath(offsetProfile(profile, side), exaggeration), width: SIDEWALK_WIDTH_M, color: walkColor });
+      out.walks.push({ path: roadPath(offsetProfile(profile, side), exaggeration), width: SIDEWALK_WIDTH_M, color: walkColor, floor: 1.2 });
     }
   }
   const bed = half + (sidewalk ? SIDEWALK_WIDTH_M + 1 : 0);
-  out.corridors.push({
+  if (!bridge) out.corridors.push({
     id: `${cls}:${profile[0].lng.toFixed(5)}:${profile[0].lat.toFixed(5)}:${profile[profile.length - 1].lng.toFixed(5)}:${profile.length}`,
     samples: profile.map((s) => ({ lng: s.lng, lat: s.lat, z: s.z })),
     halfWidthM: bed,
@@ -256,27 +305,23 @@ function roadLayers(roads: RoadGeometry, lat: number): PathLayer<RoadStroke>[] {
   const common = {
     widthUnits: 'meters' as const,
     widthScale: ribbonWidthScale(lat),
-    widthMinPixels: 0,
     capRounded: true,
     jointRounded: true,
     pickable: false,
   };
   const layers: PathLayer<RoadStroke>[] = [];
-  if (roads.edges.length) {
-    layers.push(new PathLayer<RoadStroke>({
-      ...common,
-      id: 'tpl-road-edge',
-      data: roads.edges,
-      getPath: (row) => row.path,
-      getColor: (row) => row.color,
-      getWidth: (row) => row.width,
-    }));
+  const byFloor = new Map<number, RoadStroke[]>();
+  for (const row of roads.fills) {
+    const bucket = byFloor.get(row.floor) ?? [];
+    bucket.push(row);
+    byFloor.set(row.floor, bucket);
   }
-  if (roads.fills.length) {
+  for (const [floor, data] of byFloor) {
     layers.push(new PathLayer<RoadStroke>({
       ...common,
-      id: 'tpl-road-fill',
-      data: roads.fills,
+      id: `tpl-road-fill-${floor}`,
+      data,
+      widthMinPixels: floor,
       getPath: (row) => row.path,
       getColor: (row) => row.color,
       getWidth: (row) => row.width,
@@ -287,6 +332,7 @@ function roadLayers(roads: RoadGeometry, lat: number): PathLayer<RoadStroke>[] {
       ...common,
       id: 'tpl-road-walk',
       data: roads.walks,
+      widthMinPixels: 1.2,
       getPath: (row) => row.path,
       getColor: (row) => row.color,
       getWidth: (row) => row.width,
@@ -395,27 +441,19 @@ function centroid(ring: [number, number][]): [number, number] {
   return [x / n, y / n];
 }
 
-function massRadius(zoom: number): number {
-  return Math.min(2200, Math.max(180, 14000 / 2 ** (zoom - 14)));
+/** Full walls and outlines stay inside this disk. Past it, masses are one flat extrusion. */
+function detailRadius(zoom: number): number {
+  return Math.min(1600, Math.max(280, 9000 / 2 ** (zoom - 14)));
 }
 
-/** Modeled plants already have their own meshes. Skip the generic mass on top of them. */
-function coveredByPlant(map: MapLibreMap, lng: number, lat: number): boolean {
-  let features: SrcFeature[] = [];
+function plantCover(map: MapLibreMap): (lng: number, lat: number) => boolean {
+  const rings: LngLat[][] = [];
   try {
-    features = map.querySourceFeatures('tpl-grid3d-plant-foot') as SrcFeature[];
-  } catch {
-    return false;
-  }
-  for (const feature of features) {
-    for (const ring of asRings(feature.geometry)) {
-      if (pointInRing(lng, lat, ring as LngLat[])) return true;
-      for (const p of ring) {
-        if (meters(lng, lat, p[0], p[1]) < 55) return true;
-      }
+    for (const feature of map.querySourceFeatures('tpl-grid3d-plant-foot') as SrcFeature[]) {
+      for (const ring of asRings(feature.geometry)) rings.push(ring as LngLat[]);
     }
-  }
-  return false;
+  } catch { /* plants are optional */ }
+  return (lng, lat) => rings.some((ring) => pointInRing(lng, lat, ring));
 }
 
 function heightOf(props: Record<string, unknown> | null | undefined): { lift: number; height: number } {
@@ -437,6 +475,8 @@ function publishMasses(map: MapLibreMap, night: number): void {
   const ex = meshExaggeration(map);
   const viewKey = `${center.lng.toFixed(3)}|${center.lat.toFixed(3)}|${zoom.toFixed(1)}|${night.toFixed(2)}|${ex.toFixed(2)}|${buildingsOn ? 1 : 0}`;
   if (viewKey === massStamp) return;
+  massStamp = viewKey;
+  const cityStarted = performance.now();
   const roads = zoom >= STREET_MIN_ZOOM ? buildRoads(map, night, ex, center.lng, center.lat) : emptyRoads();
   if (zoom < STREET_MIN_ZOOM) {
     syncCorridors(map, zoom, [], center.lng, center.lat);
@@ -461,7 +501,15 @@ function publishMasses(map: MapLibreMap, night: number): void {
     setCityDeckLayers(layers);
     return;
   }
-  const radius = massRadius(zoom);
+  const canvas = map.getCanvas();
+  const viewRadius = visibleMassRadiusM(
+    zoom,
+    map.getPitch(),
+    center.lat,
+    canvas?.clientWidth || 1280,
+    canvas?.clientHeight || 800,
+  );
+  const nearRadius = Math.min(detailRadius(zoom), viewRadius);
   const terrain = (lng: number, lat: number) => sampleSeatingTerrain(map, lng, lat);
   const roadPts: [number, number][] = [];
   for (const feature of query(map, 'transportation', ['match', ['get', 'class'], ['motorway', 'trunk', 'primary', 'secondary', 'tertiary', 'residential', 'living_street', 'minor', 'service'], true, false])) {
@@ -499,22 +547,33 @@ function publishMasses(map: MapLibreMap, night: number): void {
     return 1 - t * t;
   };
 
+  const NEAR_CAP = 320;
+  const FAR_CAP = 5000;
+  const coversPlant = plantCover(map);
+  const seen = new Set<string>();
   const candidates: { ring: LngLat[]; center: [number, number]; dist: number; props: Record<string, unknown> | null | undefined }[] = [];
   for (const feature of query(map, 'building')) {
     for (const ring of asRings(feature.geometry)) {
       const c = centroid(ring);
       const dist = meters(center.lng, center.lat, c[0], c[1]);
-      if (dist > radius) continue;
-      if (coveredByPlant(map, c[0], c[1])) continue;
+      if (dist > viewRadius) continue;
+      const key = `${c[0].toFixed(5)}:${c[1].toFixed(5)}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      if (coversPlant(c[0], c[1])) continue;
       candidates.push({ ring: ring as LngLat[], center: c, dist, props: feature.properties });
     }
   }
   candidates.sort((a, b) => a.dist - b.dist);
+  const near = candidates.filter((item) => item.dist <= nearRadius).slice(0, NEAR_CAP);
+  const nearKeys = new Set(near.map((item) => `${item.center[0].toFixed(5)}:${item.center[1].toFixed(5)}`));
+  const farItems = candidates.filter((item) => !nearKeys.has(`${item.center[0].toFixed(5)}:${item.center[1].toFixed(5)}`)).slice(0, FAR_CAP);
   const slices: Slice[] = [];
   const roofs: Roof[] = [];
   const edges: Edge[] = [];
   const edge = edgeColor(night);
-  for (const item of candidates.slice(0, 650)) {
+  const farColor = wallBands(8, night, 0).at(-1)?.color ?? roofColor(night);
+  for (const item of near) {
     const graded = seatFootprint(item.ring, terrain);
     const point = graded ? graded.padElev : seatOnTerrain(item.center[0], item.center[1], terrain);
     if (point == null) continue;
@@ -545,56 +604,123 @@ function publishMasses(map: MapLibreMap, night: number): void {
     }
     edges.push(roofRing);
   }
-  hideFlatFootprints(map, slices.length > 0);
-  const bare = roads.fills.length === 0 && slices.length === 0;
-  if (bare && emptyTries < 8) {
-    emptyTries += 1;
-    massStamp = '';
-  } else {
-    if (!bare) emptyTries = 0;
-    massStamp = viewKey;
+  const farKey = `${center.lng.toFixed(2)}|${center.lat.toFixed(2)}|${Math.round(zoom)}|${ex.toFixed(2)}|${night.toFixed(1)}`;
+  const emit = (rows: FarMass[]) => {
+    hideFlatFootprints(map, slices.length + rows.length > 0);
+    setCityDeckLayers([
+      ...roadLayers(roads, center.lat),
+      new PolygonLayer<FarMass>({
+        id: 'tpl-building-far',
+        data: rows,
+        extruded: true,
+        filled: true,
+        stroked: false,
+        wireframe: false,
+        pickable: false,
+        material: false,
+        getPolygon: (row) => row.ring,
+        getElevation: (row) => row.height,
+        getFillColor: farColor,
+      }),
+      new PolygonLayer<Slice>({
+        id: 'tpl-building-mass',
+        data: slices,
+        extruded: true,
+        filled: true,
+        stroked: false,
+        wireframe: false,
+        pickable: false,
+        material: buildingMaterial(night),
+        getPolygon: (row) => row.ring,
+        getElevation: (row) => row.height,
+        getFillColor: (row) => row.color,
+      }),
+      new PolygonLayer<Roof>({
+        id: 'tpl-building-roof',
+        data: roofs,
+        extruded: false,
+        filled: true,
+        stroked: true,
+        pickable: false,
+        ...(night >= 0.35 ? { material: buildingMaterial(night) } : {}),
+        getPolygon: (row) => row.ring,
+        getFillColor: (row) => row.color,
+        getLineColor: (row) => row.edge,
+        getLineWidth: 1.25,
+        lineWidthUnits: 'pixels',
+        lineWidthMinPixels: 1,
+      }),
+      new PathLayer<Edge>({
+        id: 'tpl-building-edge',
+        data: edges,
+        pickable: false,
+        getPath: (row) => row,
+        getColor: edge,
+        getWidth: 1.15,
+        widthUnits: 'pixels',
+        widthMinPixels: 1,
+      }),
+    ]);
+  };
+  const cachedFar = farCache?.key === farKey ? farCache.rows : null;
+  if (cachedFar) {
+    emit(cachedFar);
+    const bare = roads.fills.length === 0 && slices.length === 0 && cachedFar.length === 0;
+    if (bare && emptyTries < 8) {
+      emptyTries += 1;
+      massStamp = '';
+    } else {
+      if (!bare) emptyTries = 0;
+      massStamp = viewKey;
+    }
+    perfMark('city-scene', performance.now() - cityStarted, `near=${near.length} far=${cachedFar.length} cached`);
+    return;
   }
-  setCityDeckLayers([
-    ...roadLayers(roads, center.lat),
-    new PolygonLayer<Slice>({
-      id: 'tpl-building-mass',
-      data: slices,
-      extruded: true,
-      filled: true,
-      stroked: false,
-      wireframe: false,
-      pickable: false,
-      material: buildingMaterial(night),
-      getPolygon: (row) => row.ring,
-      getElevation: (row) => row.height,
-      getFillColor: (row) => row.color,
-    }),
-    new PolygonLayer<Roof>({
-      id: 'tpl-building-roof',
-      data: roofs,
-      extruded: false,
-      filled: true,
-      stroked: true,
-      pickable: false,
-      ...(night >= 0.35 ? { material: buildingMaterial(night) } : {}),
-      getPolygon: (row) => row.ring,
-      getFillColor: (row) => row.color,
-      getLineColor: (row) => row.edge,
-      getLineWidth: 1.25,
-      lineWidthUnits: 'pixels',
-      lineWidthMinPixels: 1,
-    }),
-    new PathLayer<Edge>({
-      id: 'tpl-building-edge',
-      data: edges,
-      pickable: false,
-      getPath: (row) => row,
-      getColor: edge,
-      getWidth: 1.15,
-      widthUnits: 'pixels',
-      widthMinPixels: 1,
-    }),
-  ]);
+  emit([]);
+  const rows: FarMass[] = [];
+  const job = ++farJob;
+  let index = 0;
+  const step = () => {
+    if (job !== farJob) return;
+    if (isCameraMoving()) {
+      if (massStamp === viewKey) massStamp = '';
+      return;
+    }
+    const end = Math.min(farItems.length, index + 600);
+    for (; index < end; index++) {
+      const item = farItems[index];
+      const point = seatOnTerrain(item.center[0], item.center[1], terrain);
+      if (point == null) continue;
+      const { lift, height } = heightOf(item.props);
+      const open = item.ring.length > 1 && item.ring[0][0] === item.ring[item.ring.length - 1][0] && item.ring[0][1] === item.ring[item.ring.length - 1][1]
+        ? item.ring.slice(0, -1)
+        : item.ring;
+      const stride = open.length > 10 ? Math.ceil(open.length / 10) : 1;
+      const verts = stride === 1 ? open : open.filter((_, at) => at % stride === 0);
+      if (verts.length < 3) continue;
+      rows.push({
+        ring: verts.map(([lng, lat]) => [lng, lat, point + lift]),
+        height,
+      });
+    }
+    emit(rows);
+    if (index < farItems.length) {
+      window.setTimeout(step, 0);
+      return;
+    }
+    farCache = { key: farKey, rows: rows.slice() };
+    const bare = roads.fills.length === 0 && slices.length === 0 && rows.length === 0;
+    if (bare && emptyTries < 8) {
+      emptyTries += 1;
+      massStamp = '';
+    } else {
+      if (!bare) emptyTries = 0;
+      massStamp = viewKey;
+    }
+    perfMark('city-scene', performance.now() - cityStarted, `near=${near.length} far=${rows.length}`);
+  };
+  if (farItems.length) window.setTimeout(step, 0);
+  else step();
 }
 
 function refresh(map: MapLibreMap): void {
@@ -602,16 +728,20 @@ function refresh(map: MapLibreMap): void {
   try {
     dropPixelStreets(map);
     suppressStock(map, map.getZoom());
+    legibleRoadNames(map);
     publishMasses(map, nightT);
   } catch (err) {
+    massStamp = '';
     console.warn('[city] scene update failed', err);
   }
 }
 
 function schedule(map: MapLibreMap, delay: number): void {
+  if (isCameraMoving()) return;
   if (timer) window.clearTimeout(timer);
   timer = window.setTimeout(() => {
     timer = 0;
+    if (isCameraMoving()) return;
     refresh(map);
   }, delay);
 }
@@ -621,9 +751,22 @@ function hook(map: MapLibreMap): void {
   if (host.__tplCityHooked) return;
   host.__tplCityHooked = true;
   const later = () => { if (sceneOn) schedule(map, 160); };
-  map.on('moveend', later);
+  map.on('movestart', () => {
+    setCameraMoving(true);
+    try { restoreStock(map); } catch { /* stock roads stay as they are */ }
+  });
+  map.on('moveend', () => {
+    setCameraMoving(false);
+    if (sceneOn) schedule(map, 80);
+  });
   map.on('idle', later);
-  map.on('zoom', () => { if (sceneOn) suppressStock(map, map.getZoom()); });
+  map.on('zoom', () => {
+    if (!sceneOn) return;
+    const hide = map.getZoom() >= STREET_MIN_ZOOM;
+    if (hide === stockHidden) return;
+    stockHidden = hide;
+    suppressStock(map, map.getZoom());
+  });
   map.on('sourcedata', (event) => {
     if (!sceneOn) return;
     const update = event as { sourceId?: string; sourceDataType?: string };
