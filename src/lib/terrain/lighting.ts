@@ -1,6 +1,7 @@
 import { AmbientLight, LightingEffect, _SunLight } from '@deck.gl/core';
 import type { Map, SkySpecification } from 'maplibre-gl';
 import { isCameraMoving, setCameraMoving } from '../map/cameraMotion';
+import { perfMark } from '../map/perf';
 import { setHillshadeSun } from './hillshade';
 import { syncCityScene } from './cityScene';
 import { clearNightLayers, syncNightLayers } from './night';
@@ -106,6 +107,7 @@ export function sceneEffects(map: Map): LightingEffect[] {
 
 /** Sky, fog, hillshade direction, and the night drape for the current camera. */
 export function applySceneLighting(map: Map): void {
+  const started = performance.now();
   const { pose } = cameraSun(map);
   try {
     map.setSky(skyFor(pose.altitudeDeg, map.getPitch()));
@@ -127,6 +129,7 @@ export function applySceneLighting(map: Map): void {
       console.warn('[lighting] city scene', err);
     }
   }
+  perfMark('lighting', performance.now() - started);
 }
 
 /** Keep the scene matched to the camera and the lighting controls. */
@@ -162,7 +165,10 @@ export function attachSceneLighting(map: Map): () => void {
   const onEnd = () => {
     setCameraMoving(false);
     key = '';
-    apply();
+    const run = () => { if (!isCameraMoving()) apply(); };
+    const idle = window.requestIdleCallback;
+    if (idle) idle(() => run(), { timeout: 320 });
+    else window.setTimeout(run, 48);
   };
   apply();
   map.on('movestart', onStart);

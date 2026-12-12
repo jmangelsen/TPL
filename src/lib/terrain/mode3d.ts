@@ -207,6 +207,11 @@ export function syncDrapedSheets(map: Map, on: boolean): void {
   if (map.getLayer('water-stress-outline')) {
     try { map.setPaintProperty('water-stress-outline', 'line-opacity', on ? 0.75 : 0.4); } catch { /* optional */ }
   }
+  // County and state lines drape as a long pale stroke across the plains.
+  for (const layer of map.getStyle()?.layers ?? []) {
+    if (layer.type !== 'line' || !layer.id.startsWith('boundary')) continue;
+    try { map.setLayoutProperty(layer.id, 'visibility', on ? 'none' : 'visible'); } catch { /* optional */ }
+  }
 }
 
 const BUILDING_LAYER = 'tpl-buildings-3d';
