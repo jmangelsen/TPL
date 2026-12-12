@@ -307,9 +307,9 @@ const WARM_WHITE: [number, number, number] = [255, 236, 210];
 
 /** Mid zoom stays dim. The lamps are not removed. */
 export function midZoomDim(zoom: number): number {
-  if (zoom >= 14) return 1;
-  if (zoom <= 11) return 0.4;
-  return 0.4 + ((zoom - 11) / 3) * 0.6;
+  if (zoom >= 15) return 1;
+  if (zoom <= 11) return 0.16;
+  return 0.16 + ((zoom - 11) / 4) * 0.84;
 }
 
 /** Tiny warm core plus a wide soft pool. Town light stays below the line color. */
@@ -322,9 +322,9 @@ export function styleLamp(
   const jitter = 0.9 + hash01(lng * 8.1, lat * 3.7) * 0.2;
   const roleGain = role === 'residential' ? 0.62 : role === 'downtown' || role === 'industrial' ? 0.9 : 0.75;
   const g = Math.max(0.2, Math.min(1, gain * jitter * roleGain));
-  const coreA = Math.round(Math.min(150, 88 * g));
-  const haloA = Math.round(Math.min(56, 36 * g));
-  const haloPx = (role === 'downtown' || role === 'industrial' ? 9 : role === 'arterial' ? 7.5 : 6) * jitter;
+  const coreA = Math.round(Math.min(120, 70 * g));
+  const haloA = Math.round(Math.min(22, 16 * g));
+  const haloPx = (role === 'downtown' || role === 'industrial' ? 4.4 : role === 'arterial' ? 3.8 : 3.2) * jitter;
   return {
     core: [WARM_WHITE[0], WARM_WHITE[1], WARM_WHITE[2], coreA],
     halo: [255, 214, 176, haloA],
@@ -404,13 +404,13 @@ export function siteLight(
   const minZoom = kind === 'building' || kind === 'commercial' ? 12 : 10;
   if (zoom < minZoom) return null;
   const gain = Math.max(kind === 'building' ? 0 : 0.85, lampGain(unit, zoom));
-  return {
+  return fadeLamp({
     lng,
     lat,
     ...styleLamp(lng, lat, role, gain),
     priority,
     minZoom,
-  };
+  }, midZoomDim(zoom));
 }
 
 /** Keep the highest-priority lights when a tile is full. */
