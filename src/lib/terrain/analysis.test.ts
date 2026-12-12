@@ -212,16 +212,14 @@ function near(actual: number, expected: number, tol: number, msg: string): void 
   assert(darkArterial > 2 && darkArterial < 20, 'a dark highway keeps only a thin string of lamps');
   const arterialLook = styleLamp(-104.99, 39.74, 'arterial', 1);
   const residentialLook = styleLamp(-104.99, 39.74, 'residential', 1);
-  assert(arterialLook.haloPx > arterialLook.corePx, 'each lamp has a halo larger than its core');
+  assert(arterialLook.haloPx > arterialLook.corePx * 4, 'each lamp is a soft pool, not a hard dot');
   assert(arterialLook.core[3] > residentialLook.core[3], 'residential lamps are dimmer than arterials');
-  let ledArterial = 0;
-  let ledResidential = 0;
+  assert(arterialLook.core[0] > 220 && arterialLook.core[2] > 160 && arterialLook.core[2] < arterialLook.core[0], 'lamps are pale warm white, not line orange');
   for (let i = 0; i < 60; i++) {
     const lng = -105 + i * 0.004;
-    if (styleLamp(lng, 39.74, 'arterial', 1).core[2] > 140) ledArterial += 1;
-    if (styleLamp(lng, 39.74, 'residential', 1).core[2] > 140) ledResidential += 1;
+    const look = styleLamp(lng, 39.74, i % 2 ? 'arterial' : 'residential', 1);
+    assert(look.core[2] > 160, 'no lamp falls back to sodium orange');
   }
-  assert(ledArterial > ledResidential, 'arterials mix in more 4000K lamps than residential streets');
   const same = pointsAlongLine(line, 65);
   const again = pointsAlongLine(line, 65);
   assert(same.length === again.length && same[0][0] === again[0][0], 'lamp positions do not reshuffle');
