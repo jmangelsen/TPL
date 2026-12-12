@@ -802,7 +802,7 @@ const txColorExpr = (): ExpressionSpecification => [
               ['coalesce', ['get', 'name'], ['get', 'Plant_Name'], '']
             ],
             'text-font': ['Noto Sans Regular'],
-            'text-size': ['interpolate', ['linear'], ['zoom'], 8, 10, 11, 13],
+            'text-size': ['interpolate', ['linear'], ['zoom'], 9, 11, 12, 12, 16, 12],
             'text-variable-anchor': ['top', 'bottom', 'left', 'right'],
             'text-radial-offset': 0.85,
             'text-justify': 'auto',
@@ -1014,7 +1014,7 @@ const txColorExpr = (): ExpressionSpecification => [
           ],
           layout: {
             'symbol-placement': 'line',       // Labels follow the line path
-            'symbol-spacing': 250,             // Repeat every 250px along long lines
+            'symbol-spacing': 1400,
             'text-field': [
               'concat',
               // Format as "345 kV" — strip decimals for whole-number voltages
@@ -1024,9 +1024,9 @@ const txColorExpr = (): ExpressionSpecification => [
             'text-font': ['Noto Sans Regular'],  // OpenFreeMap glyphs (Open Sans 404s there)
             'text-size': [
               'interpolate', ['linear'], ['zoom'],
-              8, 9,
-              10, 11,
-              13, 13
+              9, 11,
+              12, 12,
+              16, 12
             ],
             'text-rotation-alignment': 'map',  // Rotate with line (not screen)
             'text-pitch-alignment': 'viewport',
