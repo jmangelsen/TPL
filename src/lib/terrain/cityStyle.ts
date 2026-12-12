@@ -8,7 +8,8 @@ export const BUILDING_FACADE_TEXTURE = false;
 
 export const STREET_MIN_ZOOM = 14;
 export const SIDEWALK_MIN_ZOOM = 16;
-export const MASS_MIN_ZOOM = 14;
+/** City-scale oblique views (about z13) still need masses, not only a downtown disk. */
+export const MASS_MIN_ZOOM = 13;
 export const SIDEWALK_WIDTH_M = 2;
 
 const DAY_WALL: [number, number, number, number] = [212, 206, 196, 255];
@@ -89,6 +90,26 @@ export function curbOffsetMeters(widthM: number): number {
 
 export function metersPerPixel(lat: number, zoom: number): number {
   return (156543.03392 * Math.cos((lat * Math.PI) / 180)) / 2 ** zoom;
+}
+
+/**
+ * Ground distance from the screen center to the far corner of a pitched view.
+ * This is the benchmark for which buildings belong in frame. It grows with
+ * pitch and shrinks with zoom. It is not a fixed downtown radius.
+ */
+export function visibleMassRadiusM(
+  zoom: number,
+  pitchDeg: number,
+  lat: number,
+  widthPx = 1280,
+  heightPx = 800,
+): number {
+  const mpp = metersPerPixel(lat, zoom);
+  if (!Number.isFinite(mpp) || mpp <= 0) return 2200;
+  const pitch = Math.min(78, Math.max(0, pitchDeg)) * Math.PI / 180;
+  const stretch = 1 / Math.max(0.22, Math.cos(pitch));
+  const diag = Math.hypot(Math.max(320, widthPx) / 2, Math.max(240, heightPx) / 2) * mpp * stretch;
+  return Math.min(14000, Math.max(700, diag));
 }
 
 /** Nadir screen pixels of a meter width. Not a line width, and not a minimum. */

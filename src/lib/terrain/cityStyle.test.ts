@@ -10,6 +10,7 @@ import {
   ribbonWidthM,
   ribbonWidthScale,
   roadWidthMeters,
+  visibleMassRadiusM,
   roofColor,
   wallBands,
   wallTopColor,
@@ -89,6 +90,12 @@ function near(actual: number, expected: number, tol: number, msg: string): void 
   assert(!dayMat.unlit && dayMat.ambient === 0.64, 'day masses keep the sun material');
   assert(nightMat.unlit === true, 'night masses are unlit so the slate is not crushed');
   assert(asphaltColor(1) !== asphaltColor(0), 'night asphalt is the day street, darkened');
+
+  const nadir = visibleMassRadiusM(14, 0, 40.17, 1280, 800);
+  const oblique = visibleMassRadiusM(13.4, 68, 40.17, 1280, 800);
+  assert(oblique > nadir, 'a pitched city view reaches farther than the same zoom looking down');
+  assert(oblique > 6000, 'Longmont at z13.4 and 68° is more than a downtown disk');
+  assert(visibleMassRadiusM(16, 60, 40.17, 1280, 800) < oblique, 'zooming in shrinks the ground the frame covers');
 }
 
 function lum(rgb: number[]): number {

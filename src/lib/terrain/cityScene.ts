@@ -18,6 +18,7 @@ import {
   ribbonWidthM,
   ribbonWidthScale,
   roofColor,
+  visibleMassRadiusM,
   wallBands,
 } from './cityStyle';
 import { sampleSeatingTerrain } from './drawnElevation';
@@ -57,6 +58,11 @@ interface Slice {
   ring: [number, number, number][];
   height: number;
   color: [number, number, number, number];
+}
+
+interface FarMass {
+  ring: [number, number, number][];
+  height: number;
 }
 
 interface Roof {
@@ -395,27 +401,19 @@ function centroid(ring: [number, number][]): [number, number] {
   return [x / n, y / n];
 }
 
-function massRadius(zoom: number): number {
-  return Math.min(2200, Math.max(180, 14000 / 2 ** (zoom - 14)));
+/** Full walls and outlines stay inside this disk. Past it, masses are one flat extrusion. */
+function detailRadius(zoom: number): number {
+  return Math.min(1600, Math.max(280, 9000 / 2 ** (zoom - 14)));
 }
 
-/** Modeled plants already have their own meshes. Skip the generic mass on top of them. */
-function coveredByPlant(map: MapLibreMap, lng: number, lat: number): boolean {
-  let features: SrcFeature[] = [];
+function plantCover(map: MapLibreMap): (lng: number, lat: number) => boolean {
+  const rings: LngLat[][] = [];
   try {
-    features = map.querySourceFeatures('tpl-grid3d-plant-foot') as SrcFeature[];
-  } catch {
-    return false;
-  }
-  for (const feature of features) {
-    for (const ring of asRings(feature.geometry)) {
-      if (pointInRing(lng, lat, ring as LngLat[])) return true;
-      for (const p of ring) {
-        if (meters(lng, lat, p[0], p[1]) < 55) return true;
-      }
+    for (const feature of map.querySourceFeatures('tpl-grid3d-plant-foot') as SrcFeature[]) {
+      for (const ring of asRings(feature.geometry)) rings.push(ring as LngLat[]);
     }
-  }
-  return false;
+  } catch { /* plants are optional */ }
+  return (lng, lat) => rings.some((ring) => pointInRing(lng, lat, ring));
 }
 
 function heightOf(props: Record<string, unknown> | null | undefined): { lift: number; height: number } {
@@ -461,7 +459,15 @@ function publishMasses(map: MapLibreMap, night: number): void {
     setCityDeckLayers(layers);
     return;
   }
-  const radius = massRadius(zoom);
+  const canvas = map.getCanvas();
+  const viewRadius = visibleMassRadiusM(
+    zoom,
+    map.getPitch(),
+    center.lat,
+    canvas?.clientWidth || 1280,
+    canvas?.clientHeight || 800,
+  );
+  const nearRadius = Math.min(detailRadius(zoom), viewRadius);
   const terrain = (lng: number, lat: number) => sampleSeatingTerrain(map, lng, lat);
   const roadPts: [number, number][] = [];
   for (const feature of query(map, 'transportation', ['match', ['get', 'class'], ['motorway', 'trunk', 'primary', 'secondary', 'tertiary', 'residential', 'living_street', 'minor', 'service'], true, false])) {
@@ -499,22 +505,34 @@ function publishMasses(map: MapLibreMap, night: number): void {
     return 1 - t * t;
   };
 
+  const NEAR_CAP = 320;
+  const FAR_CAP = 5000;
+  const coversPlant = plantCover(map);
+  const seen = new Set<string>();
   const candidates: { ring: LngLat[]; center: [number, number]; dist: number; props: Record<string, unknown> | null | undefined }[] = [];
   for (const feature of query(map, 'building')) {
     for (const ring of asRings(feature.geometry)) {
       const c = centroid(ring);
       const dist = meters(center.lng, center.lat, c[0], c[1]);
-      if (dist > radius) continue;
-      if (coveredByPlant(map, c[0], c[1])) continue;
+      if (dist > viewRadius) continue;
+      const key = `${c[0].toFixed(5)}:${c[1].toFixed(5)}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      if (coversPlant(c[0], c[1])) continue;
       candidates.push({ ring: ring as LngLat[], center: c, dist, props: feature.properties });
     }
   }
   candidates.sort((a, b) => a.dist - b.dist);
+  const near = candidates.filter((item) => item.dist <= nearRadius).slice(0, NEAR_CAP);
+  const nearKeys = new Set(near.map((item) => `${item.center[0].toFixed(5)}:${item.center[1].toFixed(5)}`));
+  const farItems = candidates.filter((item) => !nearKeys.has(`${item.center[0].toFixed(5)}:${item.center[1].toFixed(5)}`)).slice(0, FAR_CAP);
   const slices: Slice[] = [];
   const roofs: Roof[] = [];
   const edges: Edge[] = [];
+  const far: FarMass[] = [];
   const edge = edgeColor(night);
-  for (const item of candidates.slice(0, 650)) {
+  const farColor = wallBands(8, night, 0).at(-1)?.color ?? roofColor(night);
+  for (const item of near) {
     const graded = seatFootprint(item.ring, terrain);
     const point = graded ? graded.padElev : seatOnTerrain(item.center[0], item.center[1], terrain);
     if (point == null) continue;
@@ -545,8 +563,23 @@ function publishMasses(map: MapLibreMap, night: number): void {
     }
     edges.push(roofRing);
   }
-  hideFlatFootprints(map, slices.length > 0);
-  const bare = roads.fills.length === 0 && slices.length === 0;
+  for (const item of farItems) {
+    const point = seatOnTerrain(item.center[0], item.center[1], terrain);
+    if (point == null) continue;
+    const { lift, height } = heightOf(item.props);
+    const open = item.ring.length > 1 && item.ring[0][0] === item.ring[item.ring.length - 1][0] && item.ring[0][1] === item.ring[item.ring.length - 1][1]
+      ? item.ring.slice(0, -1)
+      : item.ring;
+    const step = open.length > 10 ? Math.ceil(open.length / 10) : 1;
+    const verts = step === 1 ? open : open.filter((_, index) => index % step === 0);
+    if (verts.length < 3) continue;
+    far.push({
+      ring: verts.map(([lng, lat]) => [lng, lat, point + lift]),
+      height,
+    });
+  }
+  hideFlatFootprints(map, slices.length + far.length > 0);
+  const bare = roads.fills.length === 0 && slices.length === 0 && far.length === 0;
   if (bare && emptyTries < 8) {
     emptyTries += 1;
     massStamp = '';
@@ -556,6 +589,19 @@ function publishMasses(map: MapLibreMap, night: number): void {
   }
   setCityDeckLayers([
     ...roadLayers(roads, center.lat),
+    new PolygonLayer<FarMass>({
+      id: 'tpl-building-far',
+      data: far,
+      extruded: true,
+      filled: true,
+      stroked: false,
+      wireframe: false,
+      pickable: false,
+      material: false,
+      getPolygon: (row) => row.ring,
+      getElevation: (row) => row.height,
+      getFillColor: farColor,
+    }),
     new PolygonLayer<Slice>({
       id: 'tpl-building-mass',
       data: slices,
