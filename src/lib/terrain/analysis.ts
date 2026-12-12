@@ -223,19 +223,27 @@ export function areaStats(cells: AreaCell[], cellAreaM2: number): AreaStats {
   };
 }
 
+/** MapLibre rejects terrain exaggeration below 0 and drops the basemap. */
+export function clampTerrainExaggeration(value: number): number {
+  if (!Number.isFinite(value) || value < 0) return 0;
+  return value;
+}
+
+/** Manual relief slider. True scale is 1×. The slider cannot leave 1×–3×. */
+export const RELIEF_MIN = 1;
+export const RELIEF_MAX = 3;
+
+export function clampReliefSlider(value: number): number {
+  if (!Number.isFinite(value)) return RELIEF_MIN;
+  return Math.min(RELIEF_MAX, Math.max(RELIEF_MIN, value));
+}
+
 /**
  * Vertical scale for the terrain mesh.
- * Close-in (zoom 12 and above) uses `closeIn`, default 1.5×.
- * Regional zooms stretch more — about 4× at zoom 5 and 3× at zoom 8 —
- * because the mesh samples coarse DEM tiles and a constant 1.5× is only a few pixels of relief.
+ * This is the slider, at every zoom. There is no automatic close-in ramp:
+ * a regional view stays at the same true scale as a close one.
  * Flat ground stays flat: this only multiplies the elevation the tiles already have.
  */
-export function exaggerationForZoom(zoom: number, closeIn = 1.5): number {
-  let base: number;
-  if (zoom <= 5) base = 4;
-  else if (zoom <= 8) base = 4 - ((zoom - 5) / 3);
-  else if (zoom < 12) base = 3 - ((zoom - 8) / 4) * 1.5;
-  else base = 1.5;
-  const scaled = base * (closeIn / 1.5);
-  return Math.min(5, Math.max(1, scaled));
+export function exaggerationForZoom(_zoom: number, closeIn = RELIEF_MIN): number {
+  return clampTerrainExaggeration(clampReliefSlider(closeIn));
 }

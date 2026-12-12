@@ -10,7 +10,7 @@ export const ROAD_SAMPLE_M = 15;
 export const HIGHWAY_MAX_GRADE = 0.07;
 export const STREET_MAX_GRADE = 0.12;
 /** Flat bed past the asphalt (and sidewalk, when the caller included it). */
-export const CORRIDOR_SHOULDER_M = 3;
+export const CORRIDOR_SHOULDER_M = 0.6;
 /** Minimum ramp back to the DEM, in true meters. */
 export const CORRIDOR_BLEND_M = 6;
 /**
@@ -47,6 +47,42 @@ export interface EdgeSeat {
   /** Drawn road surface: true z × exaggeration + lift. */
   z: number;
   side: 1 | -1;
+}
+
+/**
+ * Replace a sharp corner with a short curve so a switchback is not one kink.
+ * The original vertices stay when the turn is already gentle.
+ */
+export function filletLine(line: [number, number][], radiusM = 16): [number, number][] {
+  if (line.length < 3) return line.map((point) => [point[0], point[1]]);
+  const out: [number, number][] = [[line[0][0], line[0][1]]];
+  for (let i = 1; i < line.length - 1; i++) {
+    const a = line[i - 1];
+    const b = line[i];
+    const c = line[i + 1];
+    const d1 = groundMeters(a[0], a[1], b[0], b[1]);
+    const d2 = groundMeters(b[0], b[1], c[0], c[1]);
+    const trim = Math.min(radiusM, d1 * 0.45, d2 * 0.45);
+    if (trim < 4 || d1 < 0.5 || d2 < 0.5) {
+      out.push([b[0], b[1]]);
+      continue;
+    }
+    const p1: [number, number] = [b[0] + (a[0] - b[0]) * (trim / d1), b[1] + (a[1] - b[1]) * (trim / d1)];
+    const p2: [number, number] = [b[0] + (c[0] - b[0]) * (trim / d2), b[1] + (c[1] - b[1]) * (trim / d2)];
+    out.push(p1);
+    for (let step = 1; step <= 3; step++) {
+      const t = step / 4;
+      const u = 1 - t;
+      out.push([
+        u * u * p1[0] + 2 * u * t * b[0] + t * t * p2[0],
+        u * u * p1[1] + 2 * u * t * b[1] + t * t * p2[1],
+      ]);
+    }
+    out.push(p2);
+  }
+  const last = line[line.length - 1];
+  out.push([last[0], last[1]]);
+  return out;
 }
 
 export function resampleCenterline(
@@ -172,7 +208,7 @@ export function smoothRoadProfile(
   maxGrade: number,
   stepM = ROAD_SAMPLE_M,
 ): ProfileSample[] | null {
-  const pts = resampleCenterline(line, stepM);
+  const pts = resampleCenterline(filletLine(line), stepM);
   if (pts.length < 2) return null;
   const raw = pts.map(([lng, lat]) => sampleTrue(lng, lat));
   let known = 0;

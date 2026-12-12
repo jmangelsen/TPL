@@ -1,6 +1,7 @@
 import type { Map } from 'maplibre-gl';
 import { TX_BAND_DEFS } from '../gridTheme';
 import { WATER_LAYER_IDS } from '../waterLayerConfig';
+import { clampTerrainExaggeration } from './analysis';
 import { ensureTerrainSource, TERRAIN_SOURCE_ID } from './dem';
 
 export const HILLSHADE_LAYER_ID = 'tpl-hillshade';
@@ -69,7 +70,7 @@ export function syncHillshade(map: Map, on: boolean, relief = false): void {
   if (!on && !map.getSource(TERRAIN_SOURCE_ID)) return;
   ensureTerrainSource(map);
   const before = beforeId(map);
-  const exaggeration = relief ? 0.32 : 0.55;
+  const exaggeration = clampTerrainExaggeration(relief ? 0.32 : 0.55);
   if (!map.getLayer(HILLSHADE_LAYER_ID)) {
     map.addLayer(
       {
@@ -106,5 +107,5 @@ export function setHillshadeSun(map: Map, direction: number, altitude: number, n
   map.setPaintProperty(HILLSHADE_LAYER_ID, 'hillshade-shadow-color', moon ? '#0c1016' : '#05070c');
   map.setPaintProperty(HILLSHADE_LAYER_ID, 'hillshade-highlight-color', moon ? '#3e5568' : '#f3f7fb');
   map.setPaintProperty(HILLSHADE_LAYER_ID, 'hillshade-accent-color', moon ? '#243240' : '#7e93a8');
-  map.setPaintProperty(HILLSHADE_LAYER_ID, 'hillshade-exaggeration', moon ? 0.26 : 0.58);
+  map.setPaintProperty(HILLSHADE_LAYER_ID, 'hillshade-exaggeration', clampTerrainExaggeration(moon ? 0.26 : 0.58));
 }

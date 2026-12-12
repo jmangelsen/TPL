@@ -49,8 +49,8 @@ export function ensureTerrainSource(map: Map): boolean {
       tiles: [gradedTerrainTiles()],
       encoding: 'terrarium',
       tileSize: 256,
-      // Tiles exist from z0. The mesh still samples a coarser LOD than the visual zoom
-      // (MapLibre builds the skirt from a lower zoom), so regional relief needs extra exaggeration.
+      // Tiles exist from z0. The mesh samples a coarser LOD than the visual zoom
+      // (MapLibre builds the skirt from a lower zoom). Relief stays at the slider.
       minzoom: 0,
       maxzoom: TERRAIN_MAX_ZOOM,
       attribution: TERRAIN_ATTRIBUTION,

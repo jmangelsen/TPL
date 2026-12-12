@@ -44,6 +44,11 @@ const KIND_LABEL: Record<InspectedKind, string> = {
 export const DASH = '—';
 const show = (v: any) => (v === null || v === undefined || String(v).trim() === '' ? DASH : String(v));
 
+function rowIsEmpty(value: string | null | undefined): boolean {
+  const text = show(value).trim().toLowerCase();
+  return text === DASH.toLowerCase() || text === 'unknown' || text === 'no data' || text === 'n/a' || text === '';
+}
+
 function RowValue({ row }: { row: CardRow }) {
   const text = show(row.value);
   const missing = text === DASH || text === 'Unknown';
@@ -65,7 +70,15 @@ export function InfoCard({ inspected, mapWidth, mapHeight, onClose, children }: 
   const CARD_W = 300, OFFSET = 18;
   const MAX_H = Math.max(240, Math.min(660, mapHeight - 32));
   const sx = inspected.screenPoint?.x ?? 0, sy = inspected.screenPoint?.y ?? 0;
-  const rows: CardRow[] = inspected.rows ?? inspected.metrics.map(m => ({ label: m.label, value: m.value }));
+  const rawRows: CardRow[] = inspected.rows ?? inspected.metrics.map(m => ({ label: m.label, value: m.value }));
+  const balancing = inspected.kind === 'balancingAuthority';
+  const rows: CardRow[] = balancing ? rawRows.filter((row) => !rowIsEmpty(row.value)) : rawRows;
+  const sections = balancing
+    ? (inspected.sections || []).map((section) => ({
+        ...section,
+        rows: (section.rows || []).filter((row) => !rowIsEmpty(row.value)),
+      })).filter((section) => (section.rows?.length || 0) + (section.items?.length || 0) > 0 || section.note)
+    : inspected.sections;
   const estimatedH = 120 + rows.length * 22 + (inspected.explainer ? 90 : 0)
     + (inspected.sections || []).reduce((a, s) => a + 28 + ((s.rows?.length || 0) + (s.items?.length || 0)) * 30, 0)
     + (children ? 220 : 0);
@@ -75,7 +88,6 @@ export function InfoCard({ inspected, mapWidth, mapHeight, onClose, children }: 
   if (left + CARD_W > mapWidth - 16) left = sx - CARD_W - OFFSET;
   if (top + cardH > mapHeight - 16) top = mapHeight - cardH - 16;
   if (top < 16) top = 16;
-  if (left < 16) left = 16;
 
   const rootRef = React.useRef<HTMLDivElement>(null);
   const [placement, setPlacement] = useCardPlacement();
@@ -89,6 +101,8 @@ export function InfoCard({ inspected, mapWidth, mapHeight, onClose, children }: 
   const dragRect = useRef<Rect | null>(null);
   const dragCleanup = useRef<(() => void) | null>(null);
   useEffect(() => () => { dragCleanup.current?.(); }, []);  // latest dragged rect (state is async; pointer-up reads this)
+  if (left < box.left + 12) left = box.left + 12;
+  if (left + CARD_W > box.right - 12) left = Math.max(box.left + 12, box.right - CARD_W - 12);
 
   const pinned = !!inspected.pinned;
   // Phones: a pinned card is always a bottom sheet unless the user picked something else explicitly
@@ -235,6 +249,9 @@ export function InfoCard({ inspected, mapWidth, mapHeight, onClose, children }: 
           {inspected.tag && (
             <div className="tpl-ogw-tag"><span className="tpl-ogw-dot" style={{ background: inspected.tag.color }} />{inspected.tag.label}</div>
           )}
+          {balancing && rows.length === 0 && (!sections || sections.length === 0) && (
+            <div className="tpl-ogw-note">No live data for this authority</div>
+          )}
           {rows.length > 0 && (
             <div className="tpl-ogw-rows">
               {rows.map((r, i) => (
@@ -254,7 +271,7 @@ export function InfoCard({ inspected, mapWidth, mapHeight, onClose, children }: 
           )}
         </div>
         {children}
-        {(inspected.sections || []).map(s => (
+        {(sections || []).map(s => (
           <div className="tpl-ogw-section" key={s.title}>
             <div className="tpl-ogw-section-title">{s.title}</div>
             {s.rows?.map((r, i) => (

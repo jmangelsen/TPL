@@ -3,6 +3,7 @@ import { PathLayer, PolygonLayer, ScatterplotLayer } from '@deck.gl/layers';
 import { ScenegraphLayer, SimpleMeshLayer } from '@deck.gl/mesh-layers';
 import { GRID3D_LAYER_IDS } from './ids';
 import { buildModelMesh, modelAsset, type ModelKind } from './gltf';
+import { detailFade } from './lod';
 import { plantRgba, plantShadeRgba } from './styleAdapter';
 import { STANDARD_MATERIAL } from '../seating';
 
@@ -133,6 +134,7 @@ export function conductorPixels(widthM: number, lat: number, zoom: number): numb
 }
 
 export function staticGridLayers(scene: SeatedScene, zoom = 16, palette: PlantPalette = 'analysis'): Layer[] {
+  const fade = detailFade(zoom);
   const layers: Layer[] = [];
   if (scene.skirts.length) {
     layers.push(new PolygonLayer({
@@ -168,6 +170,7 @@ export function staticGridLayers(scene: SeatedScene, zoom = 16, palette: PlantPa
       getScale: (row: SeatedTower) => [row.scale, row.scale, row.scale] as [number, number, number],
       getColor: (row: SeatedTower) => row.color,
       getOrientation: [0, 0, 0],
+      opacity: fade,
     }));
   }
 
@@ -189,6 +192,7 @@ export function staticGridLayers(scene: SeatedScene, zoom = 16, palette: PlantPa
         getPath: wirePath,
         getColor: wireGlowColor,
         getWidth: (row) => conductorWorldMeters(row.width) * 1.4,
+        opacity: fade,
         updateTriggers: { getWidth: zoom },
       }));
     }
@@ -206,6 +210,7 @@ export function staticGridLayers(scene: SeatedScene, zoom = 16, palette: PlantPa
       getPath: wirePath,
       getColor: wireColor,
       getWidth: (row) => conductorWorldMeters(row.width),
+      opacity: fade,
       updateTriggers: { getWidth: zoom },
     }));
   }
@@ -304,6 +309,7 @@ function modelLayer<T extends Pickable>(
     getScale: (row: T) => [number, number, number];
     getColor: ((row: T) => [number, number, number, number]) | [number, number, number, number];
     getOrientation: ((row: T) => [number, number, number]) | [number, number, number];
+    opacity?: number;
   },
 ): ScenegraphLayer<T> {
   return new ScenegraphLayer<T>({
@@ -311,6 +317,7 @@ function modelLayer<T extends Pickable>(
     data,
     scenegraph: modelAsset(model),
     pickable: true,
+    opacity: accessors.opacity ?? 1,
     // PBR so a deck LightingEffect (sun, ambient, night) shades the mesh.
     // The glTF base color stays white and getColor tints it.
     _lighting: 'pbr',
