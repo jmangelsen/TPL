@@ -32,7 +32,7 @@ import { flyToFeature, isTerrainDrawing } from '../../lib/terrain/navigate';
 import { syncDrapedSheets, VIEW3D_MAX_PITCH } from '../../lib/terrain/mode3d';
 import { bindCameraUrl, launchView } from '../../lib/map/cameraLink';
 import { isCameraMoving, subscribeCameraMotion } from '../../lib/map/cameraMotion';
-import { flatLinesHidden } from '../../lib/grid3d/lod';
+import { flatLineStrength, flatLinesHidden } from '../../lib/grid3d/lod';
 
 const TerrainStudio = React.lazy(() => import('./terrain/TerrainStudio'));
 import { DockSkeleton, MapShortcuts } from './terrain/shortcuts';
@@ -109,6 +109,7 @@ export const InfrastructureMap = () => {
     spin: spinBlades,
   });
   const [cameraMoving, setCameraMovingState] = useState(false);
+  const [viewZoom, setViewZoom] = useState(launch.view.zoom);
   const [mapError, setMapError] = useState<string | null>(null);
   const [mapSize, setMapSize] = useState({ width: 0, height: 0 });
 
@@ -144,6 +145,15 @@ export const InfrastructureMap = () => {
   };
 
   useEffect(() => subscribeCameraMotion(() => setCameraMovingState(isCameraMoving())), []);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !mapLoaded) return;
+    const sync = () => setViewZoom(map.getZoom());
+    sync();
+    map.on('moveend', sync);
+    return () => { map.off('moveend', sync); };
+  }, [mapLoaded]);
 
   useEffect(() => {
     const el = mapContainer.current;
@@ -441,16 +451,22 @@ const txColorExpr = (): ExpressionSpecification => [
 
     // 2. Transmission Visibility & Filtering
     const txLayers = TX_BAND_DEFS.flatMap(b => [`tx-${b.id}`, `tx-glow-${b.id}`]);
-    const ribbonsOff = flatLinesHidden(mode3d, grid3d.linesLive, cameraMoving);
+    const ribbonsOff = flatLinesHidden(mode3d, grid3d.linesLive, cameraMoving, viewZoom);
+    const flatStrength = flatLineStrength(mode3d, grid3d.linesLive, cameraMoving, viewZoom);
 
     txLayers.forEach(id => {
       if (map.getLayer(id)) {
         let isBandVisible = false;
         const bandKey = id.replace(/^tx-(glow-)?/, '');
         isBandVisible = !!txBands[bandKey];
-        map.setLayoutProperty(id, 'visibility', (transmissionVisible && isBandVisible && !ribbonsOff) ? 'visible' : 'none');
+        const show = transmissionVisible && isBandVisible && !ribbonsOff;
+        map.setLayoutProperty(id, 'visibility', show ? 'visible' : 'none');
         const band = TX_BAND_DEFS.find((item) => item.id === bandKey);
         if (band) {
+          const full = id.startsWith('tx-glow-') ? band.glow : 0.9;
+          if (show) {
+            map.setPaintProperty(id, 'line-opacity', flatStrength < 0.98 ? full * flatStrength : zoomFade(band.minZoom, full) as never);
+          }
           try { map.setLayerZoomRange(id, Math.max(0, band.minZoom - 0.5), 24); } catch { /* layer has no zoom range */ }
         }
       }
@@ -480,7 +496,7 @@ const txColorExpr = (): ExpressionSpecification => [
     });
     if (map.getTerrain()) syncDrapedSheets(map, true);
 
-  }, [plantsVisible, transmissionVisible, techVisibility, txBands, dcsVisible, substationsVisible, waterVisible, mapLoaded, mapData, layersAdded, mode3d, gridView, grid3d.detail, grid3d.linesLive, analysisColumns, cameraMoving]);
+  }, [plantsVisible, transmissionVisible, techVisibility, txBands, dcsVisible, substationsVisible, waterVisible, mapLoaded, mapData, layersAdded, mode3d, gridView, grid3d.detail, grid3d.linesLive, analysisColumns, cameraMoving, viewZoom]);
 
   useEffect(() => {
     const map = mapRef.current;

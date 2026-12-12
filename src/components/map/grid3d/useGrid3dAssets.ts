@@ -185,7 +185,7 @@ export function useGrid3dAssets(opts: {
         runtime.resetLayers();
         setGrid3dDeckLayers(extra);
         seatBuildingsUnderLines(live);
-        setNote(count > 0 ? 'Zoom to 13 for towers and catenary wires.' : 'Zoom to 13 for towers, wires, and plant models.');
+        setNote(count > 0 ? 'Zoom to 11 for towers and catenary wires.' : 'Zoom to 11 for towers, wires, and plant models.');
         return count > 0;
       }
       const terrain = (lng: number, lat: number) => sampleSeatingTerrain(live, lng, lat);
@@ -297,7 +297,7 @@ export function useGrid3dAssets(opts: {
         runtime.resetLayers();
         setGrid3dDeckLayers(extra);
         seatBuildingsUnderLines(live);
-        setNote(count > 0 ? 'Zoom to 13 for towers and catenary wires.' : 'Zoom to 13 for towers, wires, and plant models.');
+        setNote(count > 0 ? 'Zoom to 11 for towers and catenary wires.' : 'Zoom to 11 for towers, wires, and plant models.');
         awaitingTerrain = count === 0;
         return;
       }
