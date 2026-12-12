@@ -20,7 +20,7 @@ export type SeatedConductor = {
 };
 
 export function seatConductor(span: SpanDraft, terrain: TerrainFn): SeatedConductor | null {
-  const samples = resamplePolyline(span.path, 24, 8, 48);
+  const samples = resamplePolyline(span.path, 36, 6, 24);
   if (samples.length < 2 || span.path.length < 2) return null;
   const start = span.path[0];
   const end = span.path[span.path.length - 1];
