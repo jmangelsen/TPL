@@ -68,6 +68,26 @@ function trim(n: number, digits: number): string {
   return s.includes('.') ? s.replace(/\.?0+$/, '') : s;
 }
 
+export type NamedCamera = CameraView & { id: string; name: string };
+
+/**
+ * Check views. Longmont is the city-and-foothill benchmark: looking west,
+ * pitched, with 115/230 kV lines, substations, and the street grid in frame.
+ * Comanche and W.A. Parish are the cameras the link tests already round-trip.
+ */
+export const CAMERA_PRESETS: NamedCamera[] = [
+  { id: 'longmont', name: 'Longmont', lon: -105.1015, lat: 40.1672, zoom: 13.4, pitch: 68, bearing: 270 },
+  { id: 'comanche', name: 'Comanche', lon: -104.578, lat: 38.2094, zoom: 16.15, pitch: 52, bearing: 18 },
+  { id: 'parish', name: 'W.A. Parish', lon: -95.6347, lat: 29.478, zoom: 15.6, pitch: 52, bearing: 24 },
+  { id: 'james-river', name: 'James River', lon: -77.0947, lat: 37.3127, zoom: 15.5, pitch: 70, bearing: 300 },
+  { id: 'skipjack', name: 'Skipjack Solar', lon: -77.1556, lat: 37.4353, zoom: 15.2, pitch: 58, bearing: 40 },
+];
+
+export function cameraPresetHref(preset: NamedCamera, realistic = false): string {
+  const cam = formatCam(preset);
+  return realistic ? `/map?cam=${cam}&grid=realistic` : `/map?cam=${cam}`;
+}
+
 /** lon,lat,zoom,pitch,bearing with stable short numbers. */
 export function formatCam(view: CameraView): string {
   return [trim(view.lon, 5), trim(view.lat, 5), trim(view.zoom, 2), trim(view.pitch, 1), trim(view.bearing, 1)].join(',');

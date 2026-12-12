@@ -1,9 +1,9 @@
 /**
- * Transmission geometry that does not follow the terrain mesh.
- * A corridor is simplified, then each remaining segment is a straight chord:
- * elevation is sampled only at the segment ends, multiplied by the same
- * exaggeration as the terrain, and lifted a few meters so it clears the
- * surface at those ends. Intermediate DEM bumps are not sampled.
+ * Transmission geometry seated on the terrain mesh.
+ * A corridor is simplified in plan so a kink in the source line does not
+ * zigzag, then elevation is sampled along that segment, multiplied by the
+ * same exaggeration as the terrain, and lifted a few meters. The line follows
+ * the slope instead of cutting a chord through it.
  */
 
 import { haversineM, type LngLat } from './geo';
@@ -11,7 +11,7 @@ import { uncoveredLines } from './lineMask';
 
 /** Drop HIFLD kinks smaller than this. Real bends stay. */
 export const HIFLD_SIMPLIFY_M = 40;
-/** Meters above the endpoint chord, in the same units as the exaggerated elevation. */
+/** Meters above the terrain, in the same units as the exaggerated elevation. */
 export const HIFLD_LIFT_M = 8;
 
 export type TerrainMeters = (lng: number, lat: number) => number | null;
@@ -41,10 +41,17 @@ export function simplifyLine(coords: LngLat[], toleranceM = HIFLD_SIMPLIFY_M): L
   return coords.filter((_, index) => keep[index]).map((coord) => [coord[0], coord[1]]);
 }
 
+/** True meters MapLibre can drape. A nodata hole is not a riverbed. */
+function usableGround(meters: number | null): number | null {
+  if (meters == null || !Number.isFinite(meters) || meters < -80 || meters > 7000) return null;
+  return meters;
+}
+
 /**
- * Straight exaggerated chord for one HIFLD part.
+ * Terrain-following path for one HIFLD part.
  * `terrain` returns true meters. The result z is `meters * exaggeration + lift`.
- * Points stay on the simplified segment, so a rough 5× mesh cannot zig-zag them.
+ * Plan stays on the simplified segment. Height is sampled along it so a slope
+ * is followed instead of cut.
  */
 export function smoothTransmissionLine(
   coords: LngLat[],
@@ -57,23 +64,21 @@ export function smoothTransmissionLine(
   const scale = Number.isFinite(exaggeration) && exaggeration > 0 ? exaggeration : 1;
   const lift = Number.isFinite(liftM) ? liftM : 0;
   const path: [number, number, number][] = [];
+  let held: number | null = null;
   for (let i = 1; i < simple.length; i++) {
     const a = simple[i - 1];
     const b = simple[i];
-    const za = terrain(a[0], a[1]);
-    const zb = terrain(b[0], b[1]);
-    if (za == null || zb == null) continue;
-    const z0 = za * scale + lift;
-    const z1 = zb * scale + lift;
-    const steps = Math.max(1, Math.min(32, Math.round(haversineM(a, b) / 80)));
+    const steps = Math.max(1, Math.min(48, Math.round(haversineM(a, b) / 60)));
     const from = path.length ? 1 : 0;
     for (let step = from; step <= steps; step++) {
       const t = step / steps;
-      path.push([
-        a[0] + (b[0] - a[0]) * t,
-        a[1] + (b[1] - a[1]) * t,
-        z0 + (z1 - z0) * t,
-      ]);
+      const lng = a[0] + (b[0] - a[0]) * t;
+      const lat = a[1] + (b[1] - a[1]) * t;
+      const sampled = usableGround(terrain(lng, lat));
+      const meters = sampled ?? held;
+      if (meters == null) continue;
+      held = sampled ?? held;
+      path.push([lng, lat, meters * scale + lift]);
     }
   }
   return path.length >= 2 ? path : null;

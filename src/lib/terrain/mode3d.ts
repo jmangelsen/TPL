@@ -1,7 +1,7 @@
 import type { ExpressionSpecification, Map } from 'maplibre-gl';
 import { TX_BAND_DEFS } from '../gridTheme';
 import { VOLTAGE_COLOR_EXPR } from '../gridStyle';
-import { exaggerationForZoom } from './analysis';
+import { clampTerrainExaggeration, exaggerationForZoom } from './analysis';
 import { ensureTerrainSource, TERRAIN_SOURCE_ID } from './dem';
 import { clearCityScene, setCityBuildings, syncCityScene } from './cityScene';
 import { setHillshadeSun, syncHillshade } from './hillshade';
@@ -15,10 +15,10 @@ type TerrainMap = Map & {
   __tplFillOpacity?: Record<string, unknown>;
 };
 
-/** Keyless Terrarium DEM. Same source as hillshade. No env var. */
-export const DEFAULT_EXAGGERATION = 1.5;
+/** Keyless Terrarium DEM. Same source as hillshade. No env var. True scale on every load. */
+export const DEFAULT_EXAGGERATION = 1;
 export const MIN_EXAGGERATION = 1;
-export const MAX_EXAGGERATION = 5;
+export const MAX_EXAGGERATION = 3;
 /** @deprecated Use DEFAULT_EXAGGERATION. Kept so older imports still compile. */
 export const TERRAIN_EXAGGERATION = DEFAULT_EXAGGERATION;
 export const VIEW3D_PITCH = 58;
@@ -133,19 +133,21 @@ function lockFlat(map: Map): void {
   map.keyboard.disableRotation();
 }
 
-/** Close-in exaggeration from the terrain slider. The mesh multiplies the zoom curve by this. */
+/** Relief slider. The mesh uses this value at every zoom; nothing ramps it. */
 export function setCloseInExaggeration(map: Map, closeIn: number): void {
   (map as TerrainMap).__tplCloseExaggeration = closeIn;
 }
 
 /**
- * Apply the zoom curve. Skips setTerrain when the mesh is already within 0.02×
+ * Apply the slider. Skips setTerrain when the mesh is already within 0.02×
  * so a scroll-zoom does not rebuild the terrain every frame.
+ * The value passed to MapLibre is clamped to >= 0. A negative number makes
+ * MapLibre reject the terrain and the basemap goes black.
  */
 export function syncMeshExaggeration(map: Map, reapply = false): number {
   const host = map as TerrainMap;
   const closeIn = host.__tplCloseExaggeration ?? DEFAULT_EXAGGERATION;
-  const next = exaggerationForZoom(map.getZoom(), closeIn);
+  const next = clampTerrainExaggeration(exaggerationForZoom(map.getZoom(), closeIn));
   host.__tplExaggeration = next;
   const current = map.getTerrain()?.exaggeration;
   if (reapply || (map.getTerrain() && (current == null || Math.abs(current - next) > 0.02))) {
@@ -286,7 +288,7 @@ export function applyCamera3d(map: Map, on: boolean, animate: boolean): () => vo
     const host = map as TerrainMap;
     if (host.__tplCloseExaggeration == null) host.__tplCloseExaggeration = DEFAULT_EXAGGERATION;
     try {
-      const exaggeration = exaggerationForZoom(map.getZoom(), host.__tplCloseExaggeration);
+      const exaggeration = clampTerrainExaggeration(exaggerationForZoom(map.getZoom(), host.__tplCloseExaggeration));
       host.__tplExaggeration = exaggeration;
       map.setTerrain({ source: TERRAIN_SOURCE_ID, exaggeration });
       host.__tplTerrainError = '';

@@ -174,6 +174,16 @@ export function ringSamples(ring: LngLat[], spacingM: number, phaseM = 0): LngLa
   return out;
 }
 
+/** One bad DEM pixel must not extrude a pad into a slab. Real hillside relief stays. */
+function withoutElevationSpikes(samples: TerrainSample[]): TerrainSample[] {
+  if (samples.length < 6) return samples;
+  const zs = samples.map((sample) => sample.z).sort((a, b) => a - b);
+  const mid = zs[Math.floor(zs.length / 2)];
+  const kept = samples.filter((sample) => Math.abs(sample.z - mid) <= 80);
+  if (kept.length < samples.length * 0.55) return samples;
+  return kept;
+}
+
 export function gradeSamples(samples: TerrainSample[]): GradedPad | null {
   if (!samples.length) return null;
   const zs = samples.map((s) => s.z).sort((a, b) => a - b);
@@ -209,7 +219,7 @@ export function gradePad(ring: LngLat[], terrain: TerrainFn, spacingM = 10, minC
     samples.push({ lng, lat, z });
   }
   if (!samples.length || samples.length / pts.length < minCoverage) return null;
-  const graded = gradeSamples(samples);
+  const graded = gradeSamples(withoutElevationSpikes(samples));
   if (!graded) return null;
   graded.missed = missed;
   return graded;
