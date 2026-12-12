@@ -177,6 +177,13 @@ interface RoadStroke {
   path: [number, number, number][];
   width: number;
   color: [number, number, number, number];
+  floor: number;
+}
+
+function roadFloorPx(cls: string): number {
+  if (cls === 'motorway' || cls === 'trunk') return 3.6;
+  if (cls === 'primary' || cls === 'secondary') return 2.6;
+  return 1.9;
 }
 
 interface RoadGeometry {
@@ -273,12 +280,12 @@ function pushRoad(
 ): void {
   const path = roadPath(profile, exaggeration);
   const half = width / 2;
-  out.fills.push({ path, width, color: fillColor });
+  out.fills.push({ path, width, color: fillColor, floor: roadFloorPx(cls) });
   const sidewalk = zoom >= SIDEWALK_MIN_ZOOM && wantsSidewalk(cls);
   if (sidewalk) {
     const shift = curbOffsetMeters(width);
     for (const side of [shift, -shift]) {
-      out.walks.push({ path: roadPath(offsetProfile(profile, side), exaggeration), width: SIDEWALK_WIDTH_M, color: walkColor });
+      out.walks.push({ path: roadPath(offsetProfile(profile, side), exaggeration), width: SIDEWALK_WIDTH_M, color: walkColor, floor: 1.2 });
     }
   }
   const bed = half + (sidewalk ? SIDEWALK_WIDTH_M + 1 : 0);
@@ -294,27 +301,23 @@ function roadLayers(roads: RoadGeometry, lat: number): PathLayer<RoadStroke>[] {
   const common = {
     widthUnits: 'meters' as const,
     widthScale: ribbonWidthScale(lat),
-    widthMinPixels: 1.6,
     capRounded: true,
     jointRounded: true,
     pickable: false,
   };
   const layers: PathLayer<RoadStroke>[] = [];
-  if (roads.edges.length) {
-    layers.push(new PathLayer<RoadStroke>({
-      ...common,
-      id: 'tpl-road-edge',
-      data: roads.edges,
-      getPath: (row) => row.path,
-      getColor: (row) => row.color,
-      getWidth: (row) => row.width,
-    }));
+  const byFloor = new Map<number, RoadStroke[]>();
+  for (const row of roads.fills) {
+    const bucket = byFloor.get(row.floor) ?? [];
+    bucket.push(row);
+    byFloor.set(row.floor, bucket);
   }
-  if (roads.fills.length) {
+  for (const [floor, data] of byFloor) {
     layers.push(new PathLayer<RoadStroke>({
       ...common,
-      id: 'tpl-road-fill',
-      data: roads.fills,
+      id: `tpl-road-fill-${floor}`,
+      data,
+      widthMinPixels: floor,
       getPath: (row) => row.path,
       getColor: (row) => row.color,
       getWidth: (row) => row.width,
@@ -325,6 +328,7 @@ function roadLayers(roads: RoadGeometry, lat: number): PathLayer<RoadStroke>[] {
       ...common,
       id: 'tpl-road-walk',
       data: roads.walks,
+      widthMinPixels: 1.2,
       getPath: (row) => row.path,
       getColor: (row) => row.color,
       getWidth: (row) => row.width,
