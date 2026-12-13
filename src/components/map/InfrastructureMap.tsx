@@ -1240,11 +1240,19 @@ const txColorExpr = (): ExpressionSpecification => [
       for (const band of TX_BAND_DEFS) {
         const id = `tx-${band.id}`;
         voltage[band.id] = 0;
-        if (!map.getLayer(id) || map.getLayoutProperty(id, 'visibility') === 'none') continue;
+        if (!map.getLayer(id)) continue;
         try {
           const seen = new Set<string>();
-          for (const feature of map.queryRenderedFeatures({ layers: [id] })) {
+          const hidden = map.getLayoutProperty(id, 'visibility') === 'none';
+          const features = hidden
+            ? map.querySourceFeatures('tpl-power-tiles', { sourceLayer: 'transmission' })
+            : map.queryRenderedFeatures({ layers: [id] });
+          for (const feature of features) {
             const props = feature.properties || {};
+            if (hidden) {
+              const kv = Number(props.VOLTAGE);
+              if (!Number.isFinite(kv) || kv < band.min || (band.max < 90000 && kv >= band.max)) continue;
+            }
             seen.add(String(props.OBJECTID ?? props.id ?? feature.id));
           }
           voltage[band.id] = seen.size;
