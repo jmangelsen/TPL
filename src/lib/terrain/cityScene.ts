@@ -2,6 +2,7 @@ import { PathLayer, PolygonLayer } from '@deck.gl/layers';
 import type { Map as MapLibreMap } from 'maplibre-gl';
 import { isCameraMoving, setCameraMoving } from '../map/cameraMotion';
 import { perfMark } from '../map/perf';
+import { syncPlaceLayers } from '../places/localExtract';
 import { pointInRing, seatFootprint, seatOnTerrain, type LngLat } from '../seating';
 import { setCityDeckLayers } from './cityBridge';
 import {
@@ -729,6 +730,7 @@ function refresh(map: MapLibreMap): void {
     dropPixelStreets(map);
     suppressStock(map, map.getZoom());
     legibleRoadNames(map);
+    syncPlaceLayers(map, nightT > 0.35);
     publishMasses(map, nightT);
   } catch (err) {
     massStamp = '';

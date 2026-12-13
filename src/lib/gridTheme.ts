@@ -198,7 +198,11 @@ export function restyleBasemap(map: any) {
     const id: string = l.id;
     if (l.type === 'background') set(id, 'background-color', T.land);
     else if (id === 'water') set(id, 'fill-color', T.water);
-    else if (id === 'waterway') set(id, 'line-color', T.water);
+    else if (id === 'waterway') {
+      // The land color made every creek disappear. Keep a blue that is not a voltage hue.
+      set(id, 'line-color', '#3A6178');
+      set(id, 'line-opacity', 0.9);
+    }
     else if (l.type === 'fill' && id.startsWith('landcover')) set(id, 'fill-color', T.land);
     else if (id === 'landuse_park' || id === 'landcover_wood') set(id, 'fill-color', '#070a0e');
     else if (id === 'landuse_residential') set(id, 'fill-color', '#06080c');

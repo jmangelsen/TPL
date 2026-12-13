@@ -4,12 +4,13 @@ import type { Layer } from '@deck.gl/core';
 import type { PlantDraft, SpanDraft, TowerDraft } from './assemble';
 import { bladeLayer, staticGridLayers, type PlantPalette } from './deckLayers';
 import { clearDrapedLayers, maskBasemapBuildings, syncDrapedLayers } from './drape';
-import type { BBox } from './geo';
+import { haversineM, type BBox } from './geo';
 import { rememberGridRecords } from './records';
 import { seatScene, type SeatedScene } from './scene';
 import { loadGridTiles } from './tileSource';
 import type { SolarArray, WindTurbine } from './usgs';
 import { detailFade } from './lod';
+import { loadPlace, placeHits, placePower } from '../places/localExtract';
 import { voltageAllowed } from './voltage';
 
 export type GridLoadInput = {
@@ -66,6 +67,21 @@ export async function loadBundle(
       };
       bundle.turbines = input.plantsVisible && wantTech(input.techOn, 'Wind') ? tiles.turbines : [];
       bundle.solar = input.plantsVisible && wantTech(input.techOn, 'Solar') ? tiles.solar : [];
+      const place = input.transmissionVisible ? placeHits(input.bbox) : null;
+      if (place) {
+        try {
+          const extract = await loadPlace(place);
+          const extra = placePower(extract, bands);
+          const towers = bundle.assembled.towers;
+          const addedTowers = extra.towers.filter((tower) => !towers.some((have) => haversineM([have.lng, have.lat], [tower.lng, tower.lat]) < 12));
+          bundle.assembled.towers = [...towers, ...addedTowers].slice(0, 4000);
+          const spans = bundle.assembled.spans;
+          const addedSpans = extra.spans.filter((span) => !spans.some((have) => have.id === span.id));
+          bundle.assembled.spans = [...spans, ...addedSpans].slice(0, 6000);
+        } catch (err) {
+          errors.push(err instanceof Error ? err.message : 'local grid extract failed');
+        }
+      }
       onPartial?.(bundle, errors, false);
     }
   } catch (err) {

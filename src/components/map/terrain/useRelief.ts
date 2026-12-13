@@ -20,6 +20,7 @@ import {
 import { getGrid3dDeckLayers, subscribeGrid3dDeckLayers } from '../grid3d/bridge';
 import { getDc3dDeckLayers, subscribeDc3dDeckLayers } from '../dc3d/bridge';
 import { getCityDeckLayers, subscribeCityDeckLayers } from '../../../lib/terrain/cityBridge';
+import { getPlaceDeckLayers, subscribePlaceDeckLayers } from '../../../lib/places/localExtract';
 import { getNightDeckLayers, subscribeNightDeckLayers } from '../../../lib/terrain/nightBridge';
 
 type MapRef = RefObject<Map | null>;
@@ -229,7 +230,7 @@ export function usePlantColumns(
           seatVersion += 1;
           // Terrain tiles are still loading. Keep the previous columns rather than planting them at sea level.
           if (missed >= data.length * 0.45) {
-            if (seatVersion === 1) paint([...getCityDeckLayers(), ...getNightDeckLayers(), ...getGrid3dDeckLayers(), ...getDc3dDeckLayers()]);
+            if (seatVersion === 1) paint([...getCityDeckLayers(), ...getNightDeckLayers(), ...getPlaceDeckLayers(), ...getGrid3dDeckLayers(), ...getDc3dDeckLayers()]);
             return;
           }
           seatKey = key;
@@ -244,7 +245,7 @@ export function usePlantColumns(
         columnLayer = plantColumnLayer(data, columnElevationScale(zoom, lat), seatVersion);
       }
       const columns = columnLayer ? [columnLayer] : [];
-      paint([...getCityDeckLayers(), ...getNightDeckLayers(), ...columns, ...getGrid3dDeckLayers(), ...getDc3dDeckLayers()]);
+      paint([...getCityDeckLayers(), ...getNightDeckLayers(), ...columns, ...getPlaceDeckLayers(), ...getGrid3dDeckLayers(), ...getDc3dDeckLayers()]);
     };
 
     const onMove = () => {
@@ -280,6 +281,7 @@ export function usePlantColumns(
     const unsubDc = subscribeDc3dDeckLayers(() => push(false));
     const unsubNight = subscribeNightDeckLayers(() => push(false));
     const unsubCity = subscribeCityDeckLayers(() => push(false));
+    const unsubPlace = subscribePlaceDeckLayers(() => push(false));
     const unsubLight = subscribeLighting(() => {
       lightKey = '';
       push(false);
@@ -304,6 +306,7 @@ export function usePlantColumns(
       unsubDc();
       unsubNight();
       unsubCity();
+      unsubPlace();
       unsubLight();
       if (raf) window.cancelAnimationFrame(raf);
       map.off('move', onMove);

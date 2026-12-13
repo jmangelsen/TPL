@@ -149,7 +149,7 @@ export function seatScene(opts: {
         position: [tower.lng, tower.lat, z],
         model: tower.kind,
         scale: tower.heightM / native,
-        color: towerSteelRgba(tower.voltageKv),
+        color: tower.power === 'pole' ? [140, 112, 78, 255] : towerSteelRgba(tower.voltageKv),
         record,
       });
     }
