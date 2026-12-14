@@ -22,6 +22,7 @@ import { OutageBanner } from './outage-banner/OutageBanner';
 import { openOutageLinePopup, OUTAGE_LINE_LAYER_IDS, registerOutageLineLayers } from './outage-banner/outageLineLayers';
 import { BasemapToggle } from './basemap/BasemapToggle';
 import { readBasemap, syncImagery, USGS_IMAGERY_SOURCE, writeBasemap, type BasemapMode } from './basemap/imagery';
+import { syncLongmontGround } from './basemap/groundCover';
 import { TerrainReadout, TerrainToggle } from './terrain/TerrainControl';
 import { NorthReset, View3dToggle } from './terrain/View3dControl';
 import { usePlantColumns, useTerrainCamera, useVoltageLift } from './terrain/useRelief';
@@ -31,7 +32,8 @@ import { columnFeature, pickPlantColumn } from '../../lib/terrain/plantColumns';
 import { flyToFeature, isTerrainDrawing } from '../../lib/terrain/navigate';
 import { syncDrapedSheets, VIEW3D_MAX_PITCH } from '../../lib/terrain/mode3d';
 import { bindCameraUrl, launchView } from '../../lib/map/cameraLink';
-import { flatLinesHidden } from '../../lib/grid3d/lod';
+import { isCameraMoving, subscribeCameraMotion } from '../../lib/map/cameraMotion';
+import { flatLineStrength, flatLinesHidden } from '../../lib/grid3d/lod';
 
 const TerrainStudio = React.lazy(() => import('./terrain/TerrainStudio'));
 import { DockSkeleton, MapShortcuts } from './terrain/shortcuts';
@@ -107,6 +109,8 @@ export const InfrastructureMap = () => {
     transmissionVisible,
     spin: spinBlades,
   });
+  const [cameraMoving, setCameraMovingState] = useState(false);
+  const [viewZoom, setViewZoom] = useState(launch.view.zoom);
   const [mapError, setMapError] = useState<string | null>(null);
   const [mapSize, setMapSize] = useState({ width: 0, height: 0 });
 
@@ -140,6 +144,17 @@ export const InfrastructureMap = () => {
       setInspected((prev) => (prev?.pinned ? prev : null));
     });
   };
+
+  useEffect(() => subscribeCameraMotion(() => setCameraMovingState(isCameraMoving())), []);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !mapLoaded) return;
+    const sync = () => setViewZoom(map.getZoom());
+    sync();
+    map.on('moveend', sync);
+    return () => { map.off('moveend', sync); };
+  }, [mapLoaded]);
 
   useEffect(() => {
     const el = mapContainer.current;
@@ -247,7 +262,7 @@ const txColorExpr = (): ExpressionSpecification => [
       dragRotate: false,
       touchPitch: false,
       canvasContextAttributes: { antialias: true },
-      fadeDuration: 300,
+      fadeDuration: 0,
       pixelRatio: Math.min(2, window.devicePixelRatio || 1),
     });
     installMissingStyleImages(map);
@@ -437,16 +452,22 @@ const txColorExpr = (): ExpressionSpecification => [
 
     // 2. Transmission Visibility & Filtering
     const txLayers = TX_BAND_DEFS.flatMap(b => [`tx-${b.id}`, `tx-glow-${b.id}`]);
-    const ribbonsOff = flatLinesHidden(mode3d, grid3d.linesLive);
+    const ribbonsOff = flatLinesHidden(mode3d, grid3d.linesLive, cameraMoving, viewZoom);
+    const flatStrength = flatLineStrength(mode3d, grid3d.linesLive, cameraMoving, viewZoom);
 
     txLayers.forEach(id => {
       if (map.getLayer(id)) {
         let isBandVisible = false;
         const bandKey = id.replace(/^tx-(glow-)?/, '');
         isBandVisible = !!txBands[bandKey];
-        map.setLayoutProperty(id, 'visibility', (transmissionVisible && isBandVisible && !ribbonsOff) ? 'visible' : 'none');
+        const show = transmissionVisible && isBandVisible && !ribbonsOff;
+        map.setLayoutProperty(id, 'visibility', show ? 'visible' : 'none');
         const band = TX_BAND_DEFS.find((item) => item.id === bandKey);
         if (band) {
+          const full = id.startsWith('tx-glow-') ? band.glow : 0.9;
+          if (show) {
+            map.setPaintProperty(id, 'line-opacity', flatStrength < 0.98 ? full * flatStrength : zoomFade(band.minZoom, full) as never);
+          }
           try { map.setLayerZoomRange(id, Math.max(0, band.minZoom - 0.5), 24); } catch { /* layer has no zoom range */ }
         }
       }
@@ -476,7 +497,7 @@ const txColorExpr = (): ExpressionSpecification => [
     });
     if (map.getTerrain()) syncDrapedSheets(map, true);
 
-  }, [plantsVisible, transmissionVisible, techVisibility, txBands, dcsVisible, substationsVisible, waterVisible, mapLoaded, mapData, layersAdded, mode3d, gridView, grid3d.detail, grid3d.linesLive, analysisColumns]);
+  }, [plantsVisible, transmissionVisible, techVisibility, txBands, dcsVisible, substationsVisible, waterVisible, mapLoaded, mapData, layersAdded, mode3d, gridView, grid3d.detail, grid3d.linesLive, analysisColumns, cameraMoving, viewZoom]);
 
   useEffect(() => {
     const map = mapRef.current;
@@ -782,7 +803,7 @@ const txColorExpr = (): ExpressionSpecification => [
               ['coalesce', ['get', 'name'], ['get', 'Plant_Name'], '']
             ],
             'text-font': ['Noto Sans Regular'],
-            'text-size': ['interpolate', ['linear'], ['zoom'], 8, 10, 11, 13],
+            'text-size': ['interpolate', ['linear'], ['zoom'], 9, 11, 12, 12, 16, 12],
             'text-variable-anchor': ['top', 'bottom', 'left', 'right'],
             'text-radial-offset': 0.85,
             'text-justify': 'auto',
@@ -994,7 +1015,7 @@ const txColorExpr = (): ExpressionSpecification => [
           ],
           layout: {
             'symbol-placement': 'line',       // Labels follow the line path
-            'symbol-spacing': 250,             // Repeat every 250px along long lines
+            'symbol-spacing': 1400,
             'text-field': [
               'concat',
               // Format as "345 kV" — strip decimals for whole-number voltages
@@ -1004,9 +1025,9 @@ const txColorExpr = (): ExpressionSpecification => [
             'text-font': ['Noto Sans Regular'],  // OpenFreeMap glyphs (Open Sans 404s there)
             'text-size': [
               'interpolate', ['linear'], ['zoom'],
-              8, 9,
-              10, 11,
-              13, 13
+              9, 11,
+              12, 12,
+              16, 12
             ],
             'text-rotation-alignment': 'map',  // Rotate with line (not screen)
             'text-pitch-alignment': 'viewport',
@@ -1121,7 +1142,12 @@ const txColorExpr = (): ExpressionSpecification => [
     if (!map || !layersAdded) return;
     writeBasemap(basemap);
     syncImagery(map, basemap === 'satellite');
-  }, [basemap, layersAdded]);
+    syncLongmontGround(map, {
+      rich: gridView === 'realistic',
+      close: viewZoom >= 15,
+      satellite: basemap === 'satellite',
+    });
+  }, [basemap, layersAdded, gridView, viewZoom]);
 
   useEffect(() => {
     const map = mapRef.current;
@@ -1220,11 +1246,19 @@ const txColorExpr = (): ExpressionSpecification => [
       for (const band of TX_BAND_DEFS) {
         const id = `tx-${band.id}`;
         voltage[band.id] = 0;
-        if (!map.getLayer(id) || map.getLayoutProperty(id, 'visibility') === 'none') continue;
+        if (!map.getLayer(id)) continue;
         try {
           const seen = new Set<string>();
-          for (const feature of map.queryRenderedFeatures({ layers: [id] })) {
+          const hidden = map.getLayoutProperty(id, 'visibility') === 'none';
+          const features = hidden
+            ? map.querySourceFeatures('tpl-power-tiles', { sourceLayer: 'transmission' })
+            : map.queryRenderedFeatures({ layers: [id] });
+          for (const feature of features) {
             const props = feature.properties || {};
+            if (hidden) {
+              const kv = Number(props.VOLTAGE);
+              if (!Number.isFinite(kv) || kv < band.min || (band.max < 90000 && kv >= band.max)) continue;
+            }
             seen.add(String(props.OBJECTID ?? props.id ?? feature.id));
           }
           voltage[band.id] = seen.size;

@@ -4,6 +4,7 @@ import type { Map } from 'maplibre-gl';
 import { PbfReader } from 'pbf';
 import { DC3D_CAMPUSES } from '../../data/dc3d/campuses';
 import { toneFromUnit } from './blackMarble';
+import { insideMappedLamps } from '../places/localExtract';
 import { sampleSeatingTerrain } from './drawnElevation';
 import { snapRoadEdge } from './roadSeat';
 import { syncHorizonMarble } from './night';
@@ -436,7 +437,10 @@ function visiblePoints(
   };
   for (const item of featurePoints.values()) {
     if (item.kind === 'road') {
-      for (const point of roadLights(item.cls, item.line, zoom, 0, radiance, box, field)) place(point, item.horizon);
+      for (const point of roadLights(item.cls, item.line, zoom, 0, radiance, box, field)) {
+        if (insideMappedLamps(point.lng, point.lat)) continue;
+        place(point, item.horizon);
+      }
       continue;
     }
     if (item.lng < box.west || item.lng > box.east || item.lat < box.south || item.lat > box.north) continue;

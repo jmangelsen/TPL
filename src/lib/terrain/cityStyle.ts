@@ -6,9 +6,10 @@
 /** Buildings are clean volumes. This stays false so a window texture cannot sneak back in. */
 export const BUILDING_FACADE_TEXTURE = false;
 
-export const STREET_MIN_ZOOM = 14;
+export const STREET_MIN_ZOOM = 12;
 export const SIDEWALK_MIN_ZOOM = 16;
-export const MASS_MIN_ZOOM = 14;
+/** City-scale oblique views (about z13) still need masses, not only a downtown disk. */
+export const MASS_MIN_ZOOM = 13;
 export const SIDEWALK_WIDTH_M = 2;
 
 const DAY_WALL: [number, number, number, number] = [212, 206, 196, 255];
@@ -91,11 +92,47 @@ export function metersPerPixel(lat: number, zoom: number): number {
   return (156543.03392 * Math.cos((lat * Math.PI) / 180)) / 2 ** zoom;
 }
 
+/**
+ * Ground distance from the screen center to the far corner of a pitched view.
+ * This is the benchmark for which buildings belong in frame. It grows with
+ * pitch and shrinks with zoom. It is not a fixed downtown radius.
+ */
+export function visibleMassRadiusM(
+  zoom: number,
+  pitchDeg: number,
+  lat: number,
+  widthPx = 1280,
+  heightPx = 800,
+): number {
+  const mpp = metersPerPixel(lat, zoom);
+  if (!Number.isFinite(mpp) || mpp <= 0) return 2200;
+  const pitch = Math.min(78, Math.max(0, pitchDeg)) * Math.PI / 180;
+  const stretch = 1 / Math.max(0.22, Math.cos(pitch));
+  const diag = Math.hypot(Math.max(320, widthPx) / 2, Math.max(240, heightPx) / 2) * mpp * stretch;
+  return Math.min(14000, Math.max(700, diag));
+}
+
 /** Nadir screen pixels of a meter width. Not a line width, and not a minimum. */
 export function ribbonPixels(widthM: number, lat: number, zoom: number): number {
   const mpp = metersPerPixel(lat, zoom);
   if (!Number.isFinite(mpp) || mpp <= 0) return 0;
   return widthM / mpp;
+}
+
+/** Day color by class so a motorway, a secondary, and a local street do not share one gray. */
+export function streetColor(cls: string, night: number): string {
+  const day: Record<string, string> = {
+    motorway: '#e4c07a',
+    trunk: '#d7b48a',
+    primary: '#c5d0dc',
+    secondary: '#aeb8c4',
+    tertiary: '#9aa6b3',
+  };
+  const hex = day[cls] ?? '#8d97a3';
+  if (night < 0.35) return hex;
+  const n = Number.parseInt(hex.slice(1), 16);
+  const mix = (channel: number) => Math.round(channel * (1 - night) + 58 * night);
+  return `#${mix((n >> 16) & 255).toString(16).padStart(2, '0')}${mix((n >> 8) & 255).toString(16).padStart(2, '0')}${mix(n & 255).toString(16).padStart(2, '0')}`;
 }
 
 export function asphaltColor(night: number): string {

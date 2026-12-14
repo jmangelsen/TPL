@@ -23,10 +23,12 @@ export function hifldFallbackPaths(
   return smoothedFallback(lines, covered, terrain, exaggeration);
 }
 
+const fallbackPath = (row: HifldPath) => row.path;
+const fallbackColor = (row: HifldPath) => voltageRgba(row.voltageKv, 255);
+
 export function hifldFallbackLayers(lines: HifldPath[]): Layer[] {
   if (!lines.length) return [];
   const night = getLighting().preset === 'night' || getLighting().preset === 'dusk';
-  const alpha = night ? 200 : 140;
   return [
     new PathLayer<HifldPath>({
       id: CORE_ID,
@@ -38,10 +40,11 @@ export function hifldFallbackLayers(lines: HifldPath[]): Layer[] {
       widthUnits: 'pixels',
       widthMinPixels: 2,
       widthMaxPixels: 4,
-      getPath: (row) => row.path,
-      getColor: (row) => voltageRgba(row.voltageKv, alpha),
+      opacity: night ? 0.78 : 0.55,
+      getPath: fallbackPath,
+      getColor: fallbackColor,
       getWidth: 2.6,
-      updateTriggers: { getColor: getLighting().preset },
+      updateTriggers: { getColor: night ? 1 : 0 },
     }),
   ];
 }

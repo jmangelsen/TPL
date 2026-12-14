@@ -18,6 +18,7 @@ import { flyToFeature, isTerrainDrawing } from '../../lib/terrain/navigate';
 import { TERRAIN_SOURCE_ID } from '../../lib/terrain/dem';
 import { VIEW3D_MAX_PITCH } from '../../lib/terrain/mode3d';
 import { bindCameraUrl, launchView } from '../../lib/map/cameraLink';
+import { isCameraMoving, subscribeCameraMotion } from '../../lib/map/cameraMotion';
 import { flatLinesHidden } from '../../lib/grid3d/lod';
 import { ClashMarkers } from './clash/ClashMarkers';
 
@@ -80,6 +81,7 @@ export const GroundTruthMap = () => {
   const deckRef = useRef<MapboxOverlay | null>(null);
   const [plantColumns, setPlantColumns] = useState<FeatureCollection<Point> | null>(null);
   const [dataLoaded, setDataLoaded] = useState(false);
+  const [cameraMoving, setCameraMovingState] = useState(false);
   
   const [layers, setLayers] = useState<LayerVisibility>({
     OPERATIONAL: true,
@@ -131,6 +133,8 @@ export const GroundTruthMap = () => {
     spin: spinBlades,
   });
 
+  useEffect(() => subscribeCameraMotion(() => setCameraMovingState(isCameraMoving())), []);
+
   useEffect(() => {
     const el = mapContainer.current;
     if (!el) return;
@@ -166,7 +170,7 @@ export const GroundTruthMap = () => {
       dragRotate: false,
       touchPitch: false,
       canvasContextAttributes: { antialias: true },
-      fadeDuration: 300,
+      fadeDuration: 0,
       pixelRatio: Math.min(2, window.devicePixelRatio || 1),
     });
     installMissingStyleImages(map);
@@ -515,7 +519,7 @@ export const GroundTruthMap = () => {
 
     map.setFilter('gt-markers', filterArr as any);
     
-    const txVis = layers.TRANSMISSION && !flatLinesHidden(mode3d, grid3d.linesLive) ? 'visible' : 'none';
+    const txVis = layers.TRANSMISSION && !flatLinesHidden(mode3d, grid3d.linesLive, cameraMoving) ? 'visible' : 'none';
     ['context-transmission-glow', 'context-transmission-layer'].forEach(id => {
       if (map.getLayer(id)) {
         map.setLayoutProperty(id, 'visibility', txVis);
@@ -535,7 +539,7 @@ export const GroundTruthMap = () => {
       }
     });
     
-  }, [layers, filters, mapLoaded, dataLoaded, mode3d, gridView, grid3d.detail, grid3d.linesLive, analysisColumns]);
+  }, [layers, filters, mapLoaded, dataLoaded, mode3d, gridView, grid3d.detail, grid3d.linesLive, analysisColumns, cameraMoving]);
 
   useEffect(() => {
     if (!mode3d || !analysisColumns || !layers.POWER_PLANTS || plantColumns) return;

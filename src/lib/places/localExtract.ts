@@ -1,0 +1,484 @@
+/**
+ * A baked public extract for one place. Longmont is the first bbox.
+ * Another place is another JSON file plus a row in PLACES — the seat and
+ * deck paths do not special-case the city.
+ *
+ * Street lamps are highway=street_lamp nodes only. Power spans hang only
+ * between OSM tower or pole nodes that sit on the way. A line with fewer
+ * than two of those is drawn as an unmapped-structure chord, not a guessed pole.
+ */
+
+import type { Layer } from '@deck.gl/core';
+import { PathLayer, PolygonLayer, ScatterplotLayer, TextLayer } from '@deck.gl/layers';
+import { SimpleMeshLayer } from '@deck.gl/mesh-layers';
+import type { SpanDraft, TowerDraft } from '../grid3d/assemble';
+import type { BBox, LngLat } from '../grid3d/geo';
+import { haversineM, polylineLengthM } from '../grid3d/geo';
+import { voltageRgba } from '../grid3d/styleAdapter';
+import {
+  MAX_CATENARY_SPAN_M,
+  MIN_CATENARY_SPAN_M,
+  SHIELD_ATTACHMENT_FRACTION,
+  attachmentFraction,
+  classifyStructure,
+  hasShieldWire,
+  phaseSpacingM,
+  structureHeight,
+} from '../grid3d/towerHeight';
+import { parseVoltageKv, voltageAllowed, voltageBandId } from '../grid3d/voltage';
+import { sampleSeatingTerrain } from '../terrain/drawnElevation';
+
+export type PlaceBBox = { id: string; west: number; south: number; east: number; north: number };
+
+type PowerNode = { id: number; lon: number; lat: number; power: string; height?: string | null; design?: string | null; voltage?: string | null };
+type PowerWay = { id: number; power: string; voltage?: string | null; location?: string | null; name?: string | null; geom: LngLat[] };
+type Substation = { id: number; type: string; name?: string | null; voltage?: string | null; operator?: string | null; substation?: string | null; geom: LngLat[] };
+type WaterWay = { id: number; name?: string | null; waterway?: string | null; width?: string | null; geom: LngLat[] };
+type WaterArea = { id: number; type: string; name?: string | null; water?: string | null; geom?: LngLat[]; rings?: LngLat[][] };
+type Utility = { id: number; type: string; name?: string | null; man_made?: string | null; geom: LngLat[] };
+
+export type PlaceExtract = {
+  source: string;
+  date: string;
+  bbox: [number, number, number, number];
+  lamps: [number, number, number][];
+  powerNodes: PowerNode[];
+  powerWays: PowerWay[];
+  substations: Substation[];
+  waterWays: WaterWay[];
+  waterAreas: WaterArea[];
+  utilities: Utility[];
+};
+
+/** East edge includes Union Reservoir. Lamps were only mapped through -105.05. */
+const LONGMONT: PlaceBBox = { id: 'longmont', west: -105.2, south: 40.12, east: -105.0, north: 40.22 };
+const LAMP_EAST = -105.05;
+
+/** Registered places. Widen the map by adding a row and a JSON file. */
+export const PLACES: PlaceBBox[] = [LONGMONT];
+
+const PLACE_URL: Record<string, () => Promise<PlaceExtract>> = {
+  longmont: () => import('../../data/places/longmont.json').then((mod) => mod.default as unknown as PlaceExtract),
+};
+
+const loaded = new Map<string, PlaceExtract>();
+const loading = new Map<string, Promise<PlaceExtract>>();
+
+export function placeHits(bbox: BBox): PlaceBBox | null {
+  for (const place of PLACES) {
+    if (bbox.east < place.west || bbox.west > place.east || bbox.north < place.south || bbox.south > place.north) continue;
+    return place;
+  }
+  return null;
+}
+
+export function insideMappedLamps(lng: number, lat: number): boolean {
+  return PLACES.some((place) => {
+    const east = place.id === 'longmont' ? LAMP_EAST : place.east;
+    return lng >= place.west && lng <= east && lat >= place.south && lat <= place.north;
+  });
+}
+
+export function loadPlace(place: PlaceBBox): Promise<PlaceExtract> {
+  const ready = loaded.get(place.id);
+  if (ready) return Promise.resolve(ready);
+  let pending = loading.get(place.id);
+  if (!pending) {
+    const fetcher = PLACE_URL[place.id];
+    pending = fetcher().then((data) => {
+      loaded.set(place.id, data);
+      return data;
+    });
+    loading.set(place.id, pending);
+  }
+  return pending;
+}
+
+const MATCH_M = 4;
+
+function meters(lng: number, lat: number, node: PowerNode): number {
+  return haversineM([lng, lat], [node.lon, node.lat]);
+}
+
+export type PlacePower = {
+  towers: TowerDraft[];
+  spans: SpanDraft[];
+  /** Overhead ways with fewer than two real structures. No invented poles. */
+  unmapped: { id: number; voltageKv: number | null; path: LngLat[] }[];
+  underground: { id: number; voltageKv: number | null; name: string | null; path: LngLat[] }[];
+};
+
+export function placePower(extract: PlaceExtract, bands: Record<string, boolean> | null): PlacePower {
+  const nodes = extract.powerNodes.filter((node) => node.power === 'tower' || node.power === 'pole');
+  const towers: TowerDraft[] = [];
+  const seen = new Set<number>();
+  const voltageOnNode = new Map<number, number>();
+  for (const way of extract.powerWays) {
+    const kv = parseVoltageKv(way.voltage);
+    if (kv == null) continue;
+    for (const [lng, lat] of way.geom) {
+      const node = nodes.find((item) => meters(lng, lat, item) <= MATCH_M);
+      if (!node) continue;
+      const prev = voltageOnNode.get(node.id);
+      if (prev == null || kv > prev) voltageOnNode.set(node.id, kv);
+    }
+  }
+  for (const node of nodes) {
+    if (seen.has(node.id)) continue;
+    seen.add(node.id);
+    const power = node.power === 'pole' ? 'pole' : 'tower';
+    const voltageKv = voltageOnNode.get(node.id) ?? parseVoltageKv(node.voltage);
+    if (!voltageAllowed(voltageKv, bands)) continue;
+    const height = structureHeight({ power, voltageKv, osmHeight: node.height });
+    const kind = classifyStructure({ power, voltageKv, design: node.design });
+    towers.push({
+      id: `osm-node-${node.id}`,
+      osmId: node.id,
+      lng: node.lon,
+      lat: node.lat,
+      power,
+      kind,
+      heightM: height.meters,
+      heightEstimated: height.estimated,
+      voltageKv,
+      design: node.design || null,
+      sourceDate: extract.date.slice(0, 10),
+    });
+  }
+  const spans: SpanDraft[] = [];
+  const unmapped: PlacePower['unmapped'] = [];
+  const underground: PlacePower['underground'] = [];
+  for (const way of extract.powerWays) {
+    const voltageKv = parseVoltageKv(way.voltage);
+    if (!voltageAllowed(voltageKv, bands)) continue;
+    const buried = way.power === 'cable' || way.location === 'underground';
+    if (buried) {
+      if (way.geom.length >= 2) underground.push({ id: way.id, voltageKv, name: way.name || null, path: way.geom });
+      continue;
+    }
+    const hits: { index: number; node: PowerNode }[] = [];
+    way.geom.forEach((point, index) => {
+      const node = nodes.find((item) => meters(point[0], point[1], item) <= MATCH_M);
+      if (node) hits.push({ index, node });
+    });
+    const unique: { index: number; node: PowerNode }[] = [];
+    for (const hit of hits) {
+      if (unique.some((item) => item.node.id === hit.node.id)) continue;
+      unique.push(hit);
+    }
+    if (unique.length < 2) {
+      if (way.geom.length >= 2) unmapped.push({ id: way.id, voltageKv, path: way.geom });
+      continue;
+    }
+    for (let i = 1; i < unique.length; i++) {
+      const from = unique[i - 1];
+      const to = unique[i];
+      const slice = way.geom.slice(from.index, to.index + 1);
+      if (slice.length < 2) continue;
+      const lengthM = polylineLengthM(slice);
+      if (lengthM < MIN_CATENARY_SPAN_M || lengthM > MAX_CATENARY_SPAN_M) continue;
+      const a = towers.find((tower) => tower.osmId === from.node.id);
+      const b = towers.find((tower) => tower.osmId === to.node.id);
+      if (!a || !b) continue;
+      const shield = hasShieldWire(voltageKv);
+      spans.push({
+        id: `way-${way.id}-${a.osmId}-${b.osmId}`,
+        wayId: way.id,
+        path: slice,
+        lengthM,
+        voltageKv,
+        sourceDate: extract.date.slice(0, 10),
+        h1: a.heightM * attachmentFraction(a.kind),
+        h2: b.heightM * attachmentFraction(b.kind),
+        shield1: shield ? a.heightM * SHIELD_ATTACHMENT_FRACTION : null,
+        shield2: shield ? b.heightM * SHIELD_ATTACHMENT_FRACTION : null,
+        spacingM: phaseSpacingM(voltageKv),
+        kindA: a.kind,
+        kindB: b.kind,
+      });
+    }
+  }
+  return { towers, spans, unmapped, underground };
+}
+
+export function countByVoltage(extract: PlaceExtract): Record<string, { lines: number; towers: number; poles: number; substations: number }> {
+  const power = placePower(extract, null);
+  const empty = () => ({ lines: 0, towers: 0, poles: 0, substations: 0 });
+  const bands: Record<string, ReturnType<typeof empty>> = {};
+  const bandOf = (kv: number | null) => (kv == null ? 'untagged' : voltageBandId(kv) || 'other');
+  const bump = (kv: number | null, key: 'lines' | 'towers' | 'poles' | 'substations') => {
+    const id = bandOf(kv);
+    bands[id] = bands[id] || empty();
+    bands[id][key] += 1;
+  };
+  const lineIds = new Set<number>();
+  for (const span of power.spans) {
+    if (lineIds.has(span.wayId)) continue;
+    lineIds.add(span.wayId);
+    bump(span.voltageKv, 'lines');
+  }
+  for (const line of power.unmapped) bump(line.voltageKv, 'lines');
+  for (const line of power.underground) bump(line.voltageKv, 'lines');
+  for (const tower of power.towers) bump(tower.voltageKv, tower.power === 'pole' ? 'poles' : 'towers');
+  for (const sub of extract.substations) bump(parseVoltageKv(sub.voltage), 'substations');
+  return bands;
+}
+
+const WOOD: [number, number, number, number] = [140, 112, 78, 255];
+const WATER: [number, number, number, number] = [46, 104, 124, 210];
+const WATER_FILL: [number, number, number, number] = [28, 72, 90, 190];
+const WARM: [number, number, number] = [255, 236, 210];
+const NOTE = 'planning only, not for excavation';
+
+type Mesh = {
+  attributes: { POSITION: { value: Float32Array; size: number }; NORMAL: { value: Float32Array; size: number } };
+  indices: { value: Uint16Array; size: number };
+};
+
+let poleMeshCache: Mesh | null = null;
+function poleMesh(): Mesh {
+  if (poleMeshCache) return poleMeshCache;
+  const radius = 0.11;
+  const height = 8;
+  const sides = 5;
+  const positions: number[] = [];
+  const normals: number[] = [];
+  const indices: number[] = [];
+  for (let i = 0; i < sides; i++) {
+    const angle = (i / sides) * Math.PI * 2;
+    const x = Math.cos(angle) * radius;
+    const y = Math.sin(angle) * radius;
+    positions.push(x, y, 0, x, y, height);
+    normals.push(Math.cos(angle), Math.sin(angle), 0, Math.cos(angle), Math.sin(angle), 0);
+  }
+  for (let i = 0; i < sides; i++) {
+    const a = i * 2;
+    const b = ((i + 1) % sides) * 2;
+    indices.push(a, b, a + 1, b, b + 1, a + 1);
+  }
+  poleMeshCache = {
+    attributes: {
+      POSITION: { value: new Float32Array(positions), size: 3 },
+      NORMAL: { value: new Float32Array(normals), size: 3 },
+    },
+    indices: { value: new Uint16Array(indices), size: 1 },
+  };
+  return poleMeshCache;
+}
+
+type SeatedPath = { path: [number, number, number][]; width: number; color: [number, number, number, number]; text?: string };
+type SeatedRing = { ring: [number, number, number][] };
+type SeatedLamp = { position: [number, number, number]; glow: [number, number, number, number]; near: boolean };
+
+function seatPath(path: LngLat[], terrain: (lng: number, lat: number) => number | null, lift: number): [number, number, number][] | null {
+  const out: [number, number, number][] = [];
+  let held: number | null = null;
+  for (const [lng, lat] of path) {
+    const z = terrain(lng, lat);
+    if (z != null) held = z;
+    if (held == null) continue;
+    out.push([lng, lat, held + lift]);
+  }
+  return out.length >= 2 ? out : null;
+}
+
+function waterWidth(kind: string | null | undefined): number {
+  if (kind === 'river') return 4.2;
+  if (kind === 'stream') return 2.2;
+  if (kind === 'canal') return 2;
+  return 1.35;
+}
+
+let layerKey = '';
+let layerCache: Layer[] = [];
+
+const listeners = new Set<() => void>();
+
+export function getPlaceDeckLayers(): Layer[] {
+  return layerCache;
+}
+
+export function subscribePlaceDeckLayers(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+}
+
+function publish(next: Layer[]): void {
+  layerCache = next;
+  for (const listener of listeners) listener();
+}
+
+/** Lamps, local water, substations, and lines that have no mapped structures. */
+export function syncPlaceLayers(map: { getBounds: () => { getWest: () => number; getSouth: () => number; getEast: () => number; getNorth: () => number }; getCenter: () => { lng: number; lat: number }; getZoom: () => number; getTerrain?: () => { exaggeration?: number } | null; queryTerrainElevation?: (lngLat: [number, number]) => number | null }, night = false): void {
+  const bounds = map.getBounds();
+  const bbox: BBox = { west: bounds.getWest(), south: bounds.getSouth(), east: bounds.getEast(), north: bounds.getNorth() };
+  const place = placeHits(bbox);
+  if (!place) {
+    if (layerCache.length) publish([]);
+    return;
+  }
+  const zoom = map.getZoom();
+  const exaggeration = map.getTerrain?.()?.exaggeration ?? 1;
+  const key = `${place.id}|${night ? 1 : 0}|${zoom >= 13 ? 1 : 0}|${exaggeration.toFixed(2)}|${map.getCenter().lng.toFixed(2)}|${map.getCenter().lat.toFixed(2)}`;
+  if (key === layerKey && layerCache.length) return;
+  void loadPlace(place).then((extract) => {
+    const terrain = (lng: number, lat: number) => sampleSeatingTerrain(map as never, lng, lat);
+    const center = map.getCenter();
+    const lamps: SeatedLamp[] = [];
+    for (const [lng, lat] of extract.lamps) {
+      const z = terrain(lng, lat);
+      if (z == null) continue;
+      const far = zoom < 13 || haversineM([lng, lat], [center.lng, center.lat]) > 1600;
+      const alpha = night ? (far ? 28 : 62) : far ? 36 : 0;
+      lamps.push({
+        position: [lng, lat, z + (far ? 2 : 8)],
+        glow: [WARM[0], WARM[1], WARM[2], alpha],
+        near: !far,
+      });
+    }
+    if (lamps.length < extract.lamps.length * 0.5) return;
+    const waterLines: SeatedPath[] = [];
+    for (const way of extract.waterWays) {
+      const path = seatPath(way.geom, terrain, 0.6);
+      if (path) waterLines.push({ path, width: waterWidth(way.waterway), color: WATER });
+    }
+    const waterRings: SeatedRing[] = [];
+    const pushRing = (ring: LngLat[]) => {
+      const path = seatPath(ring.length >= 2 ? ring : [], terrain, 0.4);
+      if (!path || path.length < 3) return;
+      const closed = path[0][0] === path[path.length - 1][0] ? path : [...path, path[0]];
+      waterRings.push({ ring: closed });
+    };
+    for (const area of extract.waterAreas) {
+      if (area.rings) for (const ring of area.rings) pushRing(ring);
+      else if (area.geom) pushRing(area.geom);
+    }
+    const power = placePower(extract, null);
+    const unmapped: SeatedPath[] = [];
+    for (const line of power.unmapped) {
+      const path = seatPath(line.path, terrain, 6);
+      if (path) unmapped.push({ path, width: 1.6, color: voltageRgba(line.voltageKv, 150) });
+    }
+    const buried: SeatedPath[] = [];
+    const notes: { position: [number, number, number]; text: string }[] = [];
+    const noted = new Set<string>();
+    for (const line of power.underground) {
+      const path = seatPath(line.path, terrain, 0.8);
+      if (!path) continue;
+      buried.push({ path, width: 1.4, color: voltageRgba(line.voltageKv, 90) });
+      const mid = path[Math.floor(path.length / 2)];
+      const cell = `${mid[0].toFixed(3)}|${mid[1].toFixed(3)}`;
+      if (noted.has(cell)) continue;
+      noted.add(cell);
+      notes.push({ position: mid, text: NOTE });
+    }
+    const subs: SeatedRing[] = [];
+    const subLabels: { position: [number, number, number]; text: string }[] = [];
+    for (const sub of extract.substations) {
+      const path = seatPath(sub.geom, terrain, 0.5);
+      if (!path) continue;
+      if (path.length >= 3) {
+        const closed = path[0][0] === path[path.length - 1][0] ? path : [...path, path[0]];
+        subs.push({ ring: closed });
+      }
+      const at = path[0];
+      subLabels.push({ position: [at[0], at[1], at[2] + 2], text: sub.name || 'Substation' });
+    }
+    const utilLabels: { position: [number, number, number]; text: string }[] = [];
+    for (const site of extract.utilities) {
+      const path = seatPath(site.geom, terrain, 1);
+      if (!path) continue;
+      const at = path[Math.floor(path.length / 2)];
+      const kind = site.man_made === 'wastewater_plant' ? 'Wastewater plant' : 'Water works';
+      utilLabels.push({ position: [at[0], at[1], at[2] + 4], text: site.name || kind });
+    }
+    const nearLamps = lamps.filter((lamp) => lamp.near);
+    const layers: Layer[] = [
+      new PolygonLayer<SeatedRing>({
+        id: 'tpl-place-water',
+        data: waterRings,
+        extruded: false,
+        filled: true,
+        stroked: false,
+        pickable: false,
+        getPolygon: (row) => row.ring,
+        getFillColor: WATER_FILL,
+      }),
+      new PathLayer<SeatedPath>({
+        id: 'tpl-place-waterway',
+        data: waterLines,
+        billboard: true,
+        pickable: false,
+        widthUnits: 'pixels',
+        widthMinPixels: 1,
+        getPath: (row) => row.path,
+        getColor: (row) => row.color,
+        getWidth: (row) => row.width,
+      }),
+      new PolygonLayer<SeatedRing>({
+        id: 'tpl-place-substation',
+        data: subs,
+        extruded: false,
+        filled: true,
+        stroked: true,
+        pickable: false,
+        getPolygon: (row) => row.ring,
+        getFillColor: [120, 124, 128, 70],
+        getLineColor: [186, 190, 194, 180],
+        getLineWidth: 1.2,
+        lineWidthUnits: 'pixels',
+      }),
+      new PathLayer<SeatedPath>({
+        id: 'tpl-place-unmapped',
+        data: unmapped,
+        billboard: true,
+        pickable: false,
+        widthUnits: 'pixels',
+        getPath: (row) => row.path,
+        getColor: (row) => row.color,
+        getWidth: 1.6,
+      }),
+      new PathLayer<SeatedPath>({
+        id: 'tpl-place-underground',
+        data: buried,
+        billboard: true,
+        pickable: false,
+        widthUnits: 'pixels',
+        getPath: (row) => row.path,
+        getColor: (row) => row.color,
+        getWidth: 1.4,
+      }),
+      new SimpleMeshLayer<SeatedLamp>({
+        id: 'tpl-place-lamp-pole',
+        data: nearLamps,
+        mesh: poleMesh(),
+        pickable: false,
+        getPosition: (row) => [row.position[0], row.position[1], row.position[2] - 8],
+        getColor: WOOD,
+        getOrientation: [0, 0, 0],
+      }),
+      new ScatterplotLayer<SeatedLamp>({
+        id: 'tpl-place-lamp-glow',
+        data: lamps.filter((lamp) => lamp.glow[3] > 0),
+        pickable: false,
+        radiusUnits: 'pixels',
+        getPosition: (row) => row.position,
+        getRadius: (row) => (row.near ? 5 : 2.2),
+        getFillColor: (row) => row.glow,
+      }),
+      new TextLayer<{ position: [number, number, number]; text: string }>({
+        id: 'tpl-place-notes',
+        data: [...notes, ...subLabels, ...utilLabels],
+        billboard: true,
+        sizeUnits: 'pixels',
+        getPosition: (row) => row.position,
+        getText: (row) => row.text,
+        getSize: 11,
+        getColor: [214, 218, 222, 220],
+        fontFamily: 'Inter, sans-serif',
+      }),
+    ];
+    layerKey = key;
+    publish(layers);
+  }).catch(() => { /* the next settle tries again */ });
+}

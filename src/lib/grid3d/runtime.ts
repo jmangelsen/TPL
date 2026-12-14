@@ -4,11 +4,13 @@ import type { Layer } from '@deck.gl/core';
 import type { PlantDraft, SpanDraft, TowerDraft } from './assemble';
 import { bladeLayer, staticGridLayers } from './deckLayers';
 import { clearDrapedLayers, maskBasemapBuildings, syncDrapedLayers } from './drape';
-import type { BBox } from './geo';
+import { haversineM, type BBox } from './geo';
 import { rememberGridRecords } from './records';
 import { seatScene, type SeatedScene } from './scene';
 import { loadGridTiles } from './tileSource';
 import type { SolarArray, WindTurbine } from './usgs';
+import { detailFade } from './lod';
+import { loadPlace, placeHits, placePower } from '../places/localExtract';
 import { voltageAllowed } from './voltage';
 
 export type GridLoadInput = {
@@ -30,6 +32,7 @@ type Bundle = {
 const emptyAssembled = (): Bundle['assembled'] => ({ towers: [], spans: [], plants: [] });
 
 let staticKey = '';
+let staticFade = -1;
 let staticLayers: Layer[] = [];
 
 const wantTech = (techOn: Record<string, boolean> | null, tech: string) => techOn == null || techOn[tech] !== false;
@@ -64,6 +67,21 @@ export async function loadBundle(
       };
       bundle.turbines = input.plantsVisible && wantTech(input.techOn, 'Wind') ? tiles.turbines : [];
       bundle.solar = input.plantsVisible && wantTech(input.techOn, 'Solar') ? tiles.solar : [];
+      const place = input.transmissionVisible ? placeHits(input.bbox) : null;
+      if (place) {
+        try {
+          const extract = await loadPlace(place);
+          const extra = placePower(extract, bands);
+          const towers = bundle.assembled.towers;
+          const addedTowers = extra.towers.filter((tower) => !towers.some((have) => haversineM([have.lng, have.lat], [tower.lng, tower.lat]) < 12));
+          bundle.assembled.towers = [...towers, ...addedTowers].slice(0, 4000);
+          const spans = bundle.assembled.spans;
+          const addedSpans = extra.spans.filter((span) => !spans.some((have) => have.id === span.id));
+          bundle.assembled.spans = [...spans, ...addedSpans].slice(0, 6000);
+        } catch (err) {
+          errors.push(err instanceof Error ? err.message : 'local grid extract failed');
+        }
+      }
       onPartial?.(bundle, errors, false);
     }
   } catch (err) {
@@ -94,11 +112,13 @@ export function seatBundle(bundle: Bundle, input: Omit<GridLoadInput, 'signal'>,
 
 /** Deck layers for one scene. Blade orientation is the only thing that changes while spinning. */
 export function layersFor(scene: SeatedScene, spinDeg: number, rebuildStatic: boolean, zoom = 16): Layer[] {
-  const key = `${scene.key}@${zoom.toFixed(1)}`;
-  if (rebuildStatic || key !== staticKey) {
+  const fade = detailFade(zoom);
+  const geometryChanged = rebuildStatic || scene.key !== staticKey;
+  if (geometryChanged || Math.abs(fade - staticFade) > 0.01) {
     staticLayers = staticGridLayers(scene, zoom);
-    staticKey = key;
-    rememberGridRecords(scene.records);
+    staticKey = scene.key;
+    staticFade = fade;
+    if (geometryChanged) rememberGridRecords(scene.records);
   }
   const blades = bladeLayer(scene.turbines, spinDeg);
   return blades ? [...staticLayers, blades] : staticLayers;
@@ -106,6 +126,7 @@ export function layersFor(scene: SeatedScene, spinDeg: number, rebuildStatic: bo
 
 export function resetLayers(): void {
   staticKey = '';
+  staticFade = -1;
   staticLayers = [];
 }
 

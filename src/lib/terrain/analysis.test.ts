@@ -6,6 +6,7 @@ import {
   profileStats,
   resampleLine,
   slopeBand,
+  clampTerrainExaggeration,
   exaggerationForZoom,
   slopePercentFromNeighbors,
   terrariumCellMeters,
@@ -125,16 +126,21 @@ function near(actual: number, expected: number, tol: number, msg: string): void 
 }
 
 {
-  near(exaggerationForZoom(4, 1.5), 4, 0.02, 'regional exaggeration');
-  near(exaggerationForZoom(5, 1.5), 4, 0.02, 'zoom 5');
-  near(exaggerationForZoom(8, 1.5), 3, 0.02, 'zoom 8');
-  near(exaggerationForZoom(12, 1.5), 1.5, 0.02, 'close zoom');
-  near(exaggerationForZoom(14, 1.5), 1.5, 0.02, 'closer than 12');
-  const mid = exaggerationForZoom(6.5, 1.5);
-  assert(mid < 4 && mid > 3, 'eases between zoom 5 and 8');
-  near(exaggerationForZoom(12, 3), 3, 0.02, 'slider scales the close-in value');
-  assert(exaggerationForZoom(5, 5) <= 5, 'exaggeration stays inside the slider cap');
-  assert(exaggerationForZoom(8, 1) > 1, 'a 1× close-in slider still lifts a regional view');
+  assert(exaggerationForZoom(4, 1) === 1, 'regional zoom stays at true scale');
+  assert(exaggerationForZoom(8, 1) === 1, 'zoom 8 stays at true scale');
+  assert(exaggerationForZoom(12, 1) === 1, 'close zoom stays at true scale');
+  assert(exaggerationForZoom(15.5, 1) === 1, 'a river view stays at true scale');
+  assert(exaggerationForZoom(5, 3) === 3, 'the slider can reach 3× at every zoom');
+  assert(exaggerationForZoom(14, 3) === 3, '3× does not grow when the camera comes in');
+  assert(exaggerationForZoom(6, 5) === 3, 'a 5× slider request clamps to 3×');
+  assert(exaggerationForZoom(8, 1) === exaggerationForZoom(14, 1), 'zoom does not ramp the mesh');
+  assert(clampTerrainExaggeration(-18.43074485141805) === 0, 'the MapLibre guard turns a negative exaggeration into 0');
+  assert(clampTerrainExaggeration(-0.001) === 0, 'a tiny negative exaggeration becomes 0');
+  assert(clampTerrainExaggeration(0) === 0, 'zero stays a legal MapLibre value');
+  assert(clampTerrainExaggeration(1) === 1, 'true scale passes through');
+  assert(clampTerrainExaggeration(3) === 3, 'the top of the slider passes through');
+  assert(clampTerrainExaggeration(Number.NaN) === 0, 'a non-finite exaggeration becomes 0');
+  assert(clampTerrainExaggeration(Number.POSITIVE_INFINITY) === 0, 'infinity becomes 0');
 }
 
 {
@@ -206,16 +212,14 @@ function near(actual: number, expected: number, tol: number, msg: string): void 
   assert(darkArterial > 2 && darkArterial < 20, 'a dark highway keeps only a thin string of lamps');
   const arterialLook = styleLamp(-104.99, 39.74, 'arterial', 1);
   const residentialLook = styleLamp(-104.99, 39.74, 'residential', 1);
-  assert(arterialLook.haloPx > arterialLook.corePx, 'each lamp has a halo larger than its core');
+  assert(arterialLook.haloPx > arterialLook.corePx * 4, 'each lamp is a soft pool, not a hard dot');
   assert(arterialLook.core[3] > residentialLook.core[3], 'residential lamps are dimmer than arterials');
-  let ledArterial = 0;
-  let ledResidential = 0;
+  assert(arterialLook.core[0] > 220 && arterialLook.core[2] > 160 && arterialLook.core[2] < arterialLook.core[0], 'lamps are pale warm white, not line orange');
   for (let i = 0; i < 60; i++) {
     const lng = -105 + i * 0.004;
-    if (styleLamp(lng, 39.74, 'arterial', 1).core[2] > 140) ledArterial += 1;
-    if (styleLamp(lng, 39.74, 'residential', 1).core[2] > 140) ledResidential += 1;
+    const look = styleLamp(lng, 39.74, i % 2 ? 'arterial' : 'residential', 1);
+    assert(look.core[2] > 160, 'no lamp falls back to sodium orange');
   }
-  assert(ledArterial > ledResidential, 'arterials mix in more 4000K lamps than residential streets');
   const same = pointsAlongLine(line, 65);
   const again = pointsAlongLine(line, 65);
   assert(same.length === again.length && same[0][0] === again[0][0], 'lamp positions do not reshuffle');
