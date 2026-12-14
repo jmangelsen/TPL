@@ -3,6 +3,7 @@ import type { Map as MapLibreMap } from 'maplibre-gl';
 import { isCameraMoving, setCameraMoving } from '../map/cameraMotion';
 import { perfMark } from '../map/perf';
 import { syncPlaceLayers } from '../places/localExtract';
+import { centerInLongmont, longmontPavementLayers, whenRoadSurfaceReady } from '../places/roadSurface';
 import { pointInRing, seatFootprint, seatOnTerrain, type LngLat } from '../seating';
 import { setCityDeckLayers } from './cityBridge';
 import {
@@ -111,18 +112,19 @@ function rememberStock(map: MapLibreMap, id: string): void {
   }
 }
 
-function suppressStock(map: MapLibreMap, zoom: number): void {
+function suppressStock(map: MapLibreMap, zoom: number, hold = false): void {
   const streetIds = new Set([...STOCK_ROADS, ...stockStreetIds(map)]);
+  const hideStreets = zoom >= STREET_MIN_ZOOM && !hold;
   for (const id of streetIds) {
     rememberStock(map, id);
     if (!map.getLayer(id)) continue;
-    try { map.setLayoutProperty(id, 'visibility', zoom >= STREET_MIN_ZOOM ? 'none' : stockVisibility.get(id) ?? 'visible'); }
+    try { map.setLayoutProperty(id, 'visibility', hideStreets ? 'none' : stockVisibility.get(id) ?? 'visible'); }
     catch { /* layer gone */ }
   }
   for (const id of STOCK_PATHS) {
     rememberStock(map, id);
     if (!map.getLayer(id)) continue;
-    try { map.setLayoutProperty(id, 'visibility', zoom >= SIDEWALK_MIN_ZOOM ? 'none' : stockVisibility.get(id) ?? 'visible'); }
+    try { map.setLayoutProperty(id, 'visibility', zoom >= SIDEWALK_MIN_ZOOM && !hold ? 'none' : stockVisibility.get(id) ?? 'visible'); }
     catch { /* layer gone */ }
   }
 }
@@ -478,20 +480,26 @@ function publishMasses(map: MapLibreMap, night: number): void {
   if (viewKey === massStamp) return;
   massStamp = viewKey;
   const cityStarted = performance.now();
-  const roads = zoom >= STREET_MIN_ZOOM ? buildRoads(map, night, ex, center.lng, center.lat) : emptyRoads();
-  if (zoom < STREET_MIN_ZOOM) {
+  const local = centerInLongmont(center.lng, center.lat);
+  const surface = local ? longmontPavementLayers(map, night, zoom) : null;
+  if (surface?.pending) waitingForDem = true;
+  else if (local) waitingForDem = false;
+  if (local) suppressStock(map, zoom, Boolean(surface?.pending));
+  const surfaceLayers = surface?.layers ?? [];
+  const roads = !local && zoom >= STREET_MIN_ZOOM ? buildRoads(map, night, ex, center.lng, center.lat) : emptyRoads();
+  if (!local && zoom < STREET_MIN_ZOOM) {
     syncCorridors(map, zoom, [], center.lng, center.lat);
     syncSeats(map, []);
     waitingForDem = false;
-  } else if (!roads.missedDem) {
+  } else if (!local && !roads.missedDem) {
     syncCorridors(map, zoom, roads.corridors, center.lng, center.lat);
     syncSeats(map, roads.seats);
     waitingForDem = false;
-  } else waitingForDem = true;
+  } else if (!local) waitingForDem = true;
   const showMasses = buildingsOn && zoom >= MASS_MIN_ZOOM && !BUILDING_FACADE_TEXTURE;
   if (!showMasses) {
     hideFlatFootprints(map, false);
-    const layers = roadLayers(roads, center.lat);
+    const layers = [...surfaceLayers, ...roadLayers(roads, center.lat)];
     if (!layers.length && emptyTries < 8) {
       emptyTries += 1;
       massStamp = '';
@@ -609,6 +617,7 @@ function publishMasses(map: MapLibreMap, night: number): void {
   const emit = (rows: FarMass[]) => {
     hideFlatFootprints(map, slices.length + rows.length > 0);
     setCityDeckLayers([
+      ...surfaceLayers,
       ...roadLayers(roads, center.lat),
       new PolygonLayer<FarMass>({
         id: 'tpl-building-far',
@@ -752,6 +761,7 @@ function hook(map: MapLibreMap): void {
   const host = map as MapLibreMap & { __tplCityHooked?: boolean };
   if (host.__tplCityHooked) return;
   host.__tplCityHooked = true;
+  whenRoadSurfaceReady(() => { massStamp = ''; if (sceneOn) schedule(map, 40); });
   const later = () => { if (sceneOn) schedule(map, 160); };
   map.on('movestart', () => {
     setCameraMoving(true);

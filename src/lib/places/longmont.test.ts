@@ -18,4 +18,6 @@ test('Longmont lamps are the OSM street_lamp nodes, and spans use real poles', (
   assert.ok((counts['100-229']?.substations ?? 0) >= 5);
   assert.equal(power.spans.length, 241);
   assert.equal(power.unmapped.length, 22);
+  assert.ok(place.bbox[2] >= -105.001, 'the extract reaches Union Reservoir');
+  assert.ok(place.waterAreas.some((area) => area.name === 'Union Reservoir'));
 });

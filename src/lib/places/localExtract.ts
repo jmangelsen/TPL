@@ -50,7 +50,9 @@ export type PlaceExtract = {
   utilities: Utility[];
 };
 
-const LONGMONT: PlaceBBox = { id: 'longmont', west: -105.2, south: 40.12, east: -105.05, north: 40.22 };
+/** East edge includes Union Reservoir. Lamps were only mapped through -105.05. */
+const LONGMONT: PlaceBBox = { id: 'longmont', west: -105.2, south: 40.12, east: -105.0, north: 40.22 };
+const LAMP_EAST = -105.05;
 
 /** Registered places. Widen the map by adding a row and a JSON file. */
 export const PLACES: PlaceBBox[] = [LONGMONT];
@@ -71,7 +73,10 @@ export function placeHits(bbox: BBox): PlaceBBox | null {
 }
 
 export function insideMappedLamps(lng: number, lat: number): boolean {
-  return PLACES.some((place) => lng >= place.west && lng <= place.east && lat >= place.south && lat <= place.north);
+  return PLACES.some((place) => {
+    const east = place.id === 'longmont' ? LAMP_EAST : place.east;
+    return lng >= place.west && lng <= east && lat >= place.south && lat <= place.north;
+  });
 }
 
 export function loadPlace(place: PlaceBBox): Promise<PlaceExtract> {

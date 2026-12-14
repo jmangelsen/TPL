@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { Map as MapLibreMap } from 'maplibre-gl';
 import { highlightLinesForEvents } from '../../../lib/outageBanner/intersectLines';
 import type { BannerEvent } from '../../../lib/outageBanner/types';
+import { nwsHitsView } from '../../../lib/outageBanner/viewFilter';
 import { setOutageLineData } from './outageLineLayers';
 import { useOutageEvents } from './useOutageEvents';
 import './outageBanner.css';
@@ -38,18 +39,60 @@ function fitEvent(map: MapLibreMap, event: BannerEvent) {
   });
 }
 
+function sameBanner(a: BannerEvent[], b: BannerEvent[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i].id !== b[i].id || a[i].title !== b[i].title || a[i].stale !== b[i].stale || a[i].asOfLabel !== b[i].asOfLabel) return false;
+  }
+  return true;
+}
+
+function localEvents(map: MapLibreMap, events: BannerEvent[]): BannerEvent[] {
+  const bounds = map.getBounds();
+  const center = map.getCenter();
+  const view = { west: bounds.getWest(), south: bounds.getSouth(), east: bounds.getEast(), north: bounds.getNorth() };
+  return events.filter((event) => nwsHitsView(event, view, center));
+}
+
 export function OutageBanner({ mapRef, mapReady }: OutageBannerProps) {
-  const { events, visible, dismiss, fixtureOn, setFixtureOn, dev } = useOutageEvents();
+  const { events, dismiss, fixtureOn, setFixtureOn, dev } = useOutageEvents();
   const [menuOpen, setMenuOpen] = useState(false);
+  const [shown, setShown] = useState<BannerEvent[]>([]);
   const rootRef = useRef<HTMLDivElement>(null);
-  const top = visible[0];
-  const rest = visible.slice(1);
+  const top = shown[0];
+  const rest = shown.slice(1);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !mapReady) {
+      setShown((prev) => {
+        const next = events.filter((event) => event.kind !== 'nws');
+        return sameBanner(prev, next) ? prev : next;
+      });
+      return;
+    }
+    const apply = () => {
+      const next = localEvents(map, events);
+      setShown((prev) => (sameBanner(prev, next) ? prev : next));
+    };
+    apply();
+    let timer = 0;
+    const onIdle = () => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(apply, 450);
+    };
+    map.on('idle', onIdle);
+    return () => {
+      map.off('idle', onIdle);
+      window.clearTimeout(timer);
+    };
+  }, [events, mapReady, mapRef]);
 
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !mapReady) return;
     const controller = new AbortController();
-    highlightLinesForEvents(events, controller.signal)
+    highlightLinesForEvents(shown, controller.signal)
       .then((collection) => {
         if (!controller.signal.aborted) setOutageLineData(map, collection);
       })
@@ -57,7 +100,7 @@ export function OutageBanner({ mapRef, mapReady }: OutageBannerProps) {
         if (!controller.signal.aborted) setOutageLineData(map, { type: 'FeatureCollection', features: [] });
       });
     return () => controller.abort();
-  }, [events, mapReady, mapRef]);
+  }, [shown, mapReady, mapRef]);
 
   useEffect(() => {
     if (!menuOpen) return;
@@ -125,7 +168,7 @@ export function OutageBanner({ mapRef, mapReady }: OutageBannerProps) {
                 +{rest.length} more
               </button>
             )}
-            <button type="button" className="tpl-outage-dismiss" aria-label="Dismiss for this session" onClick={dismiss}>
+            <button type="button" className="tpl-outage-dismiss" aria-label="Dismiss for this session" onClick={() => dismiss(shown.map((event) => event.id))}>
               ×
             </button>
           </div>
