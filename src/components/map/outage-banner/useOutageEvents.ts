@@ -1,6 +1,5 @@
 import { useEffect, useState } from 'react';
 import { fetchLiveSnapshot, loadDevFixture } from '../../../lib/outageBanner/liveClient';
-import { eventTouchesHighVoltage } from '../../../lib/outageBanner/intersectLines';
 import { mergeRanked, rankSnapshot } from '../../../lib/outageBanner/rankEvents';
 import { OUTAGE_BANNER_THRESHOLDS } from '../../../lib/outageBanner/thresholds';
 import type { BannerEvent } from '../../../lib/outageBanner/types';
@@ -34,23 +33,14 @@ export function useOutageEvents() {
     const controller = new AbortController();
     let timer = 0;
 
-    const publish = async (snapshot: Awaited<ReturnType<typeof fetchLiveSnapshot>>) => {
+    const publish = (snapshot: Awaited<ReturnType<typeof fetchLiveSnapshot>>) => {
+      // A failed refresh keeps the last good list. Clearing here, then filling
+      // again after the line check, was the banner blinking on and off.
+      if (!snapshot) return;
       const ranked = rankSnapshot(snapshot);
       if (controller.signal.aborted) return;
-      setEvents(ranked.ready);
-      const confirmed: BannerEvent[] = [];
-      for (const event of ranked.pendingNws) {
-        if (controller.signal.aborted) return;
-        try {
-          if (await eventTouchesHighVoltage(event, controller.signal)) {
-            confirmed.push({ ...event, pendingHighVoltage: false });
-          }
-        } catch {
-          /* a failed tile read drops the alert rather than inventing a hit */
-        }
-      }
-      if (controller.signal.aborted) return;
-      setEvents(mergeRanked(ranked.ready, confirmed));
+      const weather = ranked.pendingNws.map((event) => ({ ...event, pendingHighVoltage: false }));
+      setEvents(mergeRanked(ranked.ready, weather));
     };
 
     if (fixtureOn && dev) {
@@ -73,8 +63,9 @@ export function useOutageEvents() {
 
   const visible = events.filter((event) => !dismissed.includes(event.id));
 
-  const dismiss = () => {
-    const ids = Array.from(new Set([...dismissed, ...visible.map((event) => event.id)]));
+  const dismiss = (only?: string[]) => {
+    const extra = only && only.length ? only : visible.map((event) => event.id);
+    const ids = Array.from(new Set([...dismissed, ...extra]));
     setDismissed(ids);
     try { sessionStorage.setItem(DISMISS_KEY, JSON.stringify(ids)); } catch { /* private mode */ }
   };

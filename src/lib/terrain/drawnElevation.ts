@@ -17,7 +17,7 @@ function meshOf(map: Map): TerrainMesh | undefined {
 
 /** ~18 m cells. A line sampled every 60 m reuses the cell instead of asking the mesh again. */
 const SEAT_CELL = 5000;
-const SEAT_CACHE_MAX = 24_000;
+const SEAT_CACHE_MAX = 80_000;
 const seatCache = new globalThis.Map<string, number>();
 
 export function clearSeatingCache(): void {
