@@ -61,10 +61,13 @@ export function farBuildingColor(night: number): [number, number, number, number
  * Lakes are a light natural blue with a pale edge and a thin sheen.
  * Yellow and orange stay on the voltage lines.
  */
-export const WATER_FILL: [number, number, number, number] = [88, 154, 176, 168];
+export const WATER_FILL: [number, number, number, number] = [88, 154, 176, 214];
 export const WATER_SHEEN: [number, number, number, number] = [214, 232, 236, 40];
 export const WATER_EDGE: [number, number, number, number] = [198, 222, 228, 128];
 export const WATERWAY_COLOR: [number, number, number, number] = [112, 148, 160, 186];
+/** Basemap lakes. Lighter than the old near-black navy, still clear of the voltage hues. */
+export const BASEMAP_WATER = '#3f7386';
+export const BASEMAP_WATERWAY = '#7094a0';
 
 /** Pixel width by waterway class. Regional zoom stays thin; ditches stay thinner than rivers. */
 export function waterwayWidthPx(kind: string | null | undefined, zoom: number): number {
@@ -79,6 +82,20 @@ export function waterwayWidthPx(kind: string | null | undefined, zoom: number): 
   };
   const pair = span[kind ?? ''] ?? [0.4, 1.1];
   return pair[0] + (pair[1] - pair[0]) * t;
+}
+
+/** Basemap waterway width. Class sets the thickness, and regional zoom stays thin. */
+export function basemapWaterwayWidth(): unknown[] {
+  const stop = (zoom: number): unknown[] => [
+    'match', ['get', 'class'],
+    'river', waterwayWidthPx('river', zoom),
+    'stream', waterwayWidthPx('stream', zoom),
+    'canal', waterwayWidthPx('canal', zoom),
+    'ditch', waterwayWidthPx('ditch', zoom),
+    'drain', waterwayWidthPx('drain', zoom),
+    waterwayWidthPx(null, zoom),
+  ];
+  return ['interpolate', ['linear'], ['zoom'], 9, stop(9), 13, stop(13), 16, stop(16)];
 }
 
 export interface StreetClass {

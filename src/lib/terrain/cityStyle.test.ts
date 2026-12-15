@@ -4,9 +4,12 @@ import {
   buildingMaterial,
   farBuildingColor,
   farBuildingMaterial,
+  BASEMAP_WATER,
+  BASEMAP_WATERWAY,
   WATER_EDGE,
   WATER_FILL,
   WATERWAY_COLOR,
+  basemapWaterwayWidth,
   waterwayWidthPx,
   edgeColor,
   curbOffsetMeters,
@@ -107,7 +110,14 @@ function near(actual: number, expected: number, tol: number, msg: string): void 
   assert(farBuildingColor(1)[0] > 90, 'distant night masses are lighter than the basemap');
   const hex = (c: [number, number, number, number]) => `#${c.slice(0, 3).map((n) => n.toString(16).padStart(2, '0')).join('')}`;
   assert(!conflictsWithVoltage(hex(WATER_FILL)) && !conflictsWithVoltage(hex(WATERWAY_COLOR)), 'water stays out of the voltage yellow and orange');
-  assert(WATER_FILL[2] > WATER_FILL[0] + 50 && WATER_FILL[0] > 60 && WATER_FILL[3] < 200, 'lakes are a light natural blue, not an opaque navy slab');
+  assert(WATER_FILL[2] > WATER_FILL[0] + 50 && WATER_FILL[0] > 60 && WATER_FILL[3] > 180 && WATER_FILL[3] < 235, 'lakes are a light natural blue, not an opaque navy slab');
+  assert(!conflictsWithVoltage(BASEMAP_WATER) && !conflictsWithVoltage(BASEMAP_WATERWAY), 'basemap water stays out of the voltage yellow and orange');
+  const basemapLake = Number.parseInt(BASEMAP_WATER.slice(1), 16);
+  assert(((basemapLake >> 16) & 255) > 40 && (basemapLake & 255) > 100, 'basemap lakes are a lighter blue, not the near-black navy');
+  const at13 = (basemapWaterwayWidth() as unknown[])[6] as unknown[];
+  const river = at13[at13.indexOf('river') + 1] as number;
+  const ditch = at13[at13.indexOf('ditch') + 1] as number;
+  assert(ditch < river && river < 3.4, 'a basemap river at city zoom is thinner than the old band, and a ditch is thinner still');
   assert(WATER_EDGE[0] > WATER_FILL[0] && WATER_EDGE[3] < 180, 'the shoreline is a softer, lighter edge');
   assert(WATERWAY_COLOR[2] > WATERWAY_COLOR[0], 'waterways stay blue');
   const chroma = Math.max(WATERWAY_COLOR[0], WATERWAY_COLOR[1], WATERWAY_COLOR[2]) - Math.min(WATERWAY_COLOR[0], WATERWAY_COLOR[1], WATERWAY_COLOR[2]);
