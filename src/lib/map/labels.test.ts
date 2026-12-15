@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { dedupeLabels, primaryName, selectPlaceLabels, showsPlanningTag } from './labels.ts';
+import { dedupeLabels, PLACE_NOTE_HALO_PX, PLACE_NOTE_LIFT_M, PLACE_NOTE_MAX_WIDTH_EM, PLACE_NOTE_OFFSET, primaryName, selectPlaceLabels, showsPlanningTag } from './labels.ts';
 
 test('a compound road name keeps the part before the semicolon', () => {
   assert.equal(primaryName('EAST COUNTY LINE ROAD;COUNTY ROAD 1'), 'EAST COUNTY LINE ROAD');
@@ -44,6 +44,14 @@ test('a substation label yields to another label that would stack on it', () => 
   assert.equal(kept.filter((row) => row.text === 'Terry Substation').length, 0);
   assert.equal(kept.filter((row) => row.text === 'Lyons Substation').length, 1);
   assert.equal(kept.filter((row) => row.text === 'Bowen Street').length, 1);
+});
+
+test('a substation note is offset off the conductor and stays one line', () => {
+  assert.ok(PLACE_NOTE_OFFSET[1] >= 1.75);
+  assert.ok(PLACE_NOTE_HALO_PX >= 3.4);
+  assert.ok(PLACE_NOTE_LIFT_M >= 8);
+  assert.ok(PLACE_NOTE_MAX_WIDTH_EM >= 14);
+  assert.ok('Meadow Substation'.length <= PLACE_NOTE_MAX_WIDTH_EM + 2);
 });
 
 test('the planning tag stays off overhead and transmission circuits', () => {

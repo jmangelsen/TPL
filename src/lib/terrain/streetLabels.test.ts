@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { streetLabelPoints, type StreetBlock, type StreetRoad } from './streetLabels.ts';
+import { streetLabelPoints, type StreetBlock, type StreetRoad, type StreetView } from './streetLabels.ts';
 
 const LAT = 40.1672;
 const LNG = -105.1015;
@@ -47,6 +47,59 @@ test('an open street stays just above the road', () => {
   }], []);
   assert.ok(labels.length >= 1);
   assert.ok(labels.every((label) => label.liftM === 4));
+});
+
+const pitched: StreetView = {
+  centerLng: LNG,
+  centerLat: LAT,
+  zoom: 15.2,
+  pitch: 68,
+  bearing: 0,
+  width: 1100,
+  height: 800,
+};
+
+test('the same street from two tiles is one label, at a fixed size', () => {
+  const roads: StreetRoad[] = [
+    { name: 'Whitehall Drive', kind: 'residential', line: [at(0, 10), at(180, 10)] },
+    { name: 'Whitehall Drive', kind: 'residential', line: [at(2, 18), at(180, 18)] },
+    { name: 'Red Oak Drive', kind: 'residential', line: [at(0, 40), at(160, 40)] },
+    { name: 'Red Oak Drive', kind: 'residential', line: [at(1, 48), at(160, 48)] },
+  ];
+  const labels = streetLabelPoints(roads, [], pitched);
+  assert.equal(labels.filter((label) => label.text === 'Whitehall Drive').length, 1);
+  assert.equal(labels.filter((label) => label.text === 'Red Oak Drive').length, 1);
+  assert.ok(labels.every((label) => label.sizePx === 13));
+});
+
+test('a long minor road keeps one label, and the horizon stays clear of minor names', () => {
+  const near: StreetRoad[] = [];
+  for (let i = 0; i < 5; i++) {
+    const north = 30 + i * 140;
+    near.push({ name: 'Cedarwood Drive', kind: 'residential', line: [at(0, north), at(120, north)] });
+  }
+  const far: StreetRoad[] = [];
+  for (let i = 0; i < 30; i++) {
+    far.push({
+      name: `Court ${i}`,
+      kind: 'service',
+      line: [at(-40 + (i % 6) * 30, 1800 + Math.floor(i / 6) * 40), at(80, 1800 + Math.floor(i / 6) * 40)],
+    });
+  }
+  const labels = streetLabelPoints([...near, ...far], [], pitched);
+  assert.equal(labels.filter((label) => label.text === 'Cedarwood Drive').length, 1);
+  assert.equal(labels.filter((label) => label.text.startsWith('Court')).length, 0);
+});
+
+test('an arterial can keep a label farther out than a minor road', () => {
+  const labels = streetLabelPoints([
+    { name: 'East 17th Avenue', kind: 'primary', line: [at(-200, 900), at(400, 900)] },
+    { name: 'Pace Street', kind: 'residential', line: [at(-40, 900), at(80, 900)] },
+  ], [], pitched);
+  const avenue = labels.filter((label) => label.text === 'East 17th Avenue');
+  assert.ok(avenue.length >= 1 && avenue.length <= 2);
+  assert.equal(labels.filter((label) => label.text === 'Pace Street').length, 0);
+  assert.ok(labels.every((label) => label.sizePx <= 13));
 });
 
 test('a road buried in a footprint gets no label', () => {

@@ -32,6 +32,8 @@ export interface ViewBounds {
 export interface Footprint {
   ring: [number, number][];
   props: Record<string, unknown>;
+  id?: string;
+  zoom?: number;
 }
 
 const cache = new Map<string, Footprint[]>();
@@ -215,9 +217,11 @@ async function fetchTile(template: string, tile: TileId): Promise<Footprint[]> {
   for (let i = 0; i < layer.length; i++) {
     const feature = layer.feature(i);
     const props = (feature.properties ?? {}) as Record<string, unknown>;
+    const rawId = feature.id || props.osm_id || props.osmid || props.id;
+    const id = rawId ? String(rawId) : undefined;
     const geometry = feature.toGeoJSON(tile.x, tile.y, tile.z).geometry as { type?: string; coordinates?: unknown };
     for (const ring of ringsOf(geometry)) {
-      if (ring.length >= 4) rows.push({ ring, props });
+      if (ring.length >= 4) rows.push({ ring, props, id, zoom: tile.z });
     }
   }
   return rows;

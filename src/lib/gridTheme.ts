@@ -272,7 +272,7 @@ function tuneBoundary(map: any, id: string): void {
 export function styleRoadNameLayer(map: any, id: string): void {
   try { map.setLayoutProperty(id, 'visibility', 'visible'); } catch { /* optional */ }
   try { map.setLayerZoomRange(id, 13, 24); } catch { /* optional */ }
-  try { map.setLayoutProperty(id, 'text-size', ['interpolate', ['linear'], ['zoom'], 13, 12, 16, 14]); } catch { /* optional */ }
+  try { map.setLayoutProperty(id, 'text-size', ['interpolate', ['linear'], ['zoom'], 13, 11, 15, 13, 19, 13]); } catch { /* optional */ }
   if (!/shield/.test(id)) {
     try { map.setLayoutProperty(id, 'text-field', primaryNameField()); } catch { /* optional */ }
   }
@@ -280,7 +280,7 @@ export function styleRoadNameLayer(map: any, id: string): void {
   try { map.setLayoutProperty(id, 'text-rotation-alignment', 'map'); } catch { /* optional */ }
   try { map.setLayoutProperty(id, 'text-pitch-alignment', 'viewport'); } catch { /* optional */ }
   try { map.setLayoutProperty(id, 'text-max-angle', 30); } catch { /* optional */ }
-  try { map.setLayoutProperty(id, 'symbol-spacing', 240); } catch { /* optional */ }
+  try { map.setLayoutProperty(id, 'symbol-spacing', 420); } catch { /* optional */ }
   try { map.setLayoutProperty(id, 'text-allow-overlap', false); } catch { /* optional */ }
   try { map.setLayoutProperty(id, 'text-ignore-placement', false); } catch { /* optional */ }
   try { map.setLayoutProperty(id, 'text-padding', 10); } catch { /* optional */ }

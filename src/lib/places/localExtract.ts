@@ -29,7 +29,7 @@ import {
   structureHeight,
 } from '../grid3d/towerHeight';
 import { parseVoltageKv, voltageAllowed, voltageBandId } from '../grid3d/voltage';
-import { PLANNING_NOTE, primaryName, selectPlaceLabels, showsPlanningTag, UNMAPPED_MIN_ZOOM } from '../map/labels';
+import { PLACE_NOTE_HALO_PX, PLACE_NOTE_LIFT_M, PLACE_NOTE_MAX_WIDTH_EM, PLACE_NOTE_OFFSET, PLANNING_NOTE, primaryName, selectPlaceLabels, showsPlanningTag, UNMAPPED_MIN_ZOOM } from '../map/labels';
 import { sampleSeatingTerrain } from '../terrain/drawnElevation';
 import { WATER_EDGE, WATER_FILL, WATER_SHEEN, WATERWAY_COLOR, waterwayWidthPx } from '../terrain/cityStyle';
 import { cleanLineElevations, shorelineElevation, waterParts } from '../terrain/surfaceHeights';
@@ -300,21 +300,22 @@ function syncPlaceNoteLayer(map: object, rows: NoteRow[]): void {
       'text-field': ['get', 'text'],
       'text-font': font,
       'text-size': 12,
-      'text-padding': 10,
-      'text-optional': true,
-      'text-allow-overlap': false,
-      'text-ignore-placement': false,
+      'text-padding': 8,
+      'text-max-width': PLACE_NOTE_MAX_WIDTH_EM,
+      'text-optional': false,
+      'text-allow-overlap': true,
+      'text-ignore-placement': true,
       'text-keep-upright': true,
       'text-pitch-alignment': 'viewport',
       'text-anchor': 'top',
-      'text-offset': [0, 1.75],
+      'text-offset': PLACE_NOTE_OFFSET,
       'symbol-sort-key': ['get', 'sort'],
       'symbol-height-anchor': 'ground',
     };
     const paint: Record<string, unknown> = {
       'text-color': '#d7dee6',
       'text-halo-color': '#0b1016',
-      'text-halo-width': 3.4,
+      'text-halo-width': PLACE_NOTE_HALO_PX,
     };
     if (live.getLayer && !live.getLayer('tpl-place-notes')) {
       live.addLayer?.({
@@ -329,7 +330,7 @@ function syncPlaceNoteLayer(map: object, rows: NoteRow[]): void {
       for (const [name, value] of Object.entries(layout)) live.setLayoutProperty?.('tpl-place-notes', name, value);
       for (const [name, value] of Object.entries(paint)) live.setPaintProperty?.('tpl-place-notes', name, value);
     }
-    try { live.setLayoutProperty?.('tpl-place-notes', 'symbol-height-offset', 8); } catch { /* point symbols only */ }
+    try { live.setLayoutProperty?.('tpl-place-notes', 'symbol-height-offset', PLACE_NOTE_LIFT_M); } catch { /* point symbols only */ }
     live.moveLayer?.('tpl-place-notes');
   } catch { /* the style is still settling */ }
 }
