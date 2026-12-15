@@ -2,6 +2,7 @@
    Canonical colors and zoom tiers live in gridStyle.ts. */
 import { FUEL_PALETTE, PLANT_CAPACITY_FILTER as PLANT_MW_FILTER, VOLTAGE_TIERS } from './gridStyle';
 import { primaryNameField } from './map/labels';
+import { BASEMAP_WATER, BASEMAP_WATERWAY, basemapWaterwayWidth } from './terrain/cityStyle';
 
 export const TX_BAND_DEFS = VOLTAGE_TIERS.map((tier) => ({
   id: tier.id,
@@ -186,7 +187,7 @@ export const dcHaloOpacity: any = ['interpolate', ['linear'], ['zoom'], 3, 0.06,
 
 
 // Basemap restyle (applied on top of the OpenFreeMap dark style)
-export const GRID_BASEMAP = { land: '#05070a', water: '#0f151e', border: '#1e293b', road: '#0c1118', label: '#7a8798' };
+export const GRID_BASEMAP = { land: '#05070a', water: BASEMAP_WATER, border: '#1e293b', road: '#0c1118', label: '#7a8798' };
 
 /** Restyle the OpenFreeMap dark basemap to the near-black grid-map look. Safe to call after style load. */
 export function restyleBasemap(map: any) {
@@ -200,10 +201,10 @@ export function restyleBasemap(map: any) {
     if (l.type === 'background') set(id, 'background-color', T.land);
     else if (id === 'water') set(id, 'fill-color', T.water);
     else if (id === 'waterway' || id.includes('waterway')) {
-      // The land color made every creek disappear. Keep a blue that is not a voltage hue.
-      set(id, 'line-color', '#2E86B0');
-      set(id, 'line-width', ['interpolate', ['linear'], ['zoom'], 10, 1.1, 13, 2.2, 16, 3.4]);
-      set(id, 'line-opacity', 0.95);
+      // Class and zoom set the width. The blue stays clear of the voltage hues.
+      set(id, 'line-color', BASEMAP_WATERWAY);
+      set(id, 'line-width', basemapWaterwayWidth());
+      set(id, 'line-opacity', 0.72);
     }
     else if (l.type === 'fill' && (l.paint?.['fill-pattern'] || /pattern|hatch/i.test(id))) hide(id);
     else if (l.type === 'fill' && id.startsWith('landcover')) set(id, 'fill-color', T.land);
@@ -303,6 +304,7 @@ export function liftRoadNames(map: any): void {
     if (sourceLayer !== 'transportation_name' && !id.startsWith('highway_name') && !id.startsWith('road_name') && id !== 'tpl-highway-shield') continue;
     try { map.moveLayer(id); } catch { /* style settling */ }
   }
+  try { map.moveLayer('tpl-place-notes'); } catch { /* notes sit above road names and yield to them */ }
 }
 
 function tunePlace(map: any, id: string, set: (id: string, prop: string, val: any) => void): void {

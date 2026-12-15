@@ -29,6 +29,7 @@ import {
   wallBands,
 } from './cityStyle';
 import { buildingGeneration, buildingTilesPending, cachedFootprints, ensureBuildingTiles } from './buildingTiles';
+import { simplifyFootprint } from './footprint';
 import { sampleSeatingTerrain } from './drawnElevation';
 import { reloadGradedTerrain, setTerrainCorridorGroup, type TerrainCorridor } from './gradeDem';
 import { reseatLamps } from './nightPointLayer';
@@ -615,8 +616,8 @@ function publishMasses(map: MapLibreMap, night: number): void {
     const open = item.ring.length > 1 && item.ring[0][0] === item.ring[item.ring.length - 1][0] && item.ring[0][1] === item.ring[item.ring.length - 1][1]
       ? item.ring.slice(0, -1)
       : item.ring;
-    const verts = open.length > 48 ? open.filter((_, i) => i % Math.ceil(open.length / 48) === 0) : open;
-    if (verts.length < 3) continue;
+    const verts = simplifyFootprint(open, 48);
+    if (!verts) continue;
     for (const band of wallBands(height, night, spill)) {
       slices.push({
         ring: verts.map(([lng, lat]) => [lng, lat, base + band.fromM]),
@@ -735,10 +736,9 @@ function publishMasses(map: MapLibreMap, night: number): void {
       const open = item.ring.length > 1 && item.ring[0][0] === item.ring[item.ring.length - 1][0] && item.ring[0][1] === item.ring[item.ring.length - 1][1]
         ? item.ring.slice(0, -1)
         : item.ring;
-      const budget = item.dist > 5000 ? 6 : item.dist > 1800 ? 8 : 10;
-      const stride = open.length > budget ? Math.ceil(open.length / budget) : 1;
-      const verts = stride === 1 ? open : open.filter((_, at) => at % stride === 0);
-      if (verts.length < 3) continue;
+      const budget = item.dist > 5000 ? 16 : item.dist > 1800 ? 24 : 32;
+      const verts = simplifyFootprint(open, budget);
+      if (!verts) continue;
       rows.push({
         ring: verts.map(([lng, lat]) => [lng, lat, point + lift]),
         height,

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { dedupeLabels, primaryName, showsPlanningTag } from './labels.ts';
+import { dedupeLabels, primaryName, selectPlaceLabels, showsPlanningTag } from './labels.ts';
 
 test('a compound road name keeps the part before the semicolon', () => {
   assert.equal(primaryName('EAST COUNTY LINE ROAD;COUNTY ROAD 1'), 'EAST COUNTY LINE ROAD');
@@ -19,6 +19,31 @@ test('the same place name collapses to one label', () => {
   const kept = dedupeLabels(rows);
   assert.equal(kept.filter((row) => row.text === 'Wastewater plant').length, 1);
   assert.equal(kept.length, 2);
+});
+
+test('unmapped structure labels stay off below z15 and never fill the view', () => {
+  const rows = Array.from({ length: 8 }, (_, i) => ({
+    lng: -105.2 + i * 0.02,
+    lat: 40.16,
+    text: 'unmapped structures',
+    kind: 'unmapped',
+  }));
+  assert.equal(selectPlaceLabels(rows, 13.4).length, 0);
+  const close = selectPlaceLabels(rows, 16);
+  assert.ok(close.length > 0 && close.length <= 4);
+  assert.ok(close.every((row) => row.text === 'unmapped structures'));
+});
+
+test('a substation label yields to another label that would stack on it', () => {
+  const rows = [
+    { lng: -105.1015, lat: 40.1672, text: 'Bowen Street', kind: 'named' },
+    { lng: -105.1016, lat: 40.1673, text: 'Terry Substation', kind: 'named' },
+    { lng: -105.09, lat: 40.18, text: 'Lyons Substation', kind: 'named' },
+  ];
+  const kept = selectPlaceLabels(rows, 13.4);
+  assert.equal(kept.filter((row) => row.text === 'Terry Substation').length, 0);
+  assert.equal(kept.filter((row) => row.text === 'Lyons Substation').length, 1);
+  assert.equal(kept.filter((row) => row.text === 'Bowen Street').length, 1);
 });
 
 test('the planning tag stays off overhead and transmission circuits', () => {
