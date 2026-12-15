@@ -1,7 +1,9 @@
 /**
  * Far building footprints keep their corners. Dropping every Nth vertex
- * turns a block into a long sliver, so this simplifies by distance and
- * refuses a ring that collapsed.
+ * turns a block into a long sliver. Simplification may only run while the
+ * ring still has its area. A ring that would collapse is drawn as itself,
+ * or as its oriented box when the source ring is already degenerate.
+ * A footprint is never discarded because it simplified badly.
  */
 
 function toMeters(origin: [number, number], point: [number, number]): [number, number] {
@@ -98,46 +100,98 @@ function douglas(points: [number, number][], tol: number): [number, number][] {
   return points.filter((_, i) => keep[i]);
 }
 
-function collapsed(source: [number, number][], verts: [number, number][]): boolean {
+function fromMeters(origin: [number, number], x: number, y: number): [number, number] {
+  const lat = (origin[1] * Math.PI) / 180;
+  return [origin[0] + x / (111320 * Math.cos(lat)), origin[1] + y / 110540];
+}
+
+/** The source ring is already too thin to extrude as itself. */
+function degenerate(ring: [number, number][]): boolean {
+  if (ring.length < 3) return true;
+  const area = areaM2(ring);
+  if (area < 6) return true;
+  const box = boxSize(ring);
+  return box.short < 1.5 && box.long > 20;
+}
+
+/** Simplification lost the footprint. The caller keeps the previous ring. */
+function lostShape(source: [number, number][], verts: [number, number][]): boolean {
+  if (verts.length < 3) return true;
   const original = areaM2(source);
   const area = areaM2(verts);
-  if (area < 6 || area < original * 0.55) return true;
+  if (!(area > 0) || area < original * 0.55) return true;
   const box = boxSize(verts);
-  if (box.short < 1.5 && box.long > 20) return true;
   const src = boxSize(source);
   if (src.short > 4 && box.short < src.short * 0.35) return true;
   if (box.area > 30 && area / box.area < 0.08 && src.area > 0 && original / src.area > 0.2) return true;
   return false;
 }
 
+/** Oriented box of a ring that cannot be extruded. The short side stays at least 6 m. */
+function footprintBox(open: [number, number][]): [number, number][] {
+  const origin = open[0];
+  const pts = open.map((point) => toMeters(origin, point));
+  let ang = 0;
+  let best = -1;
+  for (let i = 0; i < pts.length; i++) {
+    const a = pts[i];
+    const b = pts[(i + 1) % pts.length];
+    const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    if (len > best) {
+      best = len;
+      ang = Math.atan2(b[1] - a[1], b[0] - a[0]);
+    }
+  }
+  const c = Math.cos(ang);
+  const s = Math.sin(ang);
+  let minU = Infinity;
+  let maxU = -Infinity;
+  let minV = Infinity;
+  let maxV = -Infinity;
+  for (const [x, y] of pts) {
+    const u = x * c + y * s;
+    const v = -x * s + y * c;
+    minU = Math.min(minU, u);
+    maxU = Math.max(maxU, u);
+    minV = Math.min(minV, v);
+    maxV = Math.max(maxV, v);
+  }
+  const cu = (minU + maxU) / 2;
+  const cv = (minV + maxV) / 2;
+  const du = Math.max(6, maxU - minU);
+  const dv = Math.max(6, maxV - minV);
+  const local: [number, number][] = [
+    [-du / 2, -dv / 2],
+    [du / 2, -dv / 2],
+    [du / 2, dv / 2],
+    [-du / 2, dv / 2],
+  ];
+  return local.map(([u, v]) => {
+    const ru = cu + u;
+    const rv = cv + v;
+    return fromMeters(origin, ru * c - rv * s, ru * s + rv * c);
+  });
+}
+
 /**
- * A ring the far LOD can extrude. `null` means the footprint was a sliver
- * or collapsed under simplification, so it should not be drawn.
+ * A ring the far LOD can extrude. Every input ring with a coordinate comes
+ * back as a ring: the simplified outline, the original, or its oriented box.
  */
-export function simplifyFootprint(ring: [number, number][], maxVerts: number): [number, number][] | null {
+export function simplifyFootprint(ring: [number, number][], maxVerts: number): [number, number][] {
   const open = openRing(ring);
-  if (open.length < 3) return null;
-  const original = areaM2(open);
-  if (original < 6) return null;
-  const src = boxSize(open);
-  if (src.short < 1.5 && src.long > 20) return null;
+  if (open.length === 0) return [];
+  if (open.length < 3 || degenerate(open)) return footprintBox(open);
   const budget = Math.max(4, maxVerts);
   let verts = open;
   if (verts.length > budget) {
     let tol = 1.2;
     for (let pass = 0; pass < 7 && verts.length > budget; pass++) {
       const next = douglas(verts, tol);
-      if (next.length < 3 || collapsed(open, next)) break;
+      if (lostShape(open, next)) break;
       verts = next;
       tol *= 1.85;
     }
   }
-  if (verts.length > budget && open.length <= 48) verts = open;
-  if (verts.length < 3 || collapsed(open, verts)) {
-    if (open.length <= 48 && !collapsed(open, open)) return open;
-    const gentle = douglas(open, 2);
-    if (gentle.length >= 3 && !collapsed(open, gentle)) return gentle;
-    return null;
-  }
+  if (verts.length < 3 || lostShape(open, verts) || verts.length > budget) return open;
   return verts;
 }

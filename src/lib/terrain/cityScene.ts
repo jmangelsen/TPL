@@ -1,7 +1,8 @@
-import { PathLayer, PolygonLayer } from '@deck.gl/layers';
+import { PathLayer, PolygonLayer, TextLayer } from '@deck.gl/layers';
 import type { Map as MapLibreMap } from 'maplibre-gl';
 import { isCameraMoving, setCameraMoving } from '../map/cameraMotion';
 import { liftRoadNames, styleRoadNameLayer } from '../gridTheme';
+import { primaryName } from '../map/labels';
 import { perfMark } from '../map/perf';
 import { syncPlaceLayers } from '../places/localExtract';
 import { centerInLongmont, longmontPavementLayers, whenRoadSurfaceReady } from '../places/roadSurface';
@@ -28,8 +29,9 @@ import {
   visibleMassRadiusM,
   wallBands,
 } from './cityStyle';
-import { buildingGeneration, buildingTilesPending, cachedFootprints, ensureBuildingTiles } from './buildingTiles';
+import { buildingGeneration, buildingTilesPending, cachedFootprints, ensureBuildingTiles, hasBuildingTile } from './buildingTiles';
 import { simplifyFootprint } from './footprint';
+import { streetLabelPoints } from './streetLabels';
 import { sampleSeatingTerrain } from './drawnElevation';
 import { reloadGradedTerrain, setTerrainCorridorGroup, type TerrainCorridor } from './gradeDem';
 import { reseatLamps } from './nightPointLayer';
@@ -72,6 +74,11 @@ interface Slice {
 interface FarMass {
   ring: [number, number, number][];
   height: number;
+}
+
+interface StreetGlyph {
+  position: [number, number, number];
+  text: string;
 }
 
 interface Roof {
@@ -167,6 +174,8 @@ function stockStreetIds(map: MapLibreMap): string[] {
   return ids;
 }
 
+let roadNamesHeld = false;
+
 function legibleRoadNames(map: MapLibreMap): void {
   for (const layer of map.getStyle()?.layers ?? []) {
     if (layer.type !== 'symbol') continue;
@@ -175,6 +184,17 @@ function legibleRoadNames(map: MapLibreMap): void {
     styleRoadNameLayer(map, layer.id);
   }
   liftRoadNames(map);
+  if (roadNamesHeld) stockRoadNames(map, false);
+}
+
+function stockRoadNames(map: MapLibreMap, visible: boolean): void {
+  roadNamesHeld = !visible;
+  for (const layer of map.getStyle()?.layers ?? []) {
+    if (layer.type !== 'symbol' || layer.id.startsWith('tpl-')) continue;
+    const sourceLayer = (layer as { 'source-layer'?: string })['source-layer'];
+    if (sourceLayer !== 'transportation_name' && !layer.id.startsWith('highway_name') && !layer.id.startsWith('road_name')) continue;
+    try { map.setLayoutProperty(layer.id, 'visibility', visible ? 'visible' : 'none'); } catch { /* style settling */ }
+  }
 }
 
 function hexRgba(hex: string): [number, number, number, number] {
@@ -421,6 +441,18 @@ function asLines(geometry: SrcFeature['geometry']): [number, number][][] {
   return [];
 }
 
+function namedRoads(map: MapLibreMap): { name: string; line: [number, number][] }[] {
+  const out: { name: string; line: [number, number][] }[] = [];
+  for (const feature of query(map, 'transportation_name')) {
+    const name = primaryName(String(feature.properties?.name ?? ''));
+    if (!name) continue;
+    for (const line of asLines(feature.geometry)) {
+      if (line.length >= 2) out.push({ name, line });
+    }
+  }
+  return out;
+}
+
 function asRings(geometry: SrcFeature['geometry']): [number, number][][] {
   if (!geometry) return [];
   if (geometry.type === 'Polygon') {
@@ -509,6 +541,7 @@ function publishMasses(map: MapLibreMap, night: number): void {
   } else if (!local) waitingForDem = true;
   const showMasses = buildingsOn && zoom >= MASS_MIN_ZOOM && !BUILDING_FACADE_TEXTURE;
   if (!showMasses) {
+    stockRoadNames(map, true);
     hideFlatFootprints(map, false);
     const layers = [...surfaceLayers, ...roadLayers(roads, center.lat)];
     if (!layers.length && emptyTries < 8) {
@@ -587,10 +620,14 @@ function publishMasses(map: MapLibreMap, night: number): void {
     if (coversPlant(c[0], c[1])) return;
     candidates.push({ ring: ring as LngLat[], center: c, dist: meters(center.lng, center.lat, c[0], c[1]), props });
   };
-  for (const feature of query(map, 'building')) {
-    for (const ring of asRings(feature.geometry)) pushRing(ring, feature.properties);
-  }
   for (const foot of cachedFootprints()) pushRing(foot.ring, foot.props);
+  for (const feature of query(map, 'building')) {
+    for (const ring of asRings(feature.geometry)) {
+      const c = centroid(ring);
+      if (hasBuildingTile(c[0], c[1])) continue;
+      pushRing(ring, feature.properties);
+    }
+  }
   ensureBuildingTiles(map, () => {
     farCache = null;
     massStamp = '';
@@ -617,7 +654,7 @@ function publishMasses(map: MapLibreMap, night: number): void {
       ? item.ring.slice(0, -1)
       : item.ring;
     const verts = simplifyFootprint(open, 48);
-    if (!verts) continue;
+    if (verts.length < 3) continue;
     for (const band of wallBands(height, night, spill)) {
       slices.push({
         ring: verts.map(([lng, lat]) => [lng, lat, base + band.fromM]),
@@ -637,12 +674,42 @@ function publishMasses(map: MapLibreMap, night: number): void {
     }
     edges.push(roofRing);
   }
+  const streetLabels: StreetGlyph[] = [];
+  for (const row of streetLabelPoints(namedRoads(map), candidates.map((item) => {
+    const sized = heightOf(item.props);
+    return { ring: item.ring, heightM: sized.lift + sized.height };
+  }))) {
+    const z = seatOnTerrain(row.lng, row.lat, terrain);
+    if (z == null) continue;
+    streetLabels.push({ position: [row.lng, row.lat, z + row.liftM], text: row.text });
+  }
+  stockRoadNames(map, streetLabels.length === 0);
   const farKey = `${center.lng.toFixed(2)}|${center.lat.toFixed(2)}|${Math.round(zoom)}|${ex.toFixed(2)}|${night.toFixed(1)}|g${buildingGeneration()}|n${candidates.length}`;
   const emit = (rows: FarMass[]) => {
     hideFlatFootprints(map, slices.length + rows.length > 0);
     setCityDeckLayers([
       ...surfaceLayers,
       ...roadLayers(roads, center.lat),
+      new TextLayer<StreetGlyph>({
+        id: 'tpl-street-names',
+        data: streetLabels,
+        pickable: false,
+        billboard: true,
+        fontFamily: 'Noto Sans, sans-serif',
+        fontSettings: { sdf: true },
+        outlineWidth: 4,
+        outlineColor: [11, 16, 22, 230],
+        getPosition: (row) => row.position,
+        getText: (row) => row.text,
+        getSize: 13,
+        getColor: [231, 237, 244, 255],
+        getTextAnchor: 'middle',
+        getAlignmentBaseline: 'center',
+        parameters: {
+          depthCompare: 'less-equal',
+          depthWriteEnabled: true,
+        },
+      }),
       new PolygonLayer<FarMass>({
         id: 'tpl-building-far',
         data: rows,
@@ -652,7 +719,7 @@ function publishMasses(map: MapLibreMap, night: number): void {
         wireframe: false,
         pickable: false,
         material: farBuildingMaterial(night),
-        getPolygonOffset: () => [2, 2],
+        getPolygonOffset: () => [-1, -1],
         getPolygon: (row) => row.ring,
         getElevation: (row) => row.height,
         getFillColor: farColor,
@@ -738,7 +805,7 @@ function publishMasses(map: MapLibreMap, night: number): void {
         : item.ring;
       const budget = item.dist > 5000 ? 16 : item.dist > 1800 ? 24 : 32;
       const verts = simplifyFootprint(open, budget);
-      if (!verts) continue;
+      if (verts.length < 3) continue;
       rows.push({
         ring: verts.map(([lng, lat]) => [lng, lat, point + lift]),
         height,
@@ -871,6 +938,7 @@ export function setCityBuildings(map: MapLibreMap, on: boolean): void {
 /** Remove the draped city and give the basemap roads back. */
 export function clearCityScene(map: MapLibreMap): void {
   sceneOn = false;
+  roadNamesHeld = false;
   if (timer) window.clearTimeout(timer);
   timer = 0;
   massStamp = '';
@@ -884,6 +952,7 @@ export function clearCityScene(map: MapLibreMap): void {
   try { reseatLamps(map); } catch { /* lamps follow the next night pass */ }
   try { restoreStock(map); } catch { /* style already gone */ }
   try { hideFlatFootprints(map, false); } catch { /* optional */ }
+  try { stockRoadNames(map, true); } catch { /* style already gone */ }
   try { dropPixelStreets(map); } catch { /* style already gone */ }
   try { if (map.getSource(CURB_SOURCE)) map.removeSource(CURB_SOURCE); } catch { /* already gone */ }
   try {

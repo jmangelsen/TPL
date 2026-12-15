@@ -65,9 +65,35 @@ test('an L-shaped footprint keeps both wings', () => {
   assert.ok(area > expected * 0.85 && area < expected * 1.1, `area ${area}`);
 });
 
-test('a degenerate sliver is not drawn', () => {
+test('a degenerate sliver is drawn as a box instead of being dropped', () => {
   const sliver = [at(0, 0), at(80, 0.15), at(160, 0), at(80, -0.1)];
-  assert.equal(simplifyFootprint(sliver, 8), null);
+  const boxed = simplifyFootprint(sliver, 8);
+  assert.ok(boxed.length >= 4);
+  assert.ok(areaM2(boxed) >= 6 * 6, `area ${areaM2(boxed)}`);
   const line = [at(0, 0), at(40, 0.05), at(80, 0)];
-  assert.equal(simplifyFootprint(line, 6), null);
+  const kept = simplifyFootprint(line, 6);
+  assert.ok(kept.length >= 4);
+  assert.ok(areaM2(kept) > 20);
+});
+
+test('every small residential footprint survives the far LOD', () => {
+  const houses: [number, number][][] = [];
+  for (let row = 0; row < 12; row++) {
+    for (let col = 0; col < 8; col++) {
+      const east = col * 22;
+      const north = row * 28;
+      houses.push([
+        at(east, north),
+        at(east + 12, north),
+        at(east + 12, north + 8),
+        at(east, north + 8),
+      ]);
+    }
+  }
+  const drawn = houses.map((ring) => simplifyFootprint(ring, 16)).filter((ring) => ring.length >= 3);
+  assert.equal(drawn.length, houses.length);
+  for (const ring of drawn) {
+    const area = areaM2(ring);
+    assert.ok(area > 8 * 12 * 0.85 && area < 8 * 12 * 1.15, `area ${area}`);
+  }
 });

@@ -1,15 +1,20 @@
 /**
- * OpenMapTiles buildings start at zoom 13. A pitched view loads coarser tiles
- * toward the horizon, and those tiles have no building layer, so footprints
- * stop a few blocks from the camera. This fetches the zoom-13 children of
- * every coarser tile the view already loaded.
+ * OpenMapTiles keeps building footprints through zoom 14. A view whose
+ * loaded tiles are coarser than that has no building layer, so one patch
+ * draws and the next block is empty. This fetches every zoom-14 tile in
+ * the view that is not already loaded at zoom 14 or above.
  */
 
 import { VectorTile } from '@mapbox/vector-tile';
 import type { Map as MapLibreMap } from 'maplibre-gl';
 import { PbfReader } from 'pbf';
 
-export const BUILDING_TILE_ZOOM = 13;
+/**
+ * OpenMapTiles draws the building layer at zoom 13 and 14, and 14 is the
+ * last zoom that still carries it. A view covered by coarser tiles has no
+ * footprints until these zoom-14 tiles are fetched.
+ */
+export const BUILDING_TILE_ZOOM = 14;
 
 export interface TileId {
   z: number;
@@ -38,6 +43,21 @@ export function buildingGeneration(): number {
   return generation;
 }
 
+/** The zoom-14 tile that contains this point. */
+export function buildingTileKeyAt(lng: number, lat: number): string {
+  const n = 2 ** BUILDING_TILE_ZOOM;
+  const x = Math.floor(((lng + 180) / 360) * n);
+  const clipped = Math.max(-85.05112878, Math.min(85.05112878, lat));
+  const r = (clipped * Math.PI) / 180;
+  const y = Math.floor(((1 - Math.log(Math.tan(r) + 1 / Math.cos(r)) / Math.PI) / 2) * n);
+  return tileKey({ z: BUILDING_TILE_ZOOM, x, y });
+}
+
+/** True once the zoom-14 tile for this point has been fetched, even if it held no buildings. */
+export function hasBuildingTile(lng: number, lat: number): boolean {
+  return cache.has(buildingTileKeyAt(lng, lat));
+}
+
 export function cachedFootprints(): Footprint[] {
   const out: Footprint[] = [];
   for (const rows of cache.values()) out.push(...rows);
@@ -53,6 +73,40 @@ function tileLat(y: number, z: number): number {
   return (180 / Math.PI) * Math.atan(Math.sinh(n));
 }
 
+function lngToX(lng: number, z: number): number {
+  return ((lng + 180) / 360) * 2 ** z;
+}
+
+function latToY(lat: number, z: number): number {
+  const clipped = Math.max(-85.05112878, Math.min(85.05112878, lat));
+  const r = (clipped * Math.PI) / 180;
+  return ((1 - Math.log(Math.tan(r) + 1 / Math.cos(r)) / Math.PI) / 2) * 2 ** z;
+}
+
+function onBoundary(value: number): number {
+  const nearest = Math.round(value);
+  return Math.abs(value - nearest) < 1e-6 ? nearest : value;
+}
+
+/** Every tile of `zoom` whose interior meets the view. An edge that lands on a boundary is not a second tile. */
+export function tilesInBounds(view: ViewBounds, zoom: number): TileId[] {
+  const n = 2 ** zoom;
+  const xWest = onBoundary(lngToX(view.west, zoom));
+  const xEast = onBoundary(lngToX(view.east, zoom));
+  const yNorth = onBoundary(latToY(view.north, zoom));
+  const ySouth = onBoundary(latToY(view.south, zoom));
+  const x0 = Math.max(0, Math.floor(Math.min(xWest, xEast) + 1e-9));
+  const x1 = Math.min(n - 1, Math.floor(Math.max(xWest, xEast) - 1e-9));
+  const y0 = Math.max(0, Math.floor(Math.min(yNorth, ySouth) + 1e-9));
+  const y1 = Math.min(n - 1, Math.floor(Math.max(yNorth, ySouth) - 1e-9));
+  const out: TileId[] = [];
+  if (x1 < x0 || y1 < y0) return out;
+  for (let x = x0; x <= x1; x++) {
+    for (let y = y0; y <= y1; y++) out.push({ z: zoom, x, y });
+  }
+  return out;
+}
+
 export function tileBounds(tile: TileId): ViewBounds {
   const n = 2 ** tile.z;
   return {
@@ -61,10 +115,6 @@ export function tileBounds(tile: TileId): ViewBounds {
     north: tileLat(tile.y, tile.z),
     south: tileLat(tile.y + 1, tile.z),
   };
-}
-
-function overlaps(a: ViewBounds, b: ViewBounds): boolean {
-  return a.west < b.east && a.east > b.west && a.south < b.north && a.north > b.south;
 }
 
 export function childrenAtZoom(tile: TileId, target: number): TileId[] {
@@ -81,35 +131,23 @@ export function childrenAtZoom(tile: TileId, target: number): TileId[] {
 }
 
 /**
- * Zoom-13 tiles to fetch. Tiles the source already loaded at zoom 13 or
- * higher stay with querySourceFeatures. Coarser tiles expand to every
- * zoom-13 child that still intersects the view. Nothing is dropped for
- * being far from the camera.
+ * Zoom-14 building tiles the view still needs. A loaded tile at zoom 14 or
+ * above already has the footprints, so it is not fetched again. A coarser
+ * tile does not: the building layer is absent there, and skipping it leaves
+ * a hard edge with one filled patch and empty blocks beside it.
  */
 export function buildingTilesForView(loaded: readonly TileId[], view: ViewBounds): TileId[] {
-  const seen = new Set<string>();
-  const out: TileId[] = [];
+  const covered = new Set<string>();
   for (const tile of loaded) {
-    if (tile.z >= BUILDING_TILE_ZOOM) continue;
-    for (const child of childrenAtZoom(tile, BUILDING_TILE_ZOOM)) {
-      const key = tileKey(child);
-      if (seen.has(key)) continue;
-      if (!overlaps(tileBounds(child), view)) continue;
-      seen.add(key);
-      out.push(child);
-    }
+    if (tile.z < BUILDING_TILE_ZOOM) continue;
+    const shift = tile.z - BUILDING_TILE_ZOOM;
+    covered.add(tileKey({
+      z: BUILDING_TILE_ZOOM,
+      x: tile.x >> shift,
+      y: tile.y >> shift,
+    }));
   }
-  return out;
-}
-
-function simplify(ring: [number, number][], max = 16): [number, number][] {
-  if (ring.length <= max) return ring;
-  const step = Math.ceil(ring.length / max);
-  const out = ring.filter((_, index) => index % step === 0);
-  const last = ring[ring.length - 1];
-  const end = out[out.length - 1];
-  if (!end || end[0] !== last[0] || end[1] !== last[1]) out.push(last);
-  return out;
+  return tilesInBounds(view, BUILDING_TILE_ZOOM).filter((tile) => !covered.has(tileKey(tile)));
 }
 
 function ringsOf(geometry: { type?: string; coordinates?: unknown } | null | undefined): [number, number][][] {
@@ -132,15 +170,23 @@ interface LoadedTile {
   tileID?: { canonical?: TileId };
 }
 
+interface SourceCache {
+  _tiles?: Record<string, LoadedTile>;
+  getRenderableIds?: () => string[];
+}
+
 function readLoaded(map: MapLibreMap): TileId[] {
-  const style = (map as unknown as {
-    style?: { sourceCaches?: Record<string, { _tiles?: Record<string, LoadedTile> }> };
-  }).style;
-  const tiles = style?.sourceCaches?.openmaptiles?._tiles;
+  const cache = (map as unknown as {
+    style?: { sourceCaches?: Record<string, SourceCache> };
+  }).style?.sourceCaches?.openmaptiles;
+  const tiles = cache?._tiles;
   const out: TileId[] = [];
   if (!tiles) return out;
-  for (const tile of Object.values(tiles)) {
-    const id = tile.tileID?.canonical;
+  const renderable = cache.getRenderableIds?.();
+  const keys = renderable && renderable.length ? renderable : Object.keys(tiles);
+  for (const key of keys) {
+    const tile = tiles[key];
+    const id = tile?.tileID?.canonical;
     if (!id || (tile.state && tile.state !== 'loaded')) continue;
     out.push({ z: id.z, x: id.x, y: id.y });
   }
@@ -149,8 +195,10 @@ function readLoaded(map: MapLibreMap): TileId[] {
 
 function tileTemplate(map: MapLibreMap): string | null {
   const source = map.getSource('openmaptiles') as { tiles?: string[] } | undefined;
-  const template = source?.tiles?.[0];
-  return template && template.includes('{z}') ? template : null;
+  const direct = source?.tiles?.[0];
+  if (direct && direct.includes('{z}')) return direct;
+  const fromStyle = (map.getStyle()?.sources?.openmaptiles as { tiles?: string[] } | undefined)?.tiles?.[0];
+  return fromStyle && fromStyle.includes('{z}') ? fromStyle : null;
 }
 
 async function fetchTile(template: string, tile: TileId): Promise<Footprint[]> {
@@ -169,8 +217,7 @@ async function fetchTile(template: string, tile: TileId): Promise<Footprint[]> {
     const props = (feature.properties ?? {}) as Record<string, unknown>;
     const geometry = feature.toGeoJSON(tile.x, tile.y, tile.z).geometry as { type?: string; coordinates?: unknown };
     for (const ring of ringsOf(geometry)) {
-      const simple = simplify(ring);
-      if (simple.length >= 4) rows.push({ ring: simple, props });
+      if (ring.length >= 4) rows.push({ ring, props });
     }
   }
   return rows;
@@ -184,7 +231,7 @@ export function buildingTilesPending(map: MapLibreMap): boolean {
   return buildingTilesForView(readLoaded(map), view).some((tile) => !cache.has(tileKey(tile)));
 }
 
-/** Fetch any zoom-13 building tiles the pitched view is missing. `onUpdate` runs after new tiles land. */
+/** Fetch any zoom-14 building tiles the view is missing. `onUpdate` runs after new tiles land. */
 export function ensureBuildingTiles(map: MapLibreMap, onUpdate: () => void): void {
   notify = onUpdate;
   const template = tileTemplate(map);
