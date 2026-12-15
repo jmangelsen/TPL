@@ -9,10 +9,10 @@ import { STANDARD_MATERIAL } from '../seating';
 
 /** Phong response for plant meshes. Ambient is above the campus default so a low sun still shows the wall color. */
 const PLANT_MATERIAL = {
-  ambient: 2.35,
-  diffuse: 0.58,
-  shininess: 10,
-  specularColor: [90, 96, 104] as [number, number, number],
+  ambient: 0.46,
+  diffuse: 0.72,
+  shininess: 22,
+  specularColor: [180, 186, 194] as [number, number, number],
 };
 import { panelMesh } from './solarPanels';
 import type { GridRecord } from './records';

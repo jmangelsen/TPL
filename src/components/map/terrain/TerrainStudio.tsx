@@ -214,13 +214,17 @@ export default function TerrainStudio({
   const [intervalFt, setIntervalFt] = useState(50);
   const [contours, setContours] = useState(readContours);
   const [tab, setTab] = useState<DockTab>('terrain');
-  const [collapsed, setCollapsed] = useState(() => remembered('tpl.dock.collapsed', false));
+  const [collapsed, setCollapsed] = useState(() => {
+    if (typeof window !== 'undefined' && window.matchMedia('(max-width: 767px)').matches) return true;
+    return remembered('tpl.dock.collapsed', false);
+  });
+  const [touch, setTouch] = useState(false);
   const [compact, setCompact] = useState(() => remembered('tpl.dock.compact', false));
   const [buildingsOn, setBuildingsOn] = useState(true);
   const [localBasemap, setLocalBasemap] = useState<BasemapMode>(basemap ?? 'map');
   const light = useSyncExternalStore(subscribeLighting, getLighting, getLighting);
   const lamps = useSyncExternalStore(subscribeLampStatus, getLampStatus, getLampStatus);
-  const [shade, setShade] = useState<Shade>('slope');
+  const [shade, setShade] = useState<Shade>('off');
   const [tool, setTool] = useState<Tool>('none');
   const [viewZoom, setViewZoom] = useState(13);
   const [contourCount, setContourCount] = useState<number | null>(null);
@@ -236,6 +240,13 @@ export default function TerrainStudio({
   pointsRef.current = points;
 
   useEffect(() => subscribeContours(() => setContours(readContours())), []);
+  useEffect(() => {
+    const media = window.matchMedia('(pointer: coarse)');
+    const apply = () => setTouch(media.matches);
+    apply();
+    media.addEventListener('change', apply);
+    return () => media.removeEventListener('change', apply);
+  }, []);
 
   useEffect(() => {
     const map = mapRef.current;
@@ -598,7 +609,9 @@ export default function TerrainStudio({
               ) : (
                 <pre className="tpl-terrain-live">{readout || 'Move over the terrain'}</pre>
               )}
-              <p className="tpl-terrain-hint">Left-drag pans. Right-drag, Ctrl-drag, or middle-drag orbits the point under the pointer. Scroll zooms toward the cursor.</p>
+              <p className="tpl-terrain-hint">{touch
+                ? 'One finger pans. Pinch zooms. Two fingers drag to orbit.'
+                : 'Left-drag pans. Right-drag, Ctrl-drag, or middle-drag orbits the point under the pointer. Scroll zooms toward the cursor.'}</p>
               <div className="tpl-terrain-nav" role="group" aria-label="Orbit, tilt, and zoom">
                 <button type="button" onClick={() => mapRef.current && orbitBy(mapRef.current, -18, 0, pivot())}>Orbit left</button>
                 <button type="button" onClick={() => mapRef.current && orbitBy(mapRef.current, 18, 0, pivot())}>Orbit right</button>

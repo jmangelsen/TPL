@@ -11,6 +11,8 @@ export function GridViewToggle({
   spin,
   onSpin,
   note,
+  weather,
+  onWeather,
   besidePanel = false,
 }: {
   view: GridView;
@@ -18,6 +20,8 @@ export function GridViewToggle({
   spin: boolean;
   onSpin: (spin: boolean) => void;
   note: string;
+  weather: boolean;
+  onWeather: (on: boolean) => void;
   besidePanel?: boolean;
 }) {
   return (
@@ -34,6 +38,9 @@ export function GridViewToggle({
             Spin
           </button>
         )}
+        <button type="button" aria-pressed={weather} onClick={() => onWeather(!weather)} title={view === 'realistic' ? 'Live weather is on in Realistic. Turn it off to keep the sky clear.' : 'Analysis stays clear. Turn weather on to show a local alert.'}>
+          Weather
+        </button>
       </div>
       {note ? <p className="tpl-grid3d-note">{note}</p> : null}
     </div>

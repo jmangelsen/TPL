@@ -241,7 +241,7 @@ export function useGrid3dAssets(opts: {
         setLinesLive(count > 0);
         setGrid3dDeckLayers(extra);
         try { seatBuildingsUnderLines(live); } catch { /* style still loading */ }
-        setNote('Waiting for terrain tiles…');
+        setNote(count > 0 ? '' : 'Waiting for terrain tiles…');
         return false;
       }
       coveredPaths = scene.coveredPaths;
@@ -324,8 +324,8 @@ export function useGrid3dAssets(opts: {
       }
       if (dead || token !== generation) return false;
       const empty = scene.towers.length + scene.wires.length + scene.turbines.length + scene.solar.length + scene.plants.length === 0;
-      if (!scene.ready && scene.towers.length + scene.wires.length === 0) setNote('Waiting for terrain tiles…');
-      else if (pending && empty) setNote('Loading 3D grid tiles…');
+      if (!scene.ready && scene.towers.length + scene.wires.length === 0) setNote('');
+      else if (pending && empty) setNote('');
       else if (snapshot.errors.length && empty) setNote('3D grid tiles are not available for this view. The flat lines stay.');
       else if (snapshot.errors.length) setNote('Some asset sources did not respond.');
       else setNote('');
@@ -369,6 +369,9 @@ export function useGrid3dAssets(opts: {
       const signal = abort.signal;
       generation += 1;
       sourcesPending = true;
+      const stuck = window.setTimeout(() => {
+        if (!signal.aborted) setNote((prev) => (prev.startsWith('Loading 3D') ? '' : prev));
+      }, 6000);
       setNote('Loading 3D grid tiles…');
       try {
         await runtime.loadBundle({
@@ -403,7 +406,11 @@ export function useGrid3dAssets(opts: {
         console.warn('[grid3d]', err);
         setNote('3D grid tiles are not available for this view. The flat lines stay.');
       } finally {
-        if (!signal.aborted) coveredBox = boxKey;
+        window.clearTimeout(stuck);
+        if (!signal.aborted) {
+          coveredBox = boxKey;
+          setNote((prev) => (prev.startsWith('Loading 3D') ? '' : prev));
+        }
         if (inflightBox === boxKey) inflightBox = null;
       }
     };

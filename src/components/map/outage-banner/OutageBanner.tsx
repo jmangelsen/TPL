@@ -10,6 +10,8 @@ import './outageBanner.css';
 interface OutageBannerProps {
   mapRef: React.RefObject<MapLibreMap | null>;
   mapReady: boolean;
+  /** Realistic starts with live weather. Analysis stays clear until this is on. */
+  showWeather?: boolean;
 }
 
 function tone(event: BannerEvent): string {
@@ -54,10 +56,12 @@ function localEvents(map: MapLibreMap, events: BannerEvent[]): BannerEvent[] {
   return events.filter((event) => nwsHitsView(event, view, center));
 }
 
-export function OutageBanner({ mapRef, mapReady }: OutageBannerProps) {
+export function OutageBanner({ mapRef, mapReady, showWeather = true }: OutageBannerProps) {
   const { events, dismiss, fixtureOn, setFixtureOn, dev } = useOutageEvents();
   const [menuOpen, setMenuOpen] = useState(false);
   const [shown, setShown] = useState<BannerEvent[]>([]);
+  const [zoom, setZoom] = useState<number | null>(null);
+  const holdUntil = useRef(0);
   const rootRef = useRef<HTMLDivElement>(null);
   const top = shown[0];
   const rest = shown.slice(1);
@@ -72,8 +76,14 @@ export function OutageBanner({ mapRef, mapReady }: OutageBannerProps) {
       return;
     }
     const apply = () => {
-      const next = localEvents(map, events);
-      setShown((prev) => (sameBanner(prev, next) ? prev : next));
+      setZoom(map.getZoom());
+      const local = localEvents(map, events).filter((event) => showWeather || event.kind !== 'nws');
+      setShown((prev) => {
+        if (sameBanner(prev, local)) return prev;
+        if (!local.length && prev.length && Date.now() < holdUntil.current) return prev;
+        if (local.length) holdUntil.current = Date.now() + 2500;
+        return local;
+      });
     };
     apply();
     let timer = 0;
@@ -86,7 +96,7 @@ export function OutageBanner({ mapRef, mapReady }: OutageBannerProps) {
       map.off('idle', onIdle);
       window.clearTimeout(timer);
     };
-  }, [events, mapReady, mapRef]);
+  }, [events, mapReady, mapRef, showWeather]);
 
   useEffect(() => {
     const map = mapRef.current;
@@ -136,7 +146,7 @@ export function OutageBanner({ mapRef, mapReady }: OutageBannerProps) {
         </button>
       )}
       {top && (
-        <div ref={rootRef} className="tpl-outage-banner" role="region" aria-label="Major grid event" data-testid="outage-banner">
+        <div ref={rootRef} className={'tpl-outage-banner' + (zoom != null && zoom < 6 ? ' is-chip' : '')} role="region" aria-label="Major grid event" data-testid="outage-banner">
           <div className="tpl-outage-banner-bar">
             <button type="button" className="tpl-outage-banner-main" onClick={() => focus(top)}>
               <span className={'tpl-outage-sev ' + tone(top)}>{kindLabel(top)}</span>

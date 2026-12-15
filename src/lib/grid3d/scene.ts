@@ -244,6 +244,7 @@ export function seatScene(opts: {
         depthM: plant.depthM,
       }, plant.structures || []);
       for (const structure of structures) {
+        if (structure.role === 'coal') continue;
         const seated = placeStructurePad(structure, opts.terrain, structureColor(structure.role, null));
         if (!seated) continue;
         const model = modelForStructure({

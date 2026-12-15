@@ -13,8 +13,8 @@ import { sampleSeatingTerrain } from '../terrain/drawnElevation';
 
 export const PAVEMENT_DAY: [number, number, number, number] = [118, 126, 134, 255];
 export const PAVEMENT_NIGHT: [number, number, number, number] = [46, 50, 56, 255];
-export const CURB_DAY: [number, number, number, number] = [70, 76, 82, 255];
-export const CURB_NIGHT: [number, number, number, number] = [28, 31, 36, 255];
+export const CURB_DAY: [number, number, number, number] = [98, 106, 114, 255];
+export const CURB_NIGHT: [number, number, number, number] = [40, 44, 50, 255];
 export const WALK_DAY: [number, number, number, number] = [186, 180, 170, 235];
 export const WALK_NIGHT: [number, number, number, number] = [92, 88, 82, 210];
 export const LOT_DAY: [number, number, number, number] = [132, 138, 144, 230];
@@ -222,7 +222,7 @@ function buildLayers(seated: Seated, night: boolean): Layer[] {
       widthScale: ribbonWidthScale(lat),
       widthMinPixels: 0,
       getPath: (ring) => ring,
-      getWidth: 0.85,
+      getWidth: 0.35,
       getColor: curb,
     }),
     polygonLayer('tpl-lm-pavement', seated.pavement, pave),
