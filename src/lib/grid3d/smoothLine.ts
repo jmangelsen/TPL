@@ -8,6 +8,7 @@
 
 import { haversineM, type LngLat } from './geo';
 import { uncoveredLines } from './lineMask';
+import { cleanLineElevations } from '../terrain/surfaceHeights';
 
 /** Drop HIFLD kinks smaller than this. Real bends stay. */
 export const HIFLD_SIMPLIFY_M = 40;
@@ -69,25 +70,30 @@ export function smoothTransmissionLine(
   const cacheKey = `${scale.toFixed(2)}|${lift}|${simple.map((point) => `${point[0].toFixed(4)},${point[1].toFixed(4)}`).join(';')}`;
   const cached = drapeCache.get(cacheKey);
   if (cached) return cached;
-  const path: [number, number, number][] = [];
-  let held: number | null = null;
+  const sampledCoords: [number, number][] = [];
+  const meters: (number | null)[] = [];
   let missed = false;
   for (let i = 1; i < simple.length; i++) {
     const a = simple[i - 1];
     const b = simple[i];
     const steps = Math.max(1, Math.min(48, Math.round(haversineM(a, b) / 60)));
-    const from = path.length ? 1 : 0;
+    const from = sampledCoords.length ? 1 : 0;
     for (let step = from; step <= steps; step++) {
       const t = step / steps;
       const lng = a[0] + (b[0] - a[0]) * t;
       const lat = a[1] + (b[1] - a[1]) * t;
       const sampled = usableGround(terrain(lng, lat));
       if (sampled == null) missed = true;
-      const meters = sampled ?? held;
-      if (meters == null) continue;
-      held = sampled ?? held;
-      path.push([lng, lat, meters * scale + lift]);
+      sampledCoords.push([lng, lat]);
+      meters.push(sampled);
     }
+  }
+  const cleaned = cleanLineElevations(meters, 160, sampledCoords.map(([lng, lat]) => ({ lng, lat })));
+  const path: [number, number, number][] = [];
+  for (let i = 0; i < sampledCoords.length; i++) {
+    const z = cleaned[i];
+    if (z == null) continue;
+    path.push([sampledCoords[i][0], sampledCoords[i][1], z * scale + lift]);
   }
   if (path.length < 2) return null;
   if (!missed) {

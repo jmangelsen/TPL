@@ -81,7 +81,7 @@ export function conductorPixels(widthM: number, lat: number, zoom: number): numb
 const towerPosition = (row: SeatedTower) => row.position;
 const towerScale = (row: SeatedTower) => [row.scale, row.scale, row.scale] as [number, number, number];
 const towerColor = (row: SeatedTower) => row.color;
-const TOWER_FLAT: [number, number, number] = [0, 0, 0];
+const towerOrientation = (row: SeatedTower): [number, number, number] => [0, row.heading, 0];
 const wirePath = (row: SeatedWire) => row.path;
 /** Meters. A pixel floor made the joint arch at the horizon. */
 const wireWidth = (row: SeatedWire) => Math.min(2.2, Math.max(1.35, row.width * 0.7));
@@ -123,7 +123,7 @@ export function staticGridLayers(scene: SeatedScene, zoom = 16): Layer[] {
       getPosition: towerPosition,
       getScale: towerScale,
       getColor: towerColor,
-      getOrientation: TOWER_FLAT,
+      getOrientation: towerOrientation,
       opacity: fade,
     }));
   }
@@ -138,6 +138,7 @@ export function staticGridLayers(scene: SeatedScene, zoom = 16): Layer[] {
       jointRounded: true,
       capRounded: true,
       widthUnits: 'meters',
+      widthMaxPixels: 3,
       opacity: fade * (night ? 0.92 : 0.88),
       getPath: wirePath,
       getColor: wireColor,

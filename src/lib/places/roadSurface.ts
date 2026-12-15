@@ -10,6 +10,7 @@ import type { Layer } from '@deck.gl/core';
 import { PathLayer, PolygonLayer } from '@deck.gl/layers';
 import { ribbonWidthScale } from '../terrain/cityStyle';
 import { sampleSeatingTerrain } from '../terrain/drawnElevation';
+import { drapeElevations, median } from '../terrain/surfaceHeights';
 
 export const PAVEMENT_DAY: [number, number, number, number] = [118, 126, 134, 255];
 export const PAVEMENT_NIGHT: [number, number, number, number] = [46, 50, 56, 255];
@@ -21,8 +22,9 @@ export const LOT_DAY: [number, number, number, number] = [132, 138, 144, 230];
 export const LOT_NIGHT: [number, number, number, number] = [54, 58, 64, 220];
 export const PAINT_DAY: [number, number, number, number] = [214, 220, 226, 230];
 
-/** Sits just above the drawn mesh at 1× and at 3×. The sample already includes exaggeration. */
-const SURFACE_LIFT_M = 1.15;
+/** Just clear of the mesh. Depth offset, not extra height, separates paint from pavement. */
+const SURFACE_LIFT_M = 0.3;
+const PAINT_LIFT_M = 0.08;
 const PAINT_ZOOM = 16;
 
 export interface RoadPack {
@@ -127,33 +129,38 @@ function demReady(map: TerrainMap): boolean {
 function seatFlat(flat: number[], map: TerrainMap, deck: boolean): Ring | null {
   const n = flat.length / 2;
   if (n < 2) return null;
-  const zs: (number | null)[] = new Array(n);
+  const points: { lng: number; lat: number }[] = [];
+  const samples: (number | null)[] = [];
   let known = 0;
   for (let i = 0; i < n; i++) {
-    const z = sampleSeatingTerrain(map as never, flat[i * 2], flat[i * 2 + 1]);
-    zs[i] = z;
-    if (z != null && z !== 0) known += 1;
+    const lng = flat[i * 2];
+    const lat = flat[i * 2 + 1];
+    points.push({ lng, lat });
+    const z = sampleSeatingTerrain(map as never, lng, lat);
+    const sample = z != null && z !== 0 ? z : null;
+    samples.push(sample);
+    if (sample != null) known += 1;
   }
   if (known < Math.max(2, Math.ceil(n * 0.34))) return null;
-  if (deck) {
-    let z = 0;
-    for (const sample of zs) if (sample != null && sample > z) z = sample;
-    if (z === 0) return null;
-    const ring: Ring = [];
-    for (let i = 0; i < n; i++) ring.push([flat[i * 2], flat[i * 2 + 1], z + SURFACE_LIFT_M]);
-    return ring;
-  }
-  let last = 0;
-  for (const sample of zs) {
-    if (sample != null && sample !== 0) { last = sample; break; }
+  const draped = drapeElevations(points, samples);
+  const present = draped.filter((z): z is number => z != null);
+  if (present.length < 3 && n >= 3) return null;
+  let height = draped;
+  if (deck && present.length) {
+    const lo = Math.min(...present);
+    const hi = Math.max(...present);
+    if (hi - lo < 2) {
+      const flatZ = median(present);
+      if (flatZ != null) height = draped.map(() => flatZ);
+    }
   }
   const ring: Ring = [];
   for (let i = 0; i < n; i++) {
-    const z = zs[i];
-    if (z != null && z !== 0) last = z;
-    ring.push([flat[i * 2], flat[i * 2 + 1], last + SURFACE_LIFT_M]);
+    const z = height[i];
+    if (z == null) continue;
+    ring.push([points[i].lng, points[i].lat, z + SURFACE_LIFT_M]);
   }
-  return ring;
+  return ring.length >= 3 ? ring : null;
 }
 
 function seatAll(map: TerrainMap): Seated | null {
@@ -186,12 +193,17 @@ function seatAll(map: TerrainMap): Seated | null {
   const paint: Ring[] = [];
   for (const flat of pack.paint) {
     const ring = seatFlat(flat, map, false);
-    if (ring) paint.push(ring.map((p) => [p[0], p[1], p[2] + 0.2]));
+    if (ring) paint.push(ring.map((p) => [p[0], p[1], p[2] + PAINT_LIFT_M]));
   }
   return { pavement, curb, walk, lot, paint };
 }
 
-function polygonLayer(id: string, data: Ring[], color: [number, number, number, number]): PolygonLayer<Ring> {
+function polygonLayer(
+  id: string,
+  data: Ring[],
+  color: [number, number, number, number],
+  offset: [number, number],
+): PolygonLayer<Ring> {
   return new PolygonLayer<Ring>({
     id,
     data,
@@ -200,6 +212,7 @@ function polygonLayer(id: string, data: Ring[], color: [number, number, number, 
     extruded: false,
     pickable: false,
     material: false,
+    getPolygonOffset: () => offset,
     getPolygon: (ring) => ring,
     getFillColor: color,
   });
@@ -212,8 +225,8 @@ function buildLayers(seated: Seated, night: boolean): Layer[] {
   const curb = night ? CURB_NIGHT : CURB_DAY;
   const pave = night ? PAVEMENT_NIGHT : PAVEMENT_DAY;
   return [
-    polygonLayer('tpl-lm-lot', seated.lot, lot),
-    polygonLayer('tpl-lm-walk', seated.walk, walk),
+    polygonLayer('tpl-lm-lot', seated.lot, lot, [-1, -1]),
+    polygonLayer('tpl-lm-walk', seated.walk, walk, [-1, -2]),
     new PathLayer<Ring>({
       id: 'tpl-lm-curb',
       data: seated.curb,
@@ -221,11 +234,12 @@ function buildLayers(seated: Seated, night: boolean): Layer[] {
       widthUnits: 'meters',
       widthScale: ribbonWidthScale(lat),
       widthMinPixels: 0,
+      getPolygonOffset: () => [-2, -2],
       getPath: (ring) => ring,
       getWidth: 0.35,
       getColor: curb,
     }),
-    polygonLayer('tpl-lm-pavement', seated.pavement, pave),
+    polygonLayer('tpl-lm-pavement', seated.pavement, pave, [-2, -3]),
   ];
 }
 
@@ -236,7 +250,9 @@ function buildPaint(seated: Seated): Layer {
     pickable: false,
     widthUnits: 'meters',
     widthScale: ribbonWidthScale(40.17),
-    widthMinPixels: 0.7,
+    widthMinPixels: 0,
+    widthMaxPixels: 1.4,
+    getPolygonOffset: () => [-4, -4],
     getPath: (ring) => ring,
     getWidth: 0.16,
     getColor: PAINT_DAY,

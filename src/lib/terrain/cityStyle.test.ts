@@ -92,7 +92,8 @@ function near(actual: number, expected: number, tol: number, msg: string): void 
   assert(lum(lamp) > lum(roof) * 4 && lum(lamp) > lum(night[0].color) * 2, 'masses and the warm base stay darker than a lamp');
   const dayMat = buildingMaterial(0);
   const nightMat = buildingMaterial(1);
-  assert(!dayMat.unlit && dayMat.ambient === 0.42 && dayMat.shininess === 28, 'day masses keep the sun, with enough diffuse to shade a wall');
+  assert(!dayMat.unlit && dayMat.ambient === 0.42 && dayMat.shininess === 4, 'day masses keep the sun, without a specular face that blows out white');
+  assert(dayMat.specularColor[0] < 80, 'day specular stays dim so a flat roof is not a mirror');
   assert(nightMat.unlit === true, 'night masses are unlit so the slate is not crushed');
   const farDay = farBuildingColor(0);
   const farMat = farBuildingMaterial(0);

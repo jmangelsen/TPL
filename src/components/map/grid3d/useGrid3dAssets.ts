@@ -356,7 +356,8 @@ export function useGrid3dAssets(opts: {
       const stuck = window.setTimeout(() => {
         if (!signal.aborted) setNote((prev) => (prev.startsWith('Loading 3D') ? '' : prev));
       }, 6000);
-      setNote('Loading 3D grid tiles…');
+      const alreadyDrawn = (lastScene?.towers.length ?? 0) + (lastScene?.wires.length ?? 0) > 0;
+      if (!alreadyDrawn) setNote('Loading 3D grid tiles…');
       try {
         await runtime.loadBundle({
           bbox,

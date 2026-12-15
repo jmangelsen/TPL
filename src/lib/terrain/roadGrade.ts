@@ -5,6 +5,7 @@
  * height is that true elevation times the same exaggeration as the mesh.
  */
 import { offsetPolyline } from './cityStyle';
+import { drapeElevations } from './surfaceHeights';
 
 export const ROAD_SAMPLE_M = 15;
 export const HIGHWAY_MAX_GRADE = 0.07;
@@ -20,7 +21,7 @@ export const CORRIDOR_BLEND_M = 6;
  */
 export const CORRIDOR_BLEND_MAX_M = 180;
 /** Sits just above the flattened mesh. */
-export const ROAD_LIFT_M = 0.55;
+export const ROAD_LIFT_M = 0.3;
 
 export function maxGradeForClass(cls: string): number {
   if (cls === 'motorway' || cls === 'trunk' || cls === 'primary') return HIGHWAY_MAX_GRADE;
@@ -183,24 +184,6 @@ export function clampGradeProfile(samples: ProfileSample[], maxGrade: number): P
   return samples.map((s, i) => ({ lng: s.lng, lat: s.lat, z: (forward[i] + backward[i]) / 2 }));
 }
 
-function fillGaps(raw: (number | null)[]): number[] | null {
-  const out: (number | null)[] = raw.slice();
-  let last: number | null = null;
-  for (let i = 0; i < out.length; i++) {
-    const z = out[i];
-    if (z == null || !Number.isFinite(z)) out[i] = last;
-    else last = z;
-  }
-  let next: number | null = null;
-  for (let i = out.length - 1; i >= 0; i--) {
-    const z = out[i];
-    if (z == null || !Number.isFinite(z)) out[i] = next;
-    else next = z;
-  }
-  if (out.some((z) => z == null || !Number.isFinite(z))) return null;
-  return out as number[];
-}
-
 /** Sample, filter, and clamp. Null when the DEM cannot cover the line. */
 export function smoothRoadProfile(
   line: [number, number][],
@@ -214,9 +197,19 @@ export function smoothRoadProfile(
   let known = 0;
   for (const z of raw) if (z != null && Number.isFinite(z)) known += 1;
   if (known < 2 || known / pts.length < 0.6) return null;
-  const filled = fillGaps(raw);
-  if (!filled) return null;
-  const samples = pts.map((p, i) => ({ lng: p[0], lat: p[1], z: filled[i] }));
+  // 500 m keeps a real hill for the grade clamp. A tile-sized flat step is bridged.
+  const draped = drapeElevations(
+    pts.map(([lng, lat]) => ({ lng, lat })),
+    raw,
+    { spikeM: 500, maxHoldM: 45, plateauM: 100, stepM: 12 },
+  );
+  const samples: ProfileSample[] = [];
+  for (let i = 0; i < pts.length; i++) {
+    const z = draped[i];
+    if (z == null || !Number.isFinite(z)) continue;
+    samples.push({ lng: pts[i][0], lat: pts[i][1], z });
+  }
+  if (samples.length < 2) return null;
   return clampGradeProfile(samples, maxGrade);
 }
 

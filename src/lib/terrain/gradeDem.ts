@@ -89,12 +89,12 @@ export function installGradedDemProtocol(): void {
     if (!response.ok) throw new Error(`DEM tile ${response.status}`);
     const original = await response.arrayBuffer();
     const tile = parseTile(httpsUrl);
-    const pads = tile ? padsOnTile(tile.z, tile.x, tile.y) : [];
-    const corridors = tile ? corridorsOnTile(tile.z, tile.x, tile.y) : [];
-    if (!tile || (!pads.length && !corridors.length)) {
+    if (!tile) {
       patchStats.unchanged += 1;
       return { data: original };
     }
+    const pads = padsOnTile(tile.z, tile.x, tile.y);
+    const corridors = corridorsOnTile(tile.z, tile.x, tile.y);
     try {
       const patched = await patchTerrariumPng(original, tile.z, tile.x, tile.y, pads, corridors);
       if (patched) patchStats.patched += 1;
@@ -200,7 +200,7 @@ async function patchTerrariumPng(
   if (!ctx) return null;
   ctx.drawImage(bitmap, 0, 0);
   const image = ctx.getImageData(0, 0, size, height);
-  const changed = patchTerrariumRgba(image.data, size, z, x, y, pads, corridors);
+  const changed = repairDemSpikes(image.data, size) + patchTerrariumRgba(image.data, size, z, x, y, pads, corridors);
   bitmap.close();
   if (!changed) return null;
   ctx.putImageData(image, 0, 0);
@@ -281,6 +281,63 @@ function decodeAt(rgba: Uint8Array | Uint8ClampedArray, index: number): number {
 
 function isNodata(z: number): boolean {
   return z < NODATA_LO || z > NODATA_HI;
+}
+
+const NEEDLE_M = 70;
+
+/**
+ * One-pixel terrarium needles, including foothill tiles that have no road corridor.
+ * A cliff is kept: its neighbors do not agree with each other, so there is no
+ * cluster to snap the pixel to. A needle's neighbors do agree.
+ */
+export function repairDemSpikes(rgba: Uint8Array | Uint8ClampedArray, size: number): number {
+  const count = size * size;
+  let elev = new Float64Array(count);
+  for (let i = 0; i < count; i++) elev[i] = decodeAt(rgba, i);
+  for (let pass = 0; pass < 2; pass++) {
+    const next = elev.slice();
+    for (let py = 0; py < size; py++) {
+      for (let px = 0; px < size; px++) {
+        const cluster = neighborCluster(elev, size, px, py);
+        if (!cluster || cluster.agree < 3) continue;
+        const here = elev[py * size + px];
+        if (isNodata(here) || Math.abs(here - cluster.median) > NEEDLE_M) next[py * size + px] = cluster.median;
+      }
+    }
+    elev = next;
+  }
+  let changed = 0;
+  for (let i = 0; i < count; i++) {
+    if (encodeInto(rgba, i * 4, elev[i])) changed += 1;
+  }
+  return changed;
+}
+
+function neighborCluster(
+  elev: Float64Array,
+  size: number,
+  px: number,
+  py: number,
+): { median: number; agree: number } | null {
+  const values: number[] = [];
+  for (let dy = -1; dy <= 1; dy++) {
+    for (let dx = -1; dx <= 1; dx++) {
+      if (dx === 0 && dy === 0) continue;
+      const x = px + dx;
+      const y = py + dy;
+      if (x < 0 || y < 0 || x >= size || y >= size) continue;
+      const z = elev[y * size + x];
+      if (isNodata(z)) continue;
+      values.push(z);
+    }
+  }
+  if (values.length < 3) return null;
+  values.sort((a, b) => a - b);
+  const mid = Math.floor(values.length / 2);
+  const median = values.length % 2 === 1 ? values[mid] : (values[mid - 1] + values[mid]) / 2;
+  let agree = 0;
+  for (const value of values) if (Math.abs(value - median) <= 40) agree += 1;
+  return { median, agree };
 }
 
 function lngLatToPixel(z: number, x: number, y: number, lng: number, lat: number, size: number): [number, number] {

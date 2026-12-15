@@ -34,7 +34,7 @@ export function buildingMaterial(night: number): {
   specularColor: [number, number, number];
 } {
   if (night >= 0.35) return { unlit: true, ambient: 1, diffuse: 0, shininess: 1, specularColor: [0, 0, 0] };
-  return { ambient: 0.42, diffuse: 0.74, shininess: 28, specularColor: [210, 216, 224] };
+  return { ambient: 0.42, diffuse: 0.74, shininess: 4, specularColor: [32, 32, 36] };
 }
 
 /**

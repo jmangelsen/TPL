@@ -325,7 +325,8 @@ function roadLayers(roads: RoadGeometry, lat: number): PathLayer<RoadStroke>[] {
       ...common,
       id: `tpl-road-fill-${floor}`,
       data,
-      widthMinPixels: floor,
+      widthMinPixels: 0.4,
+      getPolygonOffset: () => [-1 - floor, -2],
       getPath: (row) => row.path,
       getColor: (row) => row.color,
       getWidth: (row) => row.width,
@@ -336,7 +337,8 @@ function roadLayers(roads: RoadGeometry, lat: number): PathLayer<RoadStroke>[] {
       ...common,
       id: 'tpl-road-walk',
       data: roads.walks,
-      widthMinPixels: 1.2,
+      widthMinPixels: 0.4,
+      getPolygonOffset: () => [-3, -3],
       getPath: (row) => row.path,
       getColor: (row) => row.color,
       getWidth: (row) => row.width,
@@ -649,6 +651,7 @@ function publishMasses(map: MapLibreMap, night: number): void {
         wireframe: false,
         pickable: false,
         material: farBuildingMaterial(night),
+        getPolygonOffset: () => [2, 2],
         getPolygon: (row) => row.ring,
         getElevation: (row) => row.height,
         getFillColor: farColor,
@@ -662,6 +665,7 @@ function publishMasses(map: MapLibreMap, night: number): void {
         wireframe: false,
         pickable: false,
         material: buildingMaterial(night),
+        getPolygonOffset: () => [-1, -1],
         getPolygon: (row) => row.ring,
         getElevation: (row) => row.height,
         getFillColor: (row) => row.color,
@@ -673,7 +677,8 @@ function publishMasses(map: MapLibreMap, night: number): void {
         filled: true,
         stroked: true,
         pickable: false,
-        ...(night >= 0.35 ? { material: buildingMaterial(night) } : {}),
+        material: buildingMaterial(night),
+        getPolygonOffset: () => [-2, -2],
         getPolygon: (row) => row.ring,
         getFillColor: (row) => row.color,
         getLineColor: (row) => row.edge,
@@ -711,7 +716,6 @@ function publishMasses(map: MapLibreMap, night: number): void {
   const rows: FarMass[] = [];
   const job = ++farJob;
   let index = 0;
-  let held: number | null = null;
   let missed = 0;
   const step = () => {
     if (job !== farJob) return;
@@ -722,13 +726,11 @@ function publishMasses(map: MapLibreMap, night: number): void {
     const end = Math.min(farItems.length, index + 600);
     for (; index < end; index++) {
       const item = farItems[index];
-      const sampled = seatOnTerrain(item.center[0], item.center[1], terrain);
-      const point = sampled ?? held;
+      const point = seatOnTerrain(item.center[0], item.center[1], terrain);
       if (point == null) {
         missed += 1;
         continue;
       }
-      held = point;
       const { lift, height } = heightOf(item.props);
       const open = item.ring.length > 1 && item.ring[0][0] === item.ring[item.ring.length - 1][0] && item.ring[0][1] === item.ring[item.ring.length - 1][1]
         ? item.ring.slice(0, -1)

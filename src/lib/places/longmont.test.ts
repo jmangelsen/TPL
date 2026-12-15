@@ -21,11 +21,15 @@ test('Longmont lamps are the OSM street_lamp nodes, and spans use real poles', (
   assert.ok((counts['100-229']?.lines ?? 0) > 0);
   assert.ok((counts['230-344']?.lines ?? 0) > 0);
   assert.ok((counts['100-229']?.substations ?? 0) >= 5);
+  let shortPoles = 0;
   for (const span of power.spans) {
     const a = power.towers.find((tower) => span.id.includes(String(tower.osmId)));
-    if (a?.power === 'pole') assert.ok(span.lengthM >= 1500, 'a drawn pole span is at least 1.5 km');
+    if (a?.power !== 'pole') continue;
+    assert.ok(span.lengthM >= 12 && span.lengthM <= 8000, 'a Longmont pole span stays on a real pole');
+    if (span.lengthM < 1500) shortPoles += 1;
   }
-  assert.ok(power.unmapped.length >= 22, 'lines without a kept structure stay unmapped');
+  assert.ok(shortPoles > 0, 'distribution spans under 1.5 km are kept for Longmont');
+  assert.ok(power.unmapped.length >= 1, 'a line with no mapped structure stays unmapped');
   assert.ok(place.bbox[2] >= -105.001, 'the extract reaches Union Reservoir');
   assert.ok(place.waterAreas.some((area) => area.name === 'Union Reservoir'));
 });

@@ -38,6 +38,7 @@ export function hifldFallbackLayers(lines: HifldPath[]): Layer[] {
       jointRounded: true,
       capRounded: true,
       widthUnits: 'meters',
+      widthMaxPixels: 3,
       opacity: night ? 0.9 : 0.86,
       getPath: fallbackPath,
       getColor: fallbackColor,
