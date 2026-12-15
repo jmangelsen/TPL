@@ -1,7 +1,8 @@
 import type { ExpressionSpecification, Map } from 'maplibre-gl';
-import { TX_BAND_DEFS } from '../gridTheme';
+import { TX_BAND_DEFS, liftRoadNames } from '../gridTheme';
 import { VOLTAGE_COLOR_EXPR } from '../gridStyle';
-import { clampTerrainExaggeration, exaggerationForZoom } from './analysis';
+import { clampReliefSlider, clampTerrainExaggeration, exaggerationForZoom } from './analysis';
+import { forgetSavedRelief } from './relief';
 import { ensureTerrainSource, TERRAIN_SOURCE_ID } from './dem';
 import { clearCityScene, setCityBuildings, syncCityScene } from './cityScene';
 import { setHillshadeSun, syncHillshade } from './hillshade';
@@ -11,6 +12,7 @@ import { clearNightLayers } from './night';
 type TerrainMap = Map & {
   __tplCloseExaggeration?: number;
   __tplExaggeration?: number;
+  __tplReliefTouched?: boolean;
   __tplTerrainError?: string;
   __tplFillOpacity?: Record<string, unknown>;
 };
@@ -134,8 +136,10 @@ function lockFlat(map: Map): void {
 }
 
 /** Relief slider. The mesh uses this value at every zoom; nothing ramps it. */
-export function setCloseInExaggeration(map: Map, closeIn: number): void {
-  (map as TerrainMap).__tplCloseExaggeration = closeIn;
+export function setCloseInExaggeration(map: Map, closeIn: number, touched = false): void {
+  const host = map as TerrainMap;
+  host.__tplCloseExaggeration = clampReliefSlider(closeIn);
+  if (touched) host.__tplReliefTouched = true;
 }
 
 /**
@@ -276,6 +280,7 @@ export function seatBuildingsUnderLines(map: Map): void {
   if (map.getLayer('deck-layer-group-last')) {
     try { map.moveLayer('deck-layer-group-last'); } catch { /* overlay not ready */ }
   }
+  try { liftRoadNames(map); } catch { /* names follow the overlay */ }
 }
 
 function unlockTilt(map: Map): void {
@@ -291,7 +296,15 @@ export function applyCamera3d(map: Map, on: boolean, animate: boolean): () => vo
     ensureTerrainSource(map);
     unlockTilt(map);
     const host = map as TerrainMap;
-    if (host.__tplCloseExaggeration == null) host.__tplCloseExaggeration = DEFAULT_EXAGGERATION;
+    try {
+      const next = forgetSavedRelief(
+        typeof localStorage !== 'undefined' ? localStorage : null,
+        typeof location !== 'undefined' ? location.href : '',
+      );
+      const here = typeof location !== 'undefined' ? `${location.pathname}${location.search}${location.hash}` : '';
+      if (next && here && next !== here && typeof history !== 'undefined') history.replaceState(null, '', next);
+    } catch { /* storage or the URL is unavailable */ }
+    if (!host.__tplReliefTouched) host.__tplCloseExaggeration = DEFAULT_EXAGGERATION;
     try {
       const exaggeration = clampTerrainExaggeration(exaggerationForZoom(map.getZoom(), host.__tplCloseExaggeration));
       host.__tplExaggeration = exaggeration;

@@ -9,7 +9,7 @@ import { InfoCard, type InspectedFeature, type InspectedKind } from './InfoCard'
 import { loadNationalSearchIndex } from '../../lib/searchIndex';
 import { isAddressSuggestion } from '../../lib/geocode/types';
 import { clearAddressPin, dropAddressPin } from './search/addressPin';
-import { TX_BAND_DEFS, PLANT_CAPACITY_FILTER, PLANT_HALO_EXTRA, plantLayerPaint, plantRadius, substationFillRadius, substationGlowRadius, substationFillOpacity, substationGlowOpacity, substationFillFilter, substationGlowFilter, substationHitRadius, dcFillIconSize, dcHaloIconSize, dcFillOpacity, dcHaloOpacity, restyleBasemap } from '../../lib/gridTheme';
+import { TX_BAND_DEFS, PLANT_CAPACITY_FILTER, PLANT_HALO_EXTRA, plantLayerPaint, plantRadius, substationFillRadius, substationGlowRadius, substationFillOpacity, substationGlowOpacity, substationFillFilter, substationGlowFilter, substationHitRadius, dcFillIconSize, dcHaloIconSize, dcFillOpacity, dcHaloOpacity, liftRoadNames, restyleBasemap } from '../../lib/gridTheme';
 import { ensureFuelIcons, fuelIconExpression, PLANT_LABEL_FILTER, tierCoreOpacity, VOLTAGE_COLOR_EXPR, zoomFade } from '../../lib/gridStyle';
 import { WATER_SOURCES, WATER_LAYERS, WATER_LAYER_IDS } from '../../lib/waterLayerConfig';
 import { buildPlantCard, buildSubstationCard, buildTransmissionCard, buildDataCenterCard, inspectWater } from '../../lib/cardModels';
@@ -676,6 +676,7 @@ const txColorExpr = (): ExpressionSpecification => [
         map.moveLayer(id);
       }
     });
+    liftRoadNames(map);
   };
 
   useEffect(() => {

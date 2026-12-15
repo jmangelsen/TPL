@@ -2,6 +2,8 @@ import {
   BUILDING_FACADE_TEXTURE,
   asphaltColor,
   buildingMaterial,
+  farBuildingColor,
+  farBuildingMaterial,
   edgeColor,
   curbOffsetMeters,
   offsetPolyline,
@@ -92,6 +94,12 @@ function near(actual: number, expected: number, tol: number, msg: string): void 
   const nightMat = buildingMaterial(1);
   assert(!dayMat.unlit && dayMat.ambient === 0.42 && dayMat.shininess === 28, 'day masses keep the sun, with enough diffuse to shade a wall');
   assert(nightMat.unlit === true, 'night masses are unlit so the slate is not crushed');
+  const farDay = farBuildingColor(0);
+  const farMat = farBuildingMaterial(0);
+  assert(farDay[0] > 190 && farDay[1] > 180, 'a distant day mass stays a readable building color');
+  assert(farMat.unlit === true && farMat.shininess <= 4, 'distant masses are not a metallic shaded slab');
+  assert(farBuildingMaterial(1).unlit === true, 'distant night masses stay unlit');
+  assert(farBuildingColor(1)[0] > 90, 'distant night masses are lighter than the basemap');
   assert(asphaltColor(1) !== asphaltColor(0), 'night asphalt is the day street, darkened');
   for (const cls of ['motorway', 'trunk', 'primary', 'secondary', 'tertiary', 'residential']) {
     assert(!conflictsWithVoltage(streetColor(cls, 0)), `${cls} is not a voltage yellow or orange`);

@@ -12,6 +12,7 @@ import {
   terrariumCellMeters,
 } from './analysis.ts';
 import { contourGeoJSON } from './contours.ts';
+import { forgetSavedRelief, reliefOnLoad } from './relief.ts';
 import {
   MARBLE_OPACITY_CAP,
   emissiveLineColor,
@@ -141,6 +142,21 @@ function near(actual: number, expected: number, tol: number, msg: string): void 
   assert(clampTerrainExaggeration(3) === 3, 'the top of the slider passes through');
   assert(clampTerrainExaggeration(Number.NaN) === 0, 'a non-finite exaggeration becomes 0');
   assert(clampTerrainExaggeration(Number.POSITIVE_INFINITY) === 0, 'infinity becomes 0');
+  const saved = new Map<string, string>([
+    ['tpl.relief', '2.6'],
+    ['tpl.terrain.exaggeration', '2.6'],
+    ['tpl.dock.collapsed', '1'],
+  ]);
+  const storage = {
+    get length() { return saved.size; },
+    key(index: number) { return [...saved.keys()][index] ?? null; },
+    removeItem(key: string) { saved.delete(key); },
+  };
+  const next = forgetSavedRelief(storage, 'http://localhost/map?relief=2.6&exag=2.6&exaggeration=2.6&terrain=2.6&keep=1');
+  assert(reliefOnLoad() === 1, 'a load starts at true scale');
+  assert(!saved.has('tpl.relief') && !saved.has('tpl.terrain.exaggeration'), 'stored relief is cleared');
+  assert(saved.has('tpl.dock.collapsed'), 'unrelated storage stays');
+  assert(next === '/map?keep=1', 'relief URL params are stripped');
 }
 
 {

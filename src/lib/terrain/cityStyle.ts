@@ -37,6 +37,25 @@ export function buildingMaterial(night: number): {
   return { ambient: 0.42, diffuse: 0.74, shininess: 28, specularColor: [210, 216, 224] };
 }
 
+/**
+ * Distant masses are one unlit volume. A face turned from the sun was falling
+ * to the low ambient and reading as a black slab. Near walls keep ambient 0.42.
+ */
+export function farBuildingMaterial(night: number): {
+  unlit?: boolean;
+  ambient: number;
+  diffuse: number;
+  shininess: number;
+  specularColor: [number, number, number];
+} {
+  if (night >= 0.35) return { unlit: true, ambient: 1, diffuse: 0, shininess: 1, specularColor: [0, 0, 0] };
+  return { unlit: true, ambient: 1, diffuse: 0, shininess: 1, specularColor: [0, 0, 0] };
+}
+
+export function farBuildingColor(night: number): [number, number, number, number] {
+  return night >= 0.35 ? [118, 128, 140, 255] : [206, 198, 186, 255];
+}
+
 export interface StreetClass {
   id: string;
   classes: string[];

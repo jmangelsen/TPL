@@ -25,6 +25,7 @@ import {
   structureHeight,
 } from '../grid3d/towerHeight';
 import { parseVoltageKv, voltageAllowed, voltageBandId } from '../grid3d/voltage';
+import { PLANNING_NOTE, dedupeLabels, primaryName, showsPlanningTag } from '../map/labels';
 import { sampleSeatingTerrain } from '../terrain/drawnElevation';
 
 export type PlaceBBox = { id: string; west: number; south: number; east: number; north: number };
@@ -151,7 +152,7 @@ export function placePower(extract: PlaceExtract, bands: Record<string, boolean>
   for (const way of extract.powerWays) {
     const voltageKv = parseVoltageKv(way.voltage);
     if (!voltageAllowed(voltageKv, bands)) continue;
-    const buried = way.power === 'cable' || way.location === 'underground';
+    const buried = showsPlanningTag(way);
     if (buried) {
       if (way.geom.length >= 2) underground.push({ id: way.id, voltageKv, name: way.name || null, path: way.geom });
       continue;
@@ -235,7 +236,14 @@ const WATER_FILL: [number, number, number, number] = [24, 86, 118, 210];
 const UNMAPPED: [number, number, number, number] = [168, 176, 186, 200];
 const UNMAPPED_LABEL = 'unmapped structures';
 const WARM: [number, number, number] = [255, 236, 210];
-const NOTE = 'planning only, not for excavation';
+const NOTE = PLANNING_NOTE;
+
+function placeNotes(rows: { position: [number, number, number]; text: string }[]) {
+  const named = rows
+    .map((row) => ({ ...row, text: primaryName(row.text), lng: row.position[0], lat: row.position[1] }))
+    .filter((row) => row.text.length > 0);
+  return dedupeLabels(named).map(({ position, text }) => ({ position, text }));
+}
 
 type Mesh = {
   attributes: { POSITION: { value: Float32Array; size: number }; NORMAL: { value: Float32Array; size: number } };
@@ -407,7 +415,7 @@ export function syncPlaceLayers(map: { getBounds: () => { getWest: () => number;
       if (!path) continue;
       const at = path[Math.floor(path.length / 2)];
       const kind = site.man_made === 'wastewater_plant' ? 'Wastewater plant' : 'Water works';
-      utilLabels.push({ position: [at[0], at[1], at[2] + 4], text: site.name || kind });
+      utilLabels.push({ position: [at[0], at[1], at[2] + 4], text: primaryName(site.name) || kind });
     }
     const nearLamps = lamps.filter((lamp) => lamp.near);
     const layers: Layer[] = [
@@ -485,7 +493,7 @@ export function syncPlaceLayers(map: { getBounds: () => { getWest: () => number;
       }),
       new TextLayer<{ position: [number, number, number]; text: string }>({
         id: 'tpl-place-notes',
-        data: zoom >= 13 ? [...notes, ...unmappedNotes, ...subLabels, ...utilLabels] : [],
+        data: zoom >= 13 ? placeNotes([...notes, ...unmappedNotes, ...subLabels, ...utilLabels]) : [],
         billboard: true,
         sizeUnits: 'pixels',
         getPosition: (row) => row.position,

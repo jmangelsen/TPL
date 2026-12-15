@@ -83,6 +83,7 @@ const towerScale = (row: SeatedTower) => [row.scale, row.scale, row.scale] as [n
 const towerColor = (row: SeatedTower) => row.color;
 const TOWER_FLAT: [number, number, number] = [0, 0, 0];
 const wirePath = (row: SeatedWire) => row.path;
+/** Meters. A pixel floor made the joint arch at the horizon. */
 const wireWidth = (row: SeatedWire) => Math.min(2.2, Math.max(1.35, row.width * 0.7));
 const wireColor = (row: SeatedWire) => voltageRgba(row.voltageKv, 255);
 
@@ -136,9 +137,7 @@ export function staticGridLayers(scene: SeatedScene, zoom = 16): Layer[] {
       billboard: true,
       jointRounded: true,
       capRounded: true,
-      widthUnits: 'pixels',
-      widthMinPixels: 1.35,
-      widthMaxPixels: 2.2,
+      widthUnits: 'meters',
       opacity: fade * (night ? 0.92 : 0.88),
       getPath: wirePath,
       getColor: wireColor,
