@@ -29,7 +29,8 @@ import {
   visibleMassRadiusM,
   wallBands,
 } from './cityStyle';
-import { buildingGeneration, buildingTilesPending, cachedFootprints, ensureBuildingTiles, hasBuildingTile } from './buildingTiles';
+import { chooseNear, uniqueBuildings } from './buildingDraw';
+import { BUILDING_TILE_ZOOM, buildingGeneration, buildingTilesPending, cachedFootprints, ensureBuildingTiles, hasBuildingTile } from './buildingTiles';
 import { simplifyFootprint } from './footprint';
 import { streetLabelPoints } from './streetLabels';
 import { sampleSeatingTerrain } from './drawnElevation';
@@ -79,7 +80,14 @@ interface FarMass {
 interface StreetGlyph {
   position: [number, number, number];
   text: string;
+  sizePx: number;
+  opacity: number;
 }
+
+/** Keeps a mass off the terrain mesh so the two surfaces do not flicker. */
+const BUILDING_CLEAR_M = 0.5;
+
+let nearHold = new Set<string>();
 
 interface Roof {
   ring: [number, number, number][];
@@ -418,8 +426,15 @@ function hideFlatFootprints(map: MapLibreMap, hide: boolean): void {
 }
 
 interface SrcFeature {
+  id?: string | number;
   geometry?: { type: string; coordinates: unknown };
   properties?: Record<string, unknown> | null;
+}
+
+function featureBuildingId(feature: SrcFeature): string | null {
+  const raw = feature.id ?? feature.properties?.osm_id ?? feature.properties?.osmid ?? feature.properties?.id;
+  if (raw == null || raw === '' || raw === 0 || raw === '0') return null;
+  return String(raw);
 }
 
 function query(map: MapLibreMap, sourceLayer: string, filter?: unknown[]): SrcFeature[] {
@@ -441,13 +456,14 @@ function asLines(geometry: SrcFeature['geometry']): [number, number][][] {
   return [];
 }
 
-function namedRoads(map: MapLibreMap): { name: string; line: [number, number][] }[] {
-  const out: { name: string; line: [number, number][] }[] = [];
+function namedRoads(map: MapLibreMap): { name: string; line: [number, number][]; kind: string }[] {
+  const out: { name: string; line: [number, number][]; kind: string }[] = [];
   for (const feature of query(map, 'transportation_name')) {
     const name = primaryName(String(feature.properties?.name ?? ''));
     if (!name) continue;
+    const kind = String(feature.properties?.class ?? '');
     for (const line of asLines(feature.geometry)) {
-      if (line.length >= 2) out.push({ name, line });
+      if (line.length >= 2) out.push({ name, line, kind });
     }
   }
   return out;
@@ -608,25 +624,34 @@ function publishMasses(map: MapLibreMap, night: number): void {
   const inFrame = (lng: number, lat: number) => lng >= west && lng <= east && lat >= south && lat <= north;
   const NEAR_CAP = 240;
   const coversPlant = plantCover(map);
-  const seen = new Set<string>();
-  const candidates: { ring: LngLat[]; center: [number, number]; dist: number; props: Record<string, unknown> | null | undefined }[] = [];
-  const pushRing = (ring: [number, number][], props: Record<string, unknown> | null | undefined) => {
-    if (ring.length < 4) return;
-    const c = centroid(ring);
-    if (!inFrame(c[0], c[1])) return;
-    const key = `${c[0].toFixed(5)}:${c[1].toFixed(5)}`;
-    if (seen.has(key)) return;
-    seen.add(key);
-    if (coversPlant(c[0], c[1])) return;
-    candidates.push({ ring: ring as LngLat[], center: c, dist: meters(center.lng, center.lat, c[0], c[1]), props });
-  };
-  for (const foot of cachedFootprints()) pushRing(foot.ring, foot.props);
+  const gathered: {
+    id: string | null;
+    ring: [number, number][];
+    zoom: number;
+    props: Record<string, unknown> | null | undefined;
+  }[] = [];
+  for (const foot of cachedFootprints()) {
+    gathered.push({ id: foot.id ?? null, ring: foot.ring, zoom: foot.zoom ?? BUILDING_TILE_ZOOM, props: foot.props });
+  }
   for (const feature of query(map, 'building')) {
+    const id = featureBuildingId(feature);
     for (const ring of asRings(feature.geometry)) {
       const c = centroid(ring);
       if (hasBuildingTile(c[0], c[1])) continue;
-      pushRing(ring, feature.properties);
+      gathered.push({ id, ring, zoom: 13, props: feature.properties });
     }
+  }
+  const candidates: { key: string; ring: LngLat[]; center: [number, number]; dist: number; props: Record<string, unknown> | null | undefined }[] = [];
+  const usedKeys = new Set<string>();
+  for (const item of uniqueBuildings(gathered)) {
+    const c = centroid(item.ring);
+    if (!inFrame(c[0], c[1]) || coversPlant(c[0], c[1])) continue;
+    const base = `${c[0].toFixed(5)}:${c[1].toFixed(5)}`;
+    let key = base;
+    let n = 1;
+    while (usedKeys.has(key)) key = `${base}#${n++}`;
+    usedKeys.add(key);
+    candidates.push({ key, ring: item.ring as LngLat[], center: c, dist: meters(center.lng, center.lat, c[0], c[1]), props: item.props });
   }
   ensureBuildingTiles(map, () => {
     farCache = null;
@@ -634,10 +659,10 @@ function publishMasses(map: MapLibreMap, night: number): void {
     tileTries = 0;
     schedule(map, 40);
   });
-  candidates.sort((a, b) => a.dist - b.dist);
-  const near = candidates.filter((item) => item.dist <= nearRadius).slice(0, NEAR_CAP);
-  const nearKeys = new Set(near.map((item) => `${item.center[0].toFixed(5)}:${item.center[1].toFixed(5)}`));
-  const farItems = candidates.filter((item) => !nearKeys.has(`${item.center[0].toFixed(5)}:${item.center[1].toFixed(5)}`));
+  const near = chooseNear(candidates, nearRadius, NEAR_CAP, nearHold);
+  nearHold = new Set(near.map((item) => item.key));
+  const nearKeys = new Set(nearHold);
+  const farItems = candidates.filter((item) => !nearKeys.has(item.key));
   const slices: Slice[] = [];
   const roofs: Roof[] = [];
   const edges: Edge[] = [];
@@ -648,7 +673,7 @@ function publishMasses(map: MapLibreMap, night: number): void {
     const point = graded ? graded.padElev : seatOnTerrain(item.center[0], item.center[1], terrain);
     if (point == null) continue;
     const { lift, height } = heightOf(item.props);
-    const base = point + lift;
+    const base = point + lift + BUILDING_CLEAR_M;
     const spill = spillAt(item.center[0], item.center[1]);
     const open = item.ring.length > 1 && item.ring[0][0] === item.ring[item.ring.length - 1][0] && item.ring[0][1] === item.ring[item.ring.length - 1][1]
       ? item.ring.slice(0, -1)
@@ -678,12 +703,25 @@ function publishMasses(map: MapLibreMap, night: number): void {
   for (const row of streetLabelPoints(namedRoads(map), candidates.map((item) => {
     const sized = heightOf(item.props);
     return { ring: item.ring, heightM: sized.lift + sized.height };
-  }))) {
+  }), {
+    centerLng: center.lng,
+    centerLat: center.lat,
+    zoom,
+    pitch: map.getPitch(),
+    bearing: map.getBearing(),
+    width: canvas?.clientWidth || 1280,
+    height: canvas?.clientHeight || 800,
+  })) {
     const z = seatOnTerrain(row.lng, row.lat, terrain);
     if (z == null) continue;
-    streetLabels.push({ position: [row.lng, row.lat, z + row.liftM], text: row.text });
+    streetLabels.push({
+      position: [row.lng, row.lat, z + row.liftM],
+      text: row.text,
+      sizePx: row.sizePx,
+      opacity: row.opacity,
+    });
   }
-  stockRoadNames(map, streetLabels.length === 0);
+  stockRoadNames(map, false);
   const farKey = `${center.lng.toFixed(2)}|${center.lat.toFixed(2)}|${Math.round(zoom)}|${ex.toFixed(2)}|${night.toFixed(1)}|g${buildingGeneration()}|n${candidates.length}`;
   const emit = (rows: FarMass[]) => {
     hideFlatFootprints(map, slices.length + rows.length > 0);
@@ -701,8 +739,10 @@ function publishMasses(map: MapLibreMap, night: number): void {
         outlineColor: [11, 16, 22, 230],
         getPosition: (row) => row.position,
         getText: (row) => row.text,
-        getSize: 13,
-        getColor: [231, 237, 244, 255],
+        getSize: (row) => row.sizePx,
+        sizeUnits: 'pixels',
+        sizeMaxPixels: 13,
+        getColor: (row) => [231, 237, 244, row.opacity],
         getTextAnchor: 'middle',
         getAlignmentBaseline: 'center',
         parameters: {
@@ -807,7 +847,7 @@ function publishMasses(map: MapLibreMap, night: number): void {
       const verts = simplifyFootprint(open, budget);
       if (verts.length < 3) continue;
       rows.push({
-        ring: verts.map(([lng, lat]) => [lng, lat, point + lift]),
+        ring: verts.map(([lng, lat]) => [lng, lat, point + lift + BUILDING_CLEAR_M]),
         height,
       });
     }
@@ -939,6 +979,7 @@ export function setCityBuildings(map: MapLibreMap, on: boolean): void {
 export function clearCityScene(map: MapLibreMap): void {
   sceneOn = false;
   roadNamesHeld = false;
+  nearHold = new Set();
   if (timer) window.clearTimeout(timer);
   timer = 0;
   massStamp = '';

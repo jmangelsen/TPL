@@ -1,7 +1,7 @@
 /**
- * Street names drawn with the building masses. A label is kept only where
- * the road is outside a footprint, and it is lifted clear of a nearby roof
- * so the glyphs are not sliced by the extrusion.
+ * Street names drawn with the building masses. One label per name inside a
+ * screen radius, minor roads only near the camera, and a fixed pixel size
+ * so a pitched view cannot stack or balloon them.
  */
 
 import { pointInRing, type LngLat } from '../seating';
@@ -9,6 +9,7 @@ import { pointInRing, type LngLat } from '../seating';
 export interface StreetRoad {
   name: string;
   line: [number, number][];
+  kind?: string;
 }
 
 export interface StreetBlock {
@@ -16,26 +17,79 @@ export interface StreetBlock {
   heightM: number;
 }
 
+export interface StreetView {
+  centerLng: number;
+  centerLat: number;
+  zoom: number;
+  pitch: number;
+  bearing: number;
+  width: number;
+  height: number;
+}
+
 export interface StreetLabel {
   lng: number;
   lat: number;
   text: string;
   liftM: number;
+  sizePx: number;
+  opacity: number;
 }
 
-const STEP_M = 55;
-const NAME_GAP_M = 380;
+const STEP_M = 70;
 const NEAR_M = 42;
 const OPEN_LIFT_M = 4;
 const CLEAR_M = 2;
 const LIFT_CAP_M = 28;
 const CELL = 0.0012;
+const LABEL_PX = 13;
+const SAME_NAME_PX = 340;
+const DENSITY_PX = 150;
+const MINOR_RANGE_M = 620;
+const MAJOR_RANGE_M = 2600;
+const FOV = 0.6435011087932844;
+
+const MAJOR = new Set(['motorway', 'trunk', 'primary', 'secondary']);
 
 function meters(aLng: number, aLat: number, bLng: number, bLat: number): number {
   const lat = ((aLat + bLat) / 2 * Math.PI) / 180;
   const dx = (bLng - aLng) * 111320 * Math.cos(lat);
   const dy = (bLat - aLat) * 110540;
   return Math.hypot(dx, dy);
+}
+
+function mercY(lat: number): number {
+  const clipped = Math.max(-85.05112878, Math.min(85.05112878, lat));
+  const r = (clipped * Math.PI) / 180;
+  return 0.5 - Math.log(Math.tan(r) + 1 / Math.cos(r)) / (4 * Math.PI);
+}
+
+export interface ScreenPoint {
+  x: number;
+  y: number;
+  persp: number;
+}
+
+/** Ground point to screen pixels. Pitch compresses the far field toward the horizon. */
+export function groundToScreen(lng: number, lat: number, view: StreetView): ScreenPoint | null {
+  const scale = 512 * 2 ** view.zoom;
+  const dx = ((lng + 180) / 360 - (view.centerLng + 180) / 360) * scale;
+  const dy = (mercY(lat) - mercY(view.centerLat)) * scale;
+  const rad = (view.bearing * Math.PI) / 180;
+  const north = -dy;
+  const east = dx;
+  const forward = east * Math.sin(rad) + north * Math.cos(rad);
+  const right = east * Math.cos(rad) - north * Math.sin(rad);
+  const pitch = (Math.max(0, Math.min(85, view.pitch)) * Math.PI) / 180;
+  const cameraToCenter = (Math.max(64, view.height) / 2) / Math.tan(FOV / 2);
+  const denom = cameraToCenter * Math.cos(pitch) + forward * Math.sin(pitch);
+  if (denom <= 12) return null;
+  const persp = cameraToCenter / denom;
+  return {
+    x: view.width / 2 + right * persp,
+    y: view.height / 2 - forward * Math.cos(pitch) * persp,
+    persp,
+  };
 }
 
 function samples(line: [number, number][], stepM: number): [number, number][] {
@@ -115,27 +169,94 @@ function beside(point: [number, number], block: StreetBlock): boolean {
   return false;
 }
 
+function roadKey(road: StreetRoad): string {
+  const mid = road.line[Math.floor(road.line.length / 2)];
+  return `${road.name.trim().toLowerCase()}|${mid[0].toFixed(4)}|${mid[1].toFixed(4)}`;
+}
+
+function defaultView(roads: readonly StreetRoad[]): StreetView {
+  const point = roads.find((road) => road.line.length)?.line[0] ?? [-105.1015, 40.1672];
+  return {
+    centerLng: point[0],
+    centerLat: point[1],
+    zoom: 16,
+    pitch: 50,
+    bearing: 0,
+    width: 1200,
+    height: 800,
+  };
+}
+
+interface Candidate {
+  lng: number;
+  lat: number;
+  text: string;
+  liftM: number;
+  dist: number;
+  major: boolean;
+  screen: ScreenPoint;
+}
+
 /** One readable label per stretch of open street. Nothing is placed on a footprint. */
-export function streetLabelPoints(roads: readonly StreetRoad[], blocks: readonly StreetBlock[]): StreetLabel[] {
+export function streetLabelPoints(
+  roads: readonly StreetRoad[],
+  blocks: readonly StreetBlock[],
+  view?: StreetView,
+): StreetLabel[] {
+  const camera = view ?? defaultView(roads);
   const grid = indexBlocks(blocks);
-  const last = new Map<string, [number, number]>();
-  const out: StreetLabel[] = [];
+  const seenRoads = new Set<string>();
+  const candidates: Candidate[] = [];
   for (const road of roads) {
     const name = road.name.trim();
     if (!name || road.line.length < 2) continue;
+    const key = roadKey(road);
+    if (seenRoads.has(key)) continue;
+    seenRoads.add(key);
+    const major = MAJOR.has(String(road.kind ?? '').toLowerCase());
+    const limit = major ? MAJOR_RANGE_M : MINOR_RANGE_M;
     for (const point of samples(road.line, STEP_M)) {
+      const dist = meters(camera.centerLng, camera.centerLat, point[0], point[1]);
+      if (dist > limit) continue;
       const around = nearby(grid, point[0], point[1]);
       if (around.some((block) => pointInRing(point[0], point[1], block.ring))) continue;
-      const prev = last.get(name);
-      if (prev && meters(prev[0], prev[1], point[0], point[1]) < NAME_GAP_M) continue;
+      const screen = groundToScreen(point[0], point[1], camera);
+      if (!screen || screen.persp < (major ? 0.2 : 0.38)) continue;
+      if (screen.x < -20 || screen.y < -20 || screen.x > camera.width + 20 || screen.y > camera.height + 20) continue;
       let lift = OPEN_LIFT_M;
       for (const block of around) {
         if (!beside(point, block)) continue;
         lift = Math.max(lift, Math.min(LIFT_CAP_M, block.heightM + CLEAR_M));
       }
-      last.set(name, point);
-      out.push({ lng: point[0], lat: point[1], text: name, liftM: lift });
+      candidates.push({ lng: point[0], lat: point[1], text: name, liftM: lift, dist, major, screen });
     }
   }
-  return out;
+  candidates.sort((a, b) => a.dist - b.dist);
+  const placed: Candidate[] = [];
+  const named = new Set<string>();
+  for (const row of candidates) {
+    if (!row.major && named.has(row.text.toLowerCase())) continue;
+    const crowded = placed.some((other) => {
+      const dx = other.screen.x - row.screen.x;
+      const dy = other.screen.y - row.screen.y;
+      const gap = Math.hypot(dx, dy);
+      if (other.text.toLowerCase() === row.text.toLowerCase() && gap < SAME_NAME_PX) return true;
+      return gap < DENSITY_PX;
+    });
+    if (crowded) continue;
+    placed.push(row);
+    if (!row.major) named.add(row.text.toLowerCase());
+  }
+  return placed.map((row) => {
+    const limit = row.major ? MAJOR_RANGE_M : MINOR_RANGE_M;
+    const fade = 1 - Math.max(0, row.dist - limit * 0.55) / (limit * 0.45);
+    return {
+      lng: row.lng,
+      lat: row.lat,
+      text: row.text,
+      liftM: row.liftM,
+      sizePx: LABEL_PX,
+      opacity: Math.round(255 * Math.max(0.35, Math.min(1, fade))),
+    };
+  });
 }

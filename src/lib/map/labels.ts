@@ -8,6 +8,16 @@ import { parseVoltageKv } from '../grid3d/voltage';
 
 export const PLANNING_NOTE = 'planning only, not for excavation';
 
+/**
+ * Substation and plant notes sit off the conductor. The offset is ems below
+ * the anchor, wide enough that "Meadow Substation" stays one line and the
+ * glyphs clear the wire.
+ */
+export const PLACE_NOTE_OFFSET: [number, number] = [0.9, 2.8];
+export const PLACE_NOTE_HALO_PX = 4;
+export const PLACE_NOTE_LIFT_M = 16;
+export const PLACE_NOTE_MAX_WIDTH_EM = 16;
+
 /** Transmission colors start at 69 kV. Those circuits are overhead even when OSM says cable. */
 const TRANSMISSION_KV = 69;
 
