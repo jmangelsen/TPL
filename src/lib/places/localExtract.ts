@@ -272,6 +272,8 @@ function syncPlaceNoteLayer(map: object, rows: NoteRow[]): void {
     getLayer?: (id: string) => unknown;
     addLayer?: (layer: unknown) => void;
     moveLayer?: (id: string) => void;
+    setLayoutProperty?: (id: string, name: string, value: unknown) => void;
+    setPaintProperty?: (id: string, name: string, value: unknown) => void;
   };
   if (!live.getSource || !live.addSource) return;
   let font = ['Noto Sans Regular'];
@@ -294,33 +296,40 @@ function syncPlaceNoteLayer(map: object, rows: NoteRow[]): void {
     const source = live.getSource('tpl-place-notes');
     if (source?.setData) source.setData(data);
     else live.addSource('tpl-place-notes', { type: 'geojson', data });
+    const layout: Record<string, unknown> = {
+      'text-field': ['get', 'text'],
+      'text-font': font,
+      'text-size': 12,
+      'text-padding': 10,
+      'text-optional': true,
+      'text-allow-overlap': false,
+      'text-ignore-placement': false,
+      'text-keep-upright': true,
+      'text-pitch-alignment': 'viewport',
+      'text-anchor': 'top',
+      'text-offset': [0, 1.75],
+      'symbol-sort-key': ['get', 'sort'],
+      'symbol-height-anchor': 'ground',
+    };
+    const paint: Record<string, unknown> = {
+      'text-color': '#d7dee6',
+      'text-halo-color': '#0b1016',
+      'text-halo-width': 3.4,
+    };
     if (live.getLayer && !live.getLayer('tpl-place-notes')) {
       live.addLayer?.({
         id: 'tpl-place-notes',
         type: 'symbol',
         source: 'tpl-place-notes',
         minzoom: 12,
-        layout: {
-          'text-field': ['get', 'text'],
-          'text-font': font,
-          'text-size': 12,
-          'text-padding': 10,
-          'text-optional': true,
-          'text-allow-overlap': false,
-          'text-ignore-placement': false,
-          'text-keep-upright': true,
-          'text-pitch-alignment': 'viewport',
-          'text-anchor': 'top',
-          'text-offset': [0, 0.65],
-          'symbol-sort-key': ['get', 'sort'],
-        },
-        paint: {
-          'text-color': '#d7dee6',
-          'text-halo-color': '#0b1016',
-          'text-halo-width': 1.25,
-        },
+        layout,
+        paint,
       });
+    } else {
+      for (const [name, value] of Object.entries(layout)) live.setLayoutProperty?.('tpl-place-notes', name, value);
+      for (const [name, value] of Object.entries(paint)) live.setPaintProperty?.('tpl-place-notes', name, value);
     }
+    try { live.setLayoutProperty?.('tpl-place-notes', 'symbol-height-offset', 8); } catch { /* point symbols only */ }
     live.moveLayer?.('tpl-place-notes');
   } catch { /* the style is still settling */ }
 }
