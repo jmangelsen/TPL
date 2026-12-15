@@ -6,16 +6,20 @@
  * Street lamps are highway=street_lamp nodes only. Power spans hang only
  * between OSM tower or pole nodes that sit on the way. A line with fewer
  * than two of those is drawn as an unmapped-structure chord, not a guessed pole.
+ * National spans still use the 1.5 km pole rule. Longmont also hangs shorter
+ * pole-to-pole distribution spans from the same nodes.
  */
 
 import type { Layer } from '@deck.gl/core';
 import { PathLayer, PolygonLayer, ScatterplotLayer, TextLayer } from '@deck.gl/layers';
 import { SimpleMeshLayer } from '@deck.gl/mesh-layers';
 import type { SpanDraft, TowerDraft } from '../grid3d/assemble';
-import type { BBox, LngLat } from '../grid3d/geo';
-import { haversineM, polylineLengthM } from '../grid3d/geo';
+import { bearingDeg, haversineM, polylineLengthM, type BBox, type LngLat } from '../grid3d/geo';
 import { voltageRgba } from '../grid3d/styleAdapter';
+import { seatConductor } from '../grid3d/conductors';
 import {
+  POLE_SPAN_MAX_M,
+  POLE_SPAN_MIN_M,
   SHIELD_ATTACHMENT_FRACTION,
   spanIsDrawn,
   attachmentFraction,
@@ -25,7 +29,9 @@ import {
   structureHeight,
 } from '../grid3d/towerHeight';
 import { parseVoltageKv, voltageAllowed, voltageBandId } from '../grid3d/voltage';
+import { PLANNING_NOTE, dedupeLabels, primaryName, showsPlanningTag } from '../map/labels';
 import { sampleSeatingTerrain } from '../terrain/drawnElevation';
+import { cleanLineElevations, shorelineElevation, waterParts } from '../terrain/surfaceHeights';
 
 export type PlaceBBox = { id: string; west: number; south: number; east: number; north: number };
 
@@ -107,6 +113,21 @@ export type PlacePower = {
   underground: { id: number; voltageKv: number | null; name: string | null; path: LngLat[] }[];
 };
 
+const LOCAL_POLE_MIN_M = 12;
+
+function isDistributionSpan(span: SpanDraft): boolean {
+  if (span.lengthM < LOCAL_POLE_MIN_M || span.lengthM >= POLE_SPAN_MIN_M) return false;
+  if (span.voltageKv != null && span.voltageKv >= 69) return false;
+  return span.kindA === 'monopole' || span.kindB === 'monopole';
+}
+
+/** Longmont distribution. The national 1.5 km rule in spanIsDrawn is unchanged. */
+function longmontSpanIsDrawn(a: 'tower' | 'pole', b: 'tower' | 'pole', lengthM: number): boolean {
+  if (!Number.isFinite(lengthM) || lengthM <= 0) return false;
+  if (a === 'pole' || b === 'pole') return lengthM >= LOCAL_POLE_MIN_M && lengthM <= POLE_SPAN_MAX_M;
+  return spanIsDrawn(a, b, lengthM);
+}
+
 export function placePower(extract: PlaceExtract, bands: Record<string, boolean> | null): PlacePower {
   const nodes = extract.powerNodes.filter((node) => node.power === 'tower' || node.power === 'pole');
   const towers: TowerDraft[] = [];
@@ -151,7 +172,7 @@ export function placePower(extract: PlaceExtract, bands: Record<string, boolean>
   for (const way of extract.powerWays) {
     const voltageKv = parseVoltageKv(way.voltage);
     if (!voltageAllowed(voltageKv, bands)) continue;
-    const buried = way.power === 'cable' || way.location === 'underground';
+    const buried = showsPlanningTag(way);
     if (buried) {
       if (way.geom.length >= 2) underground.push({ id: way.id, voltageKv, name: way.name || null, path: way.geom });
       continue;
@@ -176,18 +197,23 @@ export function placePower(extract: PlaceExtract, bands: Record<string, boolean>
       const to = unique[i];
       const slice = way.geom.slice(from.index, to.index + 1);
       if (slice.length < 2) continue;
-      const lengthM = polylineLengthM(slice);
       const a = towers.find((tower) => tower.osmId === from.node.id);
       const b = towers.find((tower) => tower.osmId === to.node.id);
-      if (!a || !b || !spanIsDrawn(a.power, b.power, lengthM)) continue;
+      if (!a || !b) continue;
+      const path = slice.map((point) => [point[0], point[1]] as LngLat);
+      path[0] = [a.lng, a.lat];
+      path[path.length - 1] = [b.lng, b.lat];
+      const lengthM = polylineLengthM(path);
+      if (!longmontSpanIsDrawn(a.power, b.power, lengthM)) continue;
       drew = true;
       if (a.power === 'pole') usedPoles.add(a.osmId);
       if (b.power === 'pole') usedPoles.add(b.osmId);
       const shield = hasShieldWire(voltageKv);
+      const distribution = (a.power === 'pole' || b.power === 'pole') && (voltageKv == null || voltageKv < 69);
       spans.push({
         id: `way-${way.id}-${a.osmId}-${b.osmId}`,
         wayId: way.id,
-        path: slice,
+        path,
         lengthM,
         voltageKv,
         sourceDate: extract.date.slice(0, 10),
@@ -195,7 +221,7 @@ export function placePower(extract: PlaceExtract, bands: Record<string, boolean>
         h2: b.heightM * attachmentFraction(b.kind),
         shield1: shield ? a.heightM * SHIELD_ATTACHMENT_FRACTION : null,
         shield2: shield ? b.heightM * SHIELD_ATTACHMENT_FRACTION : null,
-        spacingM: phaseSpacingM(voltageKv),
+        spacingM: distribution ? 1.8 : phaseSpacingM(voltageKv),
         kindA: a.kind,
         kindB: b.kind,
       });
@@ -235,7 +261,14 @@ const WATER_FILL: [number, number, number, number] = [24, 86, 118, 210];
 const UNMAPPED: [number, number, number, number] = [168, 176, 186, 200];
 const UNMAPPED_LABEL = 'unmapped structures';
 const WARM: [number, number, number] = [255, 236, 210];
-const NOTE = 'planning only, not for excavation';
+const NOTE = PLANNING_NOTE;
+
+function placeNotes(rows: { position: [number, number, number]; text: string }[]) {
+  const named = rows
+    .map((row) => ({ ...row, text: primaryName(row.text), lng: row.position[0], lat: row.position[1] }))
+    .filter((row) => row.text.length > 0);
+  return dedupeLabels(named).map(({ position, text }) => ({ position, text }));
+}
 
 type Mesh = {
   attributes: { POSITION: { value: Float32Array; size: number }; NORMAL: { value: Float32Array; size: number } };
@@ -273,18 +306,75 @@ function poleMesh(): Mesh {
   return poleMeshCache;
 }
 
+let crossarmMeshCache: Mesh | null = null;
+function crossarmPoleMesh(): Mesh {
+  if (crossarmMeshCache) return crossarmMeshCache;
+  const positions: number[] = [];
+  const normals: number[] = [];
+  const indices: number[] = [];
+  const tri = (a: number[], b: number[], c: number[], n: number[]) => {
+    const base = positions.length / 3;
+    positions.push(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2]);
+    normals.push(n[0], n[1], n[2], n[0], n[1], n[2], n[0], n[1], n[2]);
+    indices.push(base, base + 1, base + 2);
+  };
+  const box = (cx: number, cy: number, cz: number, sx: number, sy: number, sz: number) => {
+    const x0 = cx - sx / 2;
+    const x1 = cx + sx / 2;
+    const y0 = cy - sy / 2;
+    const y1 = cy + sy / 2;
+    const z0 = cz - sz / 2;
+    const z1 = cz + sz / 2;
+    const p = [
+      [x0, y0, z0], [x1, y0, z0], [x1, y1, z0], [x0, y1, z0],
+      [x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1],
+    ];
+    const faces: [number, number, number, number, number[]][] = [
+      [0, 3, 2, 1, [0, 0, -1]],
+      [4, 5, 6, 7, [0, 0, 1]],
+      [0, 1, 5, 4, [0, -1, 0]],
+      [3, 7, 6, 2, [0, 1, 0]],
+      [0, 4, 7, 3, [-1, 0, 0]],
+      [1, 2, 6, 5, [1, 0, 0]],
+    ];
+    for (const [a, b, c, d, n] of faces) {
+      tri(p[a], p[b], p[c], n);
+      tri(p[a], p[c], p[d], n);
+    }
+  };
+  box(0, 0, POLE_NATIVE_M / 2, 0.28, 0.28, POLE_NATIVE_M);
+  box(0, 0, POLE_NATIVE_M * 0.9, DISTRIBUTION_ARM_M * 2, 0.16, 0.22);
+  crossarmMeshCache = {
+    attributes: {
+      POSITION: { value: new Float32Array(positions), size: 3 },
+      NORMAL: { value: new Float32Array(normals), size: 3 },
+    },
+    indices: { value: new Uint16Array(indices), size: 1 },
+  };
+  return crossarmMeshCache;
+}
+
 type SeatedPath = { path: [number, number, number][]; width: number; color: [number, number, number, number]; text?: string };
 type SeatedRing = { ring: [number, number, number][] };
+type SeatedWater = { polygon: [number, number, number][][] };
 type SeatedLamp = { position: [number, number, number]; glow: [number, number, number, number]; near: boolean };
+type SeatedPole = { position: [number, number, number]; scale: number; heading: number };
+
+const WATER_LIFT_M = 0.35;
+const POLE_NATIVE_M = 12;
+const DISTRIBUTION_ARM_M = 1.8;
 
 function seatPath(path: LngLat[], terrain: (lng: number, lat: number) => number | null, lift: number): [number, number, number][] | null {
+  const cleaned = cleanLineElevations(
+    path.map(([lng, lat]) => terrain(lng, lat)),
+    160,
+    path.map(([lng, lat]) => ({ lng, lat })),
+  );
   const out: [number, number, number][] = [];
-  let held: number | null = null;
-  for (const [lng, lat] of path) {
-    const z = terrain(lng, lat);
-    if (z != null) held = z;
-    if (held == null) continue;
-    out.push([lng, lat, held + lift]);
+  for (let i = 0; i < path.length; i++) {
+    const z = cleaned[i];
+    if (z == null) continue;
+    out.push([path[i][0], path[i][1], z + lift]);
   }
   return out.length >= 2 ? out : null;
 }
@@ -349,18 +439,51 @@ export function syncPlaceLayers(map: { getBounds: () => { getWest: () => number;
       const path = seatPath(way.geom, terrain, 0.6);
       if (path) waterLines.push({ path, width: waterWidth(way.waterway), color: WATER });
     }
-    const waterRings: SeatedRing[] = [];
-    const pushRing = (ring: LngLat[]) => {
-      const path = seatPath(ring.length >= 2 ? ring : [], terrain, 0.4);
-      if (!path || path.length < 3) return;
-      const closed = path[0][0] === path[path.length - 1][0] ? path : [...path, path[0]];
-      waterRings.push({ ring: closed });
-    };
+    const waterBodies: SeatedWater[] = [];
     for (const area of extract.waterAreas) {
-      if (area.rings) for (const ring of area.rings) pushRing(ring);
-      else if (area.geom) pushRing(area.geom);
+      const rings = area.rings?.length ? area.rings : area.geom ? [area.geom] : [];
+      for (const part of waterParts(rings)) {
+        const outer = part[0];
+        const step = Math.max(1, Math.floor((outer.length - 1) / 48));
+        const samples: (number | null)[] = [];
+        for (let i = 0; i < outer.length - 1; i += step) samples.push(terrain(outer[i][0], outer[i][1]));
+        const shore = shorelineElevation(samples);
+        if (shore == null) continue;
+        const z = shore + WATER_LIFT_M;
+        waterBodies.push({
+          polygon: part.map((ring) => ring.map(([lng, lat]) => [lng, lat, z])),
+        });
+      }
     }
     const power = placePower(extract, null);
+    const distWires: SeatedPath[] = [];
+    const distPoles: SeatedPole[] = [];
+    const poleKey = new Set<string>();
+    for (const span of power.spans) {
+      if (!isDistributionSpan(span)) continue;
+      const seated = seatConductor(span, terrain);
+      if (!seated) continue;
+      const color = voltageRgba(span.voltageKv, 230);
+      for (const path of seated.phases) distWires.push({ path, width: 0.7, color });
+      const ends: [LngLat, LngLat][] = [
+        [span.path[0], span.path[span.path.length - 1]],
+        [span.path[span.path.length - 1], span.path[0]],
+      ];
+      for (const [at, toward] of ends) {
+        const key = `${at[0].toFixed(5)}|${at[1].toFixed(5)}`;
+        if (poleKey.has(key)) continue;
+        const tower = power.towers.find((item) => item.power === 'pole' && Math.abs(item.lng - at[0]) < 1e-5 && Math.abs(item.lat - at[1]) < 1e-5);
+        if (!tower) continue;
+        const z = terrain(at[0], at[1]);
+        if (z == null) continue;
+        poleKey.add(key);
+        distPoles.push({
+          position: [at[0], at[1], z],
+          scale: tower.heightM / POLE_NATIVE_M,
+          heading: -bearingDeg(at, toward),
+        });
+      }
+    }
     const unmapped: SeatedPath[] = [];
     const unmappedNotes: { position: [number, number, number]; text: string }[] = [];
     const unmappedCells = new Set<string>();
@@ -407,19 +530,41 @@ export function syncPlaceLayers(map: { getBounds: () => { getWest: () => number;
       if (!path) continue;
       const at = path[Math.floor(path.length / 2)];
       const kind = site.man_made === 'wastewater_plant' ? 'Wastewater plant' : 'Water works';
-      utilLabels.push({ position: [at[0], at[1], at[2] + 4], text: site.name || kind });
+      utilLabels.push({ position: [at[0], at[1], at[2] + 4], text: primaryName(site.name) || kind });
     }
     const nearLamps = lamps.filter((lamp) => lamp.near);
     const layers: Layer[] = [
-      new PolygonLayer<SeatedRing>({
+      new PolygonLayer<SeatedWater>({
         id: 'tpl-place-water',
-        data: waterRings,
+        data: waterBodies,
         extruded: false,
         filled: true,
         stroked: false,
         pickable: false,
-        getPolygon: (row) => row.ring,
+        getPolygonOffset: () => [-3, -3],
+        getPolygon: (row) => row.polygon,
         getFillColor: WATER_FILL,
+      }),
+      new PathLayer<SeatedPath>({
+        id: 'tpl-place-distribution',
+        data: distWires,
+        billboard: true,
+        pickable: false,
+        widthUnits: 'meters',
+        widthMaxPixels: 2.5,
+        getPath: (row) => row.path,
+        getColor: (row) => row.color,
+        getWidth: (row) => row.width,
+      }),
+      new SimpleMeshLayer<SeatedPole>({
+        id: 'tpl-place-distribution-pole',
+        data: distPoles,
+        mesh: crossarmPoleMesh(),
+        pickable: false,
+        getPosition: (row) => row.position,
+        getScale: (row) => [row.scale, row.scale, row.scale],
+        getColor: WOOD,
+        getOrientation: (row) => [0, row.heading, 0],
       }),
       new PathLayer<SeatedPath>({
         id: 'tpl-place-waterway',
@@ -485,7 +630,7 @@ export function syncPlaceLayers(map: { getBounds: () => { getWest: () => number;
       }),
       new TextLayer<{ position: [number, number, number]; text: string }>({
         id: 'tpl-place-notes',
-        data: zoom >= 13 ? [...notes, ...unmappedNotes, ...subLabels, ...utilLabels] : [],
+        data: zoom >= 13 ? placeNotes([...notes, ...unmappedNotes, ...subLabels, ...utilLabels]) : [],
         billboard: true,
         sizeUnits: 'pixels',
         getPosition: (row) => row.position,

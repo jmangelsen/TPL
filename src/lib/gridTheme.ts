@@ -1,6 +1,7 @@
 /* TPL grid-map theme: voltage tiers, fuel palette, bubble sizing, basemap tones.
    Canonical colors and zoom tiers live in gridStyle.ts. */
 import { FUEL_PALETTE, PLANT_CAPACITY_FILTER as PLANT_MW_FILTER, VOLTAGE_TIERS } from './gridStyle';
+import { primaryNameField } from './map/labels';
 
 export const TX_BAND_DEFS = VOLTAGE_TIERS.map((tier) => ({
   id: tier.id,
@@ -216,7 +217,7 @@ export function restyleBasemap(map: any) {
       if (id.includes('casing')) hide(id);
     }
     else if (id.startsWith('boundary') || id.includes('boundary')) tuneBoundary(map, id);
-    else if (id.startsWith('highway_name') || id.startsWith('road_name')) tuneStreetNames(map, id);
+    else if (l['source-layer'] === 'transportation_name' || id.startsWith('highway_name') || id.startsWith('road_name')) tuneStreetNames(map, id);
     else if (id === 'water_name') {
       try { map.setLayerZoomRange(id, 11, 24); } catch { /* optional */ }
       set(id, 'text-color', '#8eb4c8');
@@ -233,6 +234,7 @@ export function restyleBasemap(map: any) {
     else if (l.type === 'symbol' && id.startsWith('place')) tunePlace(map, id, set);
   }
   ensureHighwayShields(map);
+  liftRoadNames(map);
 }
 
 const SHIELD_REFS = ['I 25', 'I-25', 'US 287', 'US-287', 'US 36', 'US-36', 'SH 119', 'CO 119', 'I 70', 'I-70'];
@@ -265,17 +267,42 @@ function tuneBoundary(map: any, id: string): void {
   hide();
 }
 
-function tuneStreetNames(map: any, id: string): void {
+/** Upright primary name. The ref after a semicolon is not drawn. */
+export function styleRoadNameLayer(map: any, id: string): void {
   try { map.setLayoutProperty(id, 'visibility', 'visible'); } catch { /* optional */ }
   try { map.setLayerZoomRange(id, 13, 24); } catch { /* optional */ }
   try { map.setLayoutProperty(id, 'text-size', ['interpolate', ['linear'], ['zoom'], 13, 12, 16, 14]); } catch { /* optional */ }
+  if (!/shield/.test(id)) {
+    try { map.setLayoutProperty(id, 'text-field', primaryNameField()); } catch { /* optional */ }
+  }
+  try { map.setLayoutProperty(id, 'text-keep-upright', true); } catch { /* optional */ }
+  try { map.setLayoutProperty(id, 'text-rotation-alignment', 'map'); } catch { /* optional */ }
+  try { map.setLayoutProperty(id, 'text-pitch-alignment', 'viewport'); } catch { /* optional */ }
+  try { map.setLayoutProperty(id, 'text-max-angle', 30); } catch { /* optional */ }
+  try { map.setLayoutProperty(id, 'symbol-spacing', 240); } catch { /* optional */ }
   try { map.setLayoutProperty(id, 'text-allow-overlap', false); } catch { /* optional */ }
   try { map.setLayoutProperty(id, 'text-ignore-placement', false); } catch { /* optional */ }
-  try { map.setLayoutProperty(id, 'text-padding', 8); } catch { /* optional */ }
+  try { map.setLayoutProperty(id, 'text-padding', 10); } catch { /* optional */ }
   try { map.setLayoutProperty(id, 'text-optional', true); } catch { /* optional */ }
   try { map.setPaintProperty(id, 'text-color', '#e7edf4'); } catch { /* optional */ }
   try { map.setPaintProperty(id, 'text-halo-color', '#0b1016'); } catch { /* optional */ }
   try { map.setPaintProperty(id, 'text-halo-width', 1.3); } catch { /* optional */ }
+}
+
+function tuneStreetNames(map: any, id: string): void {
+  styleRoadNameLayer(map, id);
+}
+
+/** Road names paint above transmission strokes, including the deck overlay. */
+export function liftRoadNames(map: any): void {
+  const layers = map.getStyle?.()?.layers ?? [];
+  for (const layer of layers) {
+    if (layer.type !== 'symbol') continue;
+    const sourceLayer = (layer as { 'source-layer'?: string })['source-layer'];
+    const id = layer.id as string;
+    if (sourceLayer !== 'transportation_name' && !id.startsWith('highway_name') && !id.startsWith('road_name') && id !== 'tpl-highway-shield') continue;
+    try { map.moveLayer(id); } catch { /* style settling */ }
+  }
 }
 
 function tunePlace(map: any, id: string, set: (id: string, prop: string, val: any) => void): void {

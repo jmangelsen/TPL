@@ -1,5 +1,5 @@
 import { LngLat, type Map } from 'maplibre-gl';
-import { terrainQueryZoom } from './dem';
+import { TERRAIN_MAX_ZOOM, terrainQueryZoom } from './dem';
 
 /**
  * Elevation of the terrain mesh that is actually drawn, exaggeration included.
@@ -51,14 +51,27 @@ export function sampleSeatingTerrain(map: Map, lng: number, lat: number): number
   return drawn;
 }
 
-function sampleUncached(map: Map, lng: number, lat: number): number | null {
-  const drawn = sampleDrawnTerrain(map, lng, lat);
-  if (drawn != null) return drawn;
+function elevationAt(map: Map, lng: number, lat: number, zoom: number): number | null {
   try {
-    const state = meshOf(map)?.getElevationAndDEMStateForLngLat?.(new LngLat(lng, lat), terrainQueryZoom(map.getZoom()));
+    const state = meshOf(map)?.getElevationAndDEMStateForLngLat?.(new LngLat(lng, lat), zoom);
     if (state && state.demState === 'loaded' && Number.isFinite(state.elevation)) return state.elevation;
   } catch {
     return null;
+  }
+  return null;
+}
+
+function sampleUncached(map: Map, lng: number, lat: number): number | null {
+  const drawn = sampleDrawnTerrain(map, lng, lat);
+  if (drawn != null) return drawn;
+  // A pitched camera queries a coarse LOD. Prefer the loaded z15 tile so one
+  // sample is not the elevation of a whole coarse tile.
+  const fine = elevationAt(map, lng, lat, TERRAIN_MAX_ZOOM);
+  if (fine != null) return fine;
+  const zoom = terrainQueryZoom(map.getZoom());
+  if (zoom < TERRAIN_MAX_ZOOM) {
+    const coarse = elevationAt(map, lng, lat, zoom);
+    if (coarse != null) return coarse;
   }
   // The public query returns 0 when the DEM is missing. A real coast can be 0,
   // so only trust a non-zero answer here; a loaded DEM of 0 already returned above.

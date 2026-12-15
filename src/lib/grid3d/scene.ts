@@ -6,7 +6,7 @@
 import type { Feature, FeatureCollection, Point } from 'geojson';
 import { plantHex, plantRgba, towerSteelRgba, voltageRgba, voltageShownAtZoom } from './styleAdapter';
 import { plantRecord, solarRecord, towerRecord, turbineRecord, wireRecord } from './cards';
-import { haversineM, polylineLengthM, type LngLat } from './geo';
+import { bearingDeg, haversineM, polylineLengthM, type LngLat } from './geo';
 import { spreadSharedEnds } from './smoothLine';
 import { seatOnTerrain } from '../seating';
 import { seatConductor } from './conductors';
@@ -27,6 +27,8 @@ export type SeatedTower = {
   position: [number, number, number];
   model: ModelKind;
   scale: number;
+  /** Deck yaw. 0 keeps model +X east, so the crossarm is perpendicular to a north-south line. */
+  heading: number;
   color: [number, number, number, number];
   record: GridRecord;
 };
@@ -97,6 +99,30 @@ export type SeatedScene = {
   records: GridRecord[];
 };
 
+
+/** Yaw so the model's +X crossarm is perpendicular to the nearest span. */
+function towerHeading(lng: number, lat: number, spans: { path: LngLat[] }[]): number {
+  let best = 0;
+  let bestD = 220;
+  for (const span of spans) {
+    const path = span.path;
+    if (path.length < 2) continue;
+    const ends: [LngLat, LngLat, boolean][] = [
+      [path[0], path[1], true],
+      [path[path.length - 1], path[path.length - 2], false],
+    ];
+    for (const [tip, next, atStart] of ends) {
+      const d = haversineM([lng, lat], tip);
+      if (d >= bestD) continue;
+      bestD = d;
+      const from: LngLat = d < 30 ? [lng, lat] : tip;
+      const to: LngLat = d < 30 ? next : (atStart ? path[path.length - 1] : path[0]);
+      if (from[0] === to[0] && from[1] === to[1]) continue;
+      best = -bearingDeg(from, to);
+    }
+  }
+  return best;
+}
 type EiaPoint = { lng: number; lat: number; name: string; capacityMW: number; plantType: string };
 
 export function seatScene(opts: {
@@ -149,6 +175,7 @@ export function seatScene(opts: {
         position: [tower.lng, tower.lat, z],
         model: tower.kind,
         scale: tower.heightM / native,
+        heading: towerHeading(tower.lng, tower.lat, seatedSpans),
         color: tower.power === 'pole' ? [140, 112, 78, 255] : towerSteelRgba(tower.voltageKv),
         record,
       });

@@ -136,7 +136,7 @@ export function conductorPixels(widthM: number, lat: number, zoom: number): numb
 const towerPosition = (row: SeatedTower) => row.position;
 const towerScale = (row: SeatedTower) => [row.scale, row.scale, row.scale] as [number, number, number];
 const towerColor = (row: SeatedTower) => row.color;
-const TOWER_FLAT: [number, number, number] = [0, 0, 0];
+const towerOrientation = (row: SeatedTower): [number, number, number] => [0, row.heading, 0];
 const wireGlowWidth = (row: SeatedWire) => conductorWorldMeters(row.width) * 1.4;
 const wireMeterWidth = (row: SeatedWire) => conductorWorldMeters(row.width);
 
@@ -176,7 +176,7 @@ export function staticGridLayers(scene: SeatedScene, zoom = 16, palette: PlantPa
       getPosition: towerPosition,
       getScale: towerScale,
       getColor: towerColor,
-      getOrientation: TOWER_FLAT,
+      getOrientation: towerOrientation,
       opacity: fade,
     }));
   }

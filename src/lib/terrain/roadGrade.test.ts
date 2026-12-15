@@ -192,7 +192,7 @@ function eastLine(lng: number, lat: number, count: number, stepM: number): [numb
       assert(best < half * 1.75, `a corner quad stays near the centerline, got ${best.toFixed(1)} m`);
     }
     const z0 = quad[0][2];
-    assert(Math.abs(z0 - (1600 * 5 + 0.55)) < 0.01, 'quad height is true elevation times relief');
+    assert(Math.abs(z0 - (1600 * 5 + 0.3)) < 0.01, 'quad height is true elevation times relief');
   }
   const flat = ribbonQuads(line, half, 1);
   const wide = ribbonQuads(line, half, 5);

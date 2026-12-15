@@ -9,7 +9,7 @@ import { InfoCard, type InspectedFeature, type InspectedKind } from './InfoCard'
 import { loadNationalSearchIndex } from '../../lib/searchIndex';
 import { isAddressSuggestion } from '../../lib/geocode/types';
 import { clearAddressPin, dropAddressPin } from './search/addressPin';
-import { TX_BAND_DEFS, PLANT_CAPACITY_FILTER, PLANT_HALO_EXTRA, plantLayerPaint, plantRadius, substationFillRadius, substationGlowRadius, substationFillOpacity, substationGlowOpacity, substationFillFilter, substationGlowFilter, substationHitRadius, dcFillIconSize, dcHaloIconSize, dcFillOpacity, dcHaloOpacity, restyleBasemap } from '../../lib/gridTheme';
+import { TX_BAND_DEFS, PLANT_CAPACITY_FILTER, PLANT_HALO_EXTRA, plantLayerPaint, plantRadius, substationFillRadius, substationGlowRadius, substationFillOpacity, substationGlowOpacity, substationFillFilter, substationGlowFilter, substationHitRadius, dcFillIconSize, dcHaloIconSize, dcFillOpacity, dcHaloOpacity, liftRoadNames, restyleBasemap } from '../../lib/gridTheme';
 import { ensureFuelIcons, fuelIconExpression, PLANT_LABEL_FILTER, tierCoreOpacity, VOLTAGE_COLOR_EXPR, zoomFade } from '../../lib/gridStyle';
 import { WATER_SOURCES, WATER_LAYERS, WATER_LAYER_IDS } from '../../lib/waterLayerConfig';
 import { buildPlantCard, buildSubstationCard, buildTransmissionCard, buildDataCenterCard, inspectWater } from '../../lib/cardModels';
@@ -677,6 +677,7 @@ const txColorExpr = (): ExpressionSpecification => [
         map.moveLayer(id);
       }
     });
+    liftRoadNames(map);
   };
 
   useEffect(() => {
@@ -937,21 +938,23 @@ const txColorExpr = (): ExpressionSpecification => [
         'interpolate', ['linear'], kvNum,
         69, k[0], 115, k[1], 230, k[2], 345, k[3], 500, k[4], 765, k[5]
       ];
+      // Zoom stops cap the pixel width. A pitched view uses the camera zoom for
+      // lines at the horizon, so the z12 stop is also the far-line width.
       const txCoreWidth: any = [
         'interpolate', ['linear'], ['zoom'],
-        3,  widthAt([0.35, 0.55, 0.85, 1.25, 1.7, 2.2]),
-        6,  widthAt([0.55, 0.85, 1.25, 1.8, 2.4, 3.0]),
-        9,  widthAt([0.7, 1.0, 1.5, 2.2, 3.0, 4.0]),
-        12, widthAt([1.0, 1.5, 2.2, 3.2, 4.4, 6.0])
+        3,  widthAt([0.4, 0.5, 0.65, 0.8, 0.95, 1.1]),
+        6,  widthAt([0.5, 0.65, 0.8, 0.95, 1.1, 1.25]),
+        9,  widthAt([0.6, 0.75, 0.9, 1.05, 1.2, 1.4]),
+        12, widthAt([0.7, 0.9, 1.05, 1.2, 1.4, 1.6])
       ];
       const txGlowWidth: any = [
         'interpolate', ['linear'], ['zoom'],
-        3,  widthAt([1.2, 1.8, 2.6, 3.8, 5.2, 7.0]),
-        6,  widthAt([2.0, 2.8, 4.0, 6.0, 8.0, 10.5]),
-        9,  widthAt([2.8, 4.0, 6.0, 9.0, 12, 16]),
-        12, widthAt([4.0, 6.0, 9.0, 13, 18, 24])
+        3,  widthAt([0.9, 1.1, 1.3, 1.6, 1.9, 2.2]),
+        6,  widthAt([1.0, 1.2, 1.5, 1.8, 2.1, 2.5]),
+        9,  widthAt([1.1, 1.4, 1.7, 2.0, 2.4, 2.8]),
+        12, widthAt([1.3, 1.6, 2.0, 2.3, 2.7, 3.2])
       ];
-      const txGlowBlur: any = ['interpolate', ['linear'], ['zoom'], 3, 2, 6, 2.4, 9, 1.6, 12, 0.9, 14, 0.35, 16, 0.15];
+      const txGlowBlur: any = ['interpolate', ['linear'], ['zoom'], 3, 1.1, 6, 0.7, 9, 0.45, 12, 0.3, 14, 0.2, 16, 0.12];
       const txBandDefs = TX_BAND_DEFS.map(b => ({
         id: b.id,
         color: b.color,
@@ -1073,13 +1076,13 @@ const txColorExpr = (): ExpressionSpecification => [
             'line-color': '#00E5FF',        // electric cyan — spills outward as glow
             'line-width': [
               'interpolate', ['linear'], ['zoom'],
-              3, 4,
-              6, 6,
-              9, 9,
-              12, 13
+              3, 2,
+              6, 2.4,
+              9, 2.8,
+              12, 3.2
             ],
             'line-opacity': 0.45,
-            'line-blur': 6                  // this is what makes it glow
+            'line-blur': 1.2
           }
         });
       }

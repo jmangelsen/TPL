@@ -25,7 +25,9 @@ import { contourGeoJSON } from '../../../lib/terrain/contours';
 import { shadePixels } from '../../../lib/terrain/shade';
 import { cachedTrueElevation } from '../../../lib/terrain/sampleCache';
 import { getLampStatus, lampStatusText, subscribeLampStatus } from '../../../lib/terrain/nightPointLayer';
+import { clampReliefSlider } from '../../../lib/terrain/analysis';
 import { DEFAULT_EXAGGERATION, MAX_EXAGGERATION, MIN_EXAGGERATION, setCloseInExaggeration, syncBuildings, syncMeshExaggeration } from '../../../lib/terrain/mode3d';
+import { forgetSavedRelief } from '../../../lib/terrain/relief';
 import { cameraSun, getLighting, setLighting, subscribeLighting } from '../../../lib/terrain/lighting';
 import { orbitBy, resetOrbit, setTerrainDrawing, zoomBy } from '../../../lib/terrain/navigate';
 import { readContours, subscribeContours, writeContours } from '../../../lib/terrain/uiBus';
@@ -240,6 +242,14 @@ export default function TerrainStudio({
   pointsRef.current = points;
 
   useEffect(() => subscribeContours(() => setContours(readContours())), []);
+  useEffect(() => {
+    try {
+      const next = forgetSavedRelief(window.localStorage, window.location.href);
+      const here = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+      if (next && next !== here) window.history.replaceState(null, '', next);
+    } catch { /* private mode */ }
+    setExaggeration(DEFAULT_EXAGGERATION);
+  }, []);
   useEffect(() => {
     const media = window.matchMedia('(pointer: coarse)');
     const apply = () => setTouch(media.matches);
@@ -629,7 +639,12 @@ export default function TerrainStudio({
                   max={MAX_EXAGGERATION}
                   step={0.1}
                   value={exaggeration}
-                  onChange={(event) => setExaggeration(Number(event.target.value))}
+                  onChange={(event) => {
+                    const next = clampReliefSlider(Number(event.target.value));
+                    const map = mapRef.current;
+                    if (map) setCloseInExaggeration(map, next, true);
+                    setExaggeration(next);
+                  }}
                 />
               </label>
             </>
