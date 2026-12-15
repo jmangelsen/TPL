@@ -49,12 +49,13 @@ function meters(aLng: number, aLat: number, bLng: number, bLat: number): number 
 }
 
 /**
- * One label per name inside `radiusM`. A different name closer than 55 m
+ * One label per name inside `radiusM`. A different name closer than `otherM`
  * yields so two boxes cannot stack and clip each other.
  */
 export function dedupeLabels<T extends { lng: number; lat: number; text: string }>(
   rows: T[],
   radiusM = 500,
+  otherM = 55,
 ): T[] {
   const kept: T[] = [];
   for (const row of rows) {
@@ -63,10 +64,40 @@ export function dedupeLabels<T extends { lng: number; lat: number; text: string 
     const clash = kept.some((other) => {
       const same = other.text.trim().toLowerCase() === name;
       const dist = meters(other.lng, other.lat, row.lng, row.lat);
-      return same ? dist <= radiusM : dist <= 55;
+      return same ? dist <= radiusM : dist <= otherM;
     });
     if (clash) continue;
     kept.push(row);
   }
   return kept;
+}
+
+/** Individual "unmapped structures" notes stay off below this zoom. */
+export const UNMAPPED_MIN_ZOOM = 15;
+/** Hard cap so a city view never fills with the same chip. */
+export const UNMAPPED_ON_SCREEN = 4;
+const UNMAPPED_TEXT = 'unmapped structures';
+
+/**
+ * Named notes (substations, plants, planning tags) keep a wide gap so they
+ * do not stack on each other. Unmapped-structure chips are hidden below
+ * z15 and never more than a few, even when the view is full of them.
+ * Pass the closest rows first so the cap keeps the ones near the camera.
+ */
+export function selectPlaceLabels<T extends { lng: number; lat: number; text: string; kind?: string }>(
+  rows: T[],
+  zoom: number,
+): T[] {
+  const unmapped: T[] = [];
+  const named: T[] = [];
+  for (const row of rows) {
+    const text = row.text.trim().toLowerCase();
+    if (!text) continue;
+    if ((row.kind ?? 'named') === 'unmapped' || text === UNMAPPED_TEXT) unmapped.push(row);
+    else named.push(row);
+  }
+  const spaced = dedupeLabels(named, 360, 120);
+  if (zoom < UNMAPPED_MIN_ZOOM) return spaced;
+  const structures = dedupeLabels(unmapped, 900, 900).slice(0, UNMAPPED_ON_SCREEN);
+  return dedupeLabels([...spaced, ...structures], 200, 120);
 }

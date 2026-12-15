@@ -38,8 +38,9 @@ export function buildingMaterial(night: number): {
 }
 
 /**
- * Distant masses are one unlit volume. A face turned from the sun was falling
- * to the low ambient and reading as a black slab. Near walls keep ambient 0.42.
+ * Distant masses take a soft shade in the same family as the near wall.
+ * Ambient stays above the near mass so a face turned from the sun is gray,
+ * not a black slab and not an unlit cream.
  */
 export function farBuildingMaterial(night: number): {
   unlit?: boolean;
@@ -49,11 +50,35 @@ export function farBuildingMaterial(night: number): {
   specularColor: [number, number, number];
 } {
   if (night >= 0.35) return { unlit: true, ambient: 1, diffuse: 0, shininess: 1, specularColor: [0, 0, 0] };
-  return { unlit: true, ambient: 1, diffuse: 0, shininess: 1, specularColor: [0, 0, 0] };
+  return { ambient: 0.58, diffuse: 0.5, shininess: 2, specularColor: [16, 16, 18] };
 }
 
 export function farBuildingColor(night: number): [number, number, number, number] {
-  return night >= 0.35 ? [118, 128, 140, 255] : [206, 198, 186, 255];
+  return night >= 0.35 ? [108, 116, 126, 255] : [164, 156, 144, 255];
+}
+
+/**
+ * Lakes are a light natural blue with a pale edge and a thin sheen.
+ * Yellow and orange stay on the voltage lines.
+ */
+export const WATER_FILL: [number, number, number, number] = [88, 154, 176, 168];
+export const WATER_SHEEN: [number, number, number, number] = [214, 232, 236, 40];
+export const WATER_EDGE: [number, number, number, number] = [198, 222, 228, 128];
+export const WATERWAY_COLOR: [number, number, number, number] = [112, 148, 160, 186];
+
+/** Pixel width by waterway class. Regional zoom stays thin; ditches stay thinner than rivers. */
+export function waterwayWidthPx(kind: string | null | undefined, zoom: number): number {
+  const z = Number.isFinite(zoom) ? zoom : 12;
+  const t = Math.min(1, Math.max(0, (z - 8) / 7));
+  const span: Record<string, [number, number]> = {
+    river: [1.15, 3.2],
+    stream: [0.55, 1.6],
+    canal: [0.45, 1.35],
+    ditch: [0.28, 0.85],
+    drain: [0.28, 0.85],
+  };
+  const pair = span[kind ?? ''] ?? [0.4, 1.1];
+  return pair[0] + (pair[1] - pair[0]) * t;
 }
 
 export interface StreetClass {

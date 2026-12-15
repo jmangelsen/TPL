@@ -11,7 +11,7 @@
  */
 
 import type { Layer } from '@deck.gl/core';
-import { PathLayer, PolygonLayer, ScatterplotLayer, TextLayer } from '@deck.gl/layers';
+import { PathLayer, PolygonLayer, ScatterplotLayer } from '@deck.gl/layers';
 import { SimpleMeshLayer } from '@deck.gl/mesh-layers';
 import type { SpanDraft, TowerDraft } from '../grid3d/assemble';
 import { bearingDeg, haversineM, polylineLengthM, type BBox, type LngLat } from '../grid3d/geo';
@@ -29,8 +29,9 @@ import {
   structureHeight,
 } from '../grid3d/towerHeight';
 import { parseVoltageKv, voltageAllowed, voltageBandId } from '../grid3d/voltage';
-import { PLANNING_NOTE, dedupeLabels, primaryName, showsPlanningTag } from '../map/labels';
+import { PLANNING_NOTE, primaryName, selectPlaceLabels, showsPlanningTag, UNMAPPED_MIN_ZOOM } from '../map/labels';
 import { sampleSeatingTerrain } from '../terrain/drawnElevation';
+import { WATER_EDGE, WATER_FILL, WATER_SHEEN, WATERWAY_COLOR, waterwayWidthPx } from '../terrain/cityStyle';
 import { cleanLineElevations, shorelineElevation, waterParts } from '../terrain/surfaceHeights';
 
 export type PlaceBBox = { id: string; west: number; south: number; east: number; north: number };
@@ -256,18 +257,72 @@ export function countByVoltage(extract: PlaceExtract): Record<string, { lines: n
 }
 
 const WOOD: [number, number, number, number] = [140, 112, 78, 255];
-const WATER: [number, number, number, number] = [42, 128, 168, 235];
-const WATER_FILL: [number, number, number, number] = [24, 86, 118, 210];
 const UNMAPPED: [number, number, number, number] = [168, 176, 186, 200];
 const UNMAPPED_LABEL = 'unmapped structures';
 const WARM: [number, number, number] = [255, 236, 210];
 const NOTE = PLANNING_NOTE;
 
-function placeNotes(rows: { position: [number, number, number]; text: string }[]) {
-  const named = rows
-    .map((row) => ({ ...row, text: primaryName(row.text), lng: row.position[0], lat: row.position[1] }))
-    .filter((row) => row.text.length > 0);
-  return dedupeLabels(named).map(({ position, text }) => ({ position, text }));
+type NoteRow = { lng: number; lat: number; text: string; kind: 'unmapped' | 'named'; sort: number };
+
+function syncPlaceNoteLayer(map: object, rows: NoteRow[]): void {
+  const live = map as {
+    getStyle?: () => { layers?: { type?: string; layout?: { 'text-font'?: string[] } }[] };
+    getSource?: (id: string) => { setData?: (data: unknown) => void } | undefined;
+    addSource?: (id: string, spec: unknown) => void;
+    getLayer?: (id: string) => unknown;
+    addLayer?: (layer: unknown) => void;
+    moveLayer?: (id: string) => void;
+  };
+  if (!live.getSource || !live.addSource) return;
+  let font = ['Noto Sans Regular'];
+  for (const layer of live.getStyle?.()?.layers ?? []) {
+    const family = layer.layout?.['text-font'];
+    if (layer.type === 'symbol' && Array.isArray(family) && family.length) {
+      font = family;
+      break;
+    }
+  }
+  const data = {
+    type: 'FeatureCollection',
+    features: rows.map((row) => ({
+      type: 'Feature',
+      properties: { text: row.text, sort: row.sort },
+      geometry: { type: 'Point', coordinates: [row.lng, row.lat] },
+    })),
+  };
+  try {
+    const source = live.getSource('tpl-place-notes');
+    if (source?.setData) source.setData(data);
+    else live.addSource('tpl-place-notes', { type: 'geojson', data });
+    if (live.getLayer && !live.getLayer('tpl-place-notes')) {
+      live.addLayer?.({
+        id: 'tpl-place-notes',
+        type: 'symbol',
+        source: 'tpl-place-notes',
+        minzoom: 12,
+        layout: {
+          'text-field': ['get', 'text'],
+          'text-font': font,
+          'text-size': 12,
+          'text-padding': 10,
+          'text-optional': true,
+          'text-allow-overlap': false,
+          'text-ignore-placement': false,
+          'text-keep-upright': true,
+          'text-pitch-alignment': 'viewport',
+          'text-anchor': 'top',
+          'text-offset': [0, 0.65],
+          'symbol-sort-key': ['get', 'sort'],
+        },
+        paint: {
+          'text-color': '#d7dee6',
+          'text-halo-color': '#0b1016',
+          'text-halo-width': 1.25,
+        },
+      });
+    }
+    live.moveLayer?.('tpl-place-notes');
+  } catch { /* the style is still settling */ }
 }
 
 type Mesh = {
@@ -379,13 +434,6 @@ function seatPath(path: LngLat[], terrain: (lng: number, lat: number) => number 
   return out.length >= 2 ? out : null;
 }
 
-function waterWidth(kind: string | null | undefined): number {
-  if (kind === 'river') return 6.4;
-  if (kind === 'stream') return 3.6;
-  if (kind === 'canal') return 3.2;
-  return 2.4;
-}
-
 let layerKey = '';
 let layerCache: Layer[] = [];
 
@@ -412,11 +460,12 @@ export function syncPlaceLayers(map: { getBounds: () => { getWest: () => number;
   const place = placeHits(bbox);
   if (!place) {
     if (layerCache.length) publish([]);
+    syncPlaceNoteLayer(map, []);
     return;
   }
   const zoom = map.getZoom();
   const exaggeration = map.getTerrain?.()?.exaggeration ?? 1;
-  const key = `${place.id}|${night ? 1 : 0}|${zoom >= 13 ? 1 : 0}|${exaggeration.toFixed(2)}|${map.getCenter().lng.toFixed(2)}|${map.getCenter().lat.toFixed(2)}`;
+  const key = `${place.id}|${night ? 1 : 0}|${Math.round(zoom)}|${exaggeration.toFixed(2)}|${map.getCenter().lng.toFixed(2)}|${map.getCenter().lat.toFixed(2)}`;
   if (key === layerKey && layerCache.length) return;
   void loadPlace(place).then((extract) => {
     const terrain = (lng: number, lat: number) => sampleSeatingTerrain(map as never, lng, lat);
@@ -437,7 +486,7 @@ export function syncPlaceLayers(map: { getBounds: () => { getWest: () => number;
     const waterLines: SeatedPath[] = [];
     for (const way of extract.waterWays) {
       const path = seatPath(way.geom, terrain, 0.6);
-      if (path) waterLines.push({ path, width: waterWidth(way.waterway), color: WATER });
+      if (path) waterLines.push({ path, width: waterwayWidthPx(way.waterway, zoom), color: WATERWAY_COLOR });
     }
     const waterBodies: SeatedWater[] = [];
     for (const area of extract.waterAreas) {
@@ -485,18 +534,14 @@ export function syncPlaceLayers(map: { getBounds: () => { getWest: () => number;
       }
     }
     const unmapped: SeatedPath[] = [];
-    const unmappedNotes: { position: [number, number, number]; text: string }[] = [];
-    const unmappedCells = new Set<string>();
+    const unmappedNotes: NoteRow[] = [];
     for (const line of power.unmapped) {
       const path = seatPath(line.path, terrain, 6);
       if (!path) continue;
       unmapped.push({ path, width: 1.4, color: UNMAPPED });
-      if (zoom < 13) continue;
+      if (zoom < UNMAPPED_MIN_ZOOM) continue;
       const at = path[0];
-      const cell = `${at[0].toFixed(2)}|${at[1].toFixed(2)}`;
-      if (unmappedCells.has(cell)) continue;
-      unmappedCells.add(cell);
-      unmappedNotes.push({ position: [at[0], at[1], at[2] + 8], text: UNMAPPED_LABEL });
+      unmappedNotes.push({ lng: at[0], lat: at[1], text: UNMAPPED_LABEL, kind: 'unmapped', sort: 1 });
     }
     const buried: SeatedPath[] = [];
     const notes: { position: [number, number, number]; text: string }[] = [];
@@ -513,7 +558,7 @@ export function syncPlaceLayers(map: { getBounds: () => { getWest: () => number;
       notes.push({ position: [at[0], at[1], at[2] + 14], text: NOTE });
     }
     const subs: SeatedRing[] = [];
-    const subLabels: { position: [number, number, number]; text: string }[] = [];
+    const subLabels: NoteRow[] = [];
     for (const sub of extract.substations) {
       const path = seatPath(sub.geom, terrain, 0.5);
       if (!path) continue;
@@ -522,16 +567,27 @@ export function syncPlaceLayers(map: { getBounds: () => { getWest: () => number;
         subs.push({ ring: closed });
       }
       const at = path[0];
-      subLabels.push({ position: [at[0], at[1], at[2] + 2], text: sub.name || 'Substation' });
+      subLabels.push({ lng: at[0], lat: at[1], text: primaryName(sub.name) || 'Substation', kind: 'named', sort: 3 });
     }
-    const utilLabels: { position: [number, number, number]; text: string }[] = [];
+    const utilLabels: NoteRow[] = [];
     for (const site of extract.utilities) {
       const path = seatPath(site.geom, terrain, 1);
       if (!path) continue;
       const at = path[Math.floor(path.length / 2)];
       const kind = site.man_made === 'wastewater_plant' ? 'Wastewater plant' : 'Water works';
-      utilLabels.push({ position: [at[0], at[1], at[2] + 4], text: primaryName(site.name) || kind });
+      utilLabels.push({ lng: at[0], lat: at[1], text: primaryName(site.name) || kind, kind: 'named', sort: 2 });
     }
+    const planning: NoteRow[] = notes.map((row) => ({
+      lng: row.position[0],
+      lat: row.position[1],
+      text: row.text,
+      kind: 'named' as const,
+      sort: 2,
+    }));
+    const labelRows = [...subLabels, ...utilLabels, ...planning, ...unmappedNotes]
+      .filter((row) => row.text.length > 0)
+      .sort((a, b) => haversineM([a.lng, a.lat], [center.lng, center.lat]) - haversineM([b.lng, b.lat], [center.lng, center.lat]));
+    syncPlaceNoteLayer(map, selectPlaceLabels(labelRows, zoom));
     const nearLamps = lamps.filter((lamp) => lamp.near);
     const layers: Layer[] = [
       new PolygonLayer<SeatedWater>({
@@ -539,11 +595,26 @@ export function syncPlaceLayers(map: { getBounds: () => { getWest: () => number;
         data: waterBodies,
         extruded: false,
         filled: true,
-        stroked: false,
+        stroked: true,
         pickable: false,
         getPolygonOffset: () => [-3, -3],
         getPolygon: (row) => row.polygon,
         getFillColor: WATER_FILL,
+        getLineColor: WATER_EDGE,
+        getLineWidth: 2.6,
+        lineWidthUnits: 'pixels',
+        lineWidthMinPixels: 1,
+      }),
+      new PolygonLayer<SeatedWater>({
+        id: 'tpl-place-water-sheen',
+        data: waterBodies,
+        extruded: false,
+        filled: true,
+        stroked: false,
+        pickable: false,
+        getPolygonOffset: () => [-4, -4],
+        getPolygon: (row) => row.polygon,
+        getFillColor: WATER_SHEEN,
       }),
       new PathLayer<SeatedPath>({
         id: 'tpl-place-distribution',
@@ -572,7 +643,7 @@ export function syncPlaceLayers(map: { getBounds: () => { getWest: () => number;
         billboard: true,
         pickable: false,
         widthUnits: 'pixels',
-        widthMinPixels: 1,
+        widthMinPixels: 0.45,
         getPath: (row) => row.path,
         getColor: (row) => row.color,
         getWidth: (row) => row.width,
@@ -627,20 +698,6 @@ export function syncPlaceLayers(map: { getBounds: () => { getWest: () => number;
         getPosition: (row) => row.position,
         getRadius: (row) => (row.near ? 5 : 2.2),
         getFillColor: (row) => row.glow,
-      }),
-      new TextLayer<{ position: [number, number, number]; text: string }>({
-        id: 'tpl-place-notes',
-        data: zoom >= 13 ? placeNotes([...notes, ...unmappedNotes, ...subLabels, ...utilLabels]) : [],
-        billboard: true,
-        sizeUnits: 'pixels',
-        getPosition: (row) => row.position,
-        getText: (row) => row.text,
-        getSize: 13,
-        getColor: [232, 236, 242, 235],
-        background: true,
-        getBackgroundColor: [8, 12, 18, 180],
-        backgroundPadding: [3, 2],
-        fontFamily: 'Inter, sans-serif',
       }),
     ];
     layerKey = key;

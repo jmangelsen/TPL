@@ -4,6 +4,10 @@ import {
   buildingMaterial,
   farBuildingColor,
   farBuildingMaterial,
+  WATER_EDGE,
+  WATER_FILL,
+  WATERWAY_COLOR,
+  waterwayWidthPx,
   edgeColor,
   curbOffsetMeters,
   offsetPolyline,
@@ -97,10 +101,22 @@ function near(actual: number, expected: number, tol: number, msg: string): void 
   assert(nightMat.unlit === true, 'night masses are unlit so the slate is not crushed');
   const farDay = farBuildingColor(0);
   const farMat = farBuildingMaterial(0);
-  assert(farDay[0] > 190 && farDay[1] > 180, 'a distant day mass stays a readable building color');
-  assert(farMat.unlit === true && farMat.shininess <= 4, 'distant masses are not a metallic shaded slab');
+  assert(farDay[0] > 145 && farDay[0] < 185 && farDay[1] > 135 && farDay[1] < 175, 'a distant day mass is a muted building gray, not cream');
+  assert(!farMat.unlit && farMat.ambient >= 0.5 && farMat.shininess <= 4 && farMat.specularColor[0] < 40, 'distant day masses take a soft shade without a white face');
   assert(farBuildingMaterial(1).unlit === true, 'distant night masses stay unlit');
   assert(farBuildingColor(1)[0] > 90, 'distant night masses are lighter than the basemap');
+  const hex = (c: [number, number, number, number]) => `#${c.slice(0, 3).map((n) => n.toString(16).padStart(2, '0')).join('')}`;
+  assert(!conflictsWithVoltage(hex(WATER_FILL)) && !conflictsWithVoltage(hex(WATERWAY_COLOR)), 'water stays out of the voltage yellow and orange');
+  assert(WATER_FILL[2] > WATER_FILL[0] + 50 && WATER_FILL[0] > 60 && WATER_FILL[3] < 200, 'lakes are a light natural blue, not an opaque navy slab');
+  assert(WATER_EDGE[0] > WATER_FILL[0] && WATER_EDGE[3] < 180, 'the shoreline is a softer, lighter edge');
+  assert(WATERWAY_COLOR[2] > WATERWAY_COLOR[0], 'waterways stay blue');
+  const chroma = Math.max(WATERWAY_COLOR[0], WATERWAY_COLOR[1], WATERWAY_COLOR[2]) - Math.min(WATERWAY_COLOR[0], WATERWAY_COLOR[1], WATERWAY_COLOR[2]);
+  assert(chroma < 80, 'waterway saturation is down a notch');
+  assert(waterwayWidthPx('ditch', 12) < waterwayWidthPx('canal', 12), 'a ditch stays thinner than a canal');
+  assert(waterwayWidthPx('canal', 12) < waterwayWidthPx('river', 12), 'a canal stays thinner than a river');
+  assert(waterwayWidthPx('river', 11) < waterwayWidthPx('river', 16), 'a river thins at regional zoom');
+  assert(waterwayWidthPx('canal', 13) < 2.2, 'a canal at city zoom is a thin line');
+  assert(waterwayWidthPx('river', 13) < 3.4, 'a river at city zoom is not a band');
   assert(asphaltColor(1) !== asphaltColor(0), 'night asphalt is the day street, darkened');
   for (const cls of ['motorway', 'trunk', 'primary', 'secondary', 'tertiary', 'residential']) {
     assert(!conflictsWithVoltage(streetColor(cls, 0)), `${cls} is not a voltage yellow or orange`);

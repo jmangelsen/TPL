@@ -303,6 +303,7 @@ export function liftRoadNames(map: any): void {
     if (sourceLayer !== 'transportation_name' && !id.startsWith('highway_name') && !id.startsWith('road_name') && id !== 'tpl-highway-shield') continue;
     try { map.moveLayer(id); } catch { /* style settling */ }
   }
+  try { map.moveLayer('tpl-place-notes'); } catch { /* notes sit above road names and yield to them */ }
 }
 
 function tunePlace(map: any, id: string, set: (id: string, prop: string, val: any) => void): void {
