@@ -524,14 +524,8 @@ function coalColor(p: Vec3): RGB {
 }
 
 function switchyard(mesh: Mesh): void {
-  const h = MODEL_NATIVE_HEIGHT.switch;
-  for (const y of [-14, 0, 14]) {
-    mesh.addFrustum(-28, y, 0, h, 0.55, 0.32, 6, STEEL, false);
-    mesh.addFrustum(28, y, 0, h, 0.55, 0.32, 6, STEEL, false);
-    mesh.addBox(0, y, h * 0.92, 58, 0.35, 0.4, STEEL, STEEL);
-    mesh.addBox(0, y, h * 0.55, 58, 0.18, 0.22, STEEL, STEEL);
-  }
-  for (const x of [-14, 0, 14]) mesh.addBox(x, 0, 1.1, 8, 24, 2.2, [0.42, 0.44, 0.46], [0.32, 0.34, 0.36]);
+  // A low pad from the OSM footprint. Gantries and bus wires are not invented on the equipment.
+  mesh.addBox(0, 0, 1.2, 56, 32, 2.4, [0.42, 0.44, 0.46], [0.34, 0.36, 0.38]);
 }
 
 /** Vertical tank: a cylinder with a flat lid. A cone on this mesh was the gray arrow. */

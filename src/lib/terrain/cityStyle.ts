@@ -12,9 +12,9 @@ export const SIDEWALK_MIN_ZOOM = 16;
 export const MASS_MIN_ZOOM = 13;
 export const SIDEWALK_WIDTH_M = 2;
 
-const DAY_WALL: [number, number, number, number] = [212, 206, 196, 255];
-const DAY_ROOF: [number, number, number, number] = [164, 156, 144, 255];
-const DAY_AO: [number, number, number, number] = [150, 142, 130, 255];
+const DAY_WALL: [number, number, number, number] = [176, 168, 156, 255];
+const DAY_ROOF: [number, number, number, number] = [132, 124, 112, 255];
+const DAY_AO: [number, number, number, number] = [124, 116, 106, 255];
 /** Dark slate, the light end of #2b3138–#343b44, so a mass reads against the night basemap. */
 const NIGHT_WALL: [number, number, number, number] = [52, 59, 68, 255];
 /** A step lighter than the wall so the roof plane reads. */
@@ -34,7 +34,7 @@ export function buildingMaterial(night: number): {
   specularColor: [number, number, number];
 } {
   if (night >= 0.35) return { unlit: true, ambient: 1, diffuse: 0, shininess: 1, specularColor: [0, 0, 0] };
-  return { ambient: 0.64, diffuse: 0.52, shininess: 28, specularColor: [210, 216, 224] };
+  return { ambient: 0.42, diffuse: 0.74, shininess: 28, specularColor: [210, 216, 224] };
 }
 
 export interface StreetClass {
@@ -119,14 +119,17 @@ export function ribbonPixels(widthM: number, lat: number, zoom: number): number 
   return widthM / mpp;
 }
 
-/** Day color by class so a motorway, a secondary, and a local street do not share one gray. */
+/**
+ * Day color by class. Cool grays only: yellow and orange are voltage colors
+ * (115 kV and 230 kV) and must not be reused on a road.
+ */
 export function streetColor(cls: string, night: number): string {
   const day: Record<string, string> = {
-    motorway: '#e4c07a',
-    trunk: '#d7b48a',
-    primary: '#c5d0dc',
-    secondary: '#aeb8c4',
-    tertiary: '#9aa6b3',
+    motorway: '#9eb0c4',
+    trunk: '#8ea0b4',
+    primary: '#b7c3d0',
+    secondary: '#9aa6b4',
+    tertiary: '#8894a2',
   };
   const hex = day[cls] ?? '#8d97a3';
   if (night < 0.35) return hex;
@@ -135,8 +138,17 @@ export function streetColor(cls: string, night: number): string {
   return `#${mix((n >> 16) & 255).toString(16).padStart(2, '0')}${mix((n >> 8) & 255).toString(16).padStart(2, '0')}${mix(n & 255).toString(16).padStart(2, '0')}`;
 }
 
+/** True when a hex sits in the yellow–orange band used by 100–344 kV lines. */
+export function conflictsWithVoltage(hex: string): boolean {
+  const n = Number.parseInt(hex.replace('#', ''), 16);
+  const r = (n >> 16) & 255;
+  const g = (n >> 8) & 255;
+  const b = n & 255;
+  return r > 160 && g > 90 && b < 120 && r - b > 50;
+}
+
 export function asphaltColor(night: number): string {
-  return night >= 0.35 ? '#241f1c' : '#6e6860';
+  return night >= 0.35 ? '#2a3038' : '#7a8490';
 }
 
 export function asphaltEdgeColor(night: number): string {

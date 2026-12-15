@@ -11,10 +11,13 @@ import {
   ribbonWidthScale,
   roadWidthMeters,
   visibleMassRadiusM,
+  conflictsWithVoltage,
   roofColor,
+  streetColor,
   wallBands,
   wallTopColor,
 } from './cityStyle.ts';
+import { isRegionalShield } from '../gridTheme.ts';
 import {
   chunkPairs,
   lampChunkSize,
@@ -87,9 +90,16 @@ function near(actual: number, expected: number, tol: number, msg: string): void 
   assert(lum(lamp) > lum(roof) * 4 && lum(lamp) > lum(night[0].color) * 2, 'masses and the warm base stay darker than a lamp');
   const dayMat = buildingMaterial(0);
   const nightMat = buildingMaterial(1);
-  assert(!dayMat.unlit && dayMat.ambient === 0.64, 'day masses keep the sun material');
+  assert(!dayMat.unlit && dayMat.ambient === 0.42 && dayMat.shininess === 28, 'day masses keep the sun, with enough diffuse to shade a wall');
   assert(nightMat.unlit === true, 'night masses are unlit so the slate is not crushed');
   assert(asphaltColor(1) !== asphaltColor(0), 'night asphalt is the day street, darkened');
+  for (const cls of ['motorway', 'trunk', 'primary', 'secondary', 'tertiary', 'residential']) {
+    assert(!conflictsWithVoltage(streetColor(cls, 0)), `${cls} is not a voltage yellow or orange`);
+  }
+  assert(conflictsWithVoltage('#E2C14A') && conflictsWithVoltage('#E07A2F'), 'the voltage yellow and orange still match the guard');
+  assert(isRegionalShield('I 25') && isRegionalShield('US 287') && isRegionalShield('US 36') && isRegionalShield('SH 119') && isRegionalShield('I 70'), 'the regional shields are the named highways');
+  assert(isRegionalShield('I 25;US 87'), 'a compound ref still matches');
+  assert(!isRegionalShield('I 76'), 'a different interstate is not in this set');
 
   const nadir = visibleMassRadiusM(14, 0, 40.17, 1280, 800);
   const oblique = visibleMassRadiusM(13.4, 68, 40.17, 1280, 800);

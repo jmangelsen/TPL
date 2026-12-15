@@ -3,6 +3,7 @@ import type { IControl, Map } from 'maplibre-gl';
 import type { FeatureCollection, Point } from 'geojson';
 import { MapboxOverlay } from '@deck.gl/mapbox';
 import { isCameraMoving } from '../../../lib/map/cameraMotion';
+import { attachPerfFrames } from '../../../lib/map/perf';
 import { offsetMeters } from '../../../lib/terrain/analysis';
 import { getLighting, sceneEffects, subscribeLighting } from '../../../lib/terrain/lighting';
 import { applyCamera3d, syncContextLines, syncVoltageLift } from '../../../lib/terrain/mode3d';
@@ -148,7 +149,7 @@ export function usePlantColumns(
           interleaved: true,
           layers: [],
           beforeId,
-          useDevicePixels: Math.min(2, window.devicePixelRatio || 1),
+          useDevicePixels: 1,
         } as ConstructorParameters<typeof MapboxOverlay>[0]);
         map.addControl(overlay as unknown as IControl);
         deckRef.current = overlay;
@@ -166,6 +167,7 @@ export function usePlantColumns(
 
     const overlay = ensure();
     if (!overlay) return;
+    attachPerfFrames();
     let lightKey = '';
     let lights = sceneEffects(map);
     const paint = (layers: unknown[]) => {
@@ -179,7 +181,7 @@ export function usePlantColumns(
       overlay.setProps({
         layers: layers as never,
         effects: lights,
-        useDevicePixels: Math.min(2, window.devicePixelRatio || 1),
+        useDevicePixels: isCameraMoving() ? 1 : Math.min(1.25, window.devicePixelRatio || 1),
       });
     };
     let data: ColumnDatum[] = [];

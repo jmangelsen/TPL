@@ -93,6 +93,7 @@ export const InfrastructureMap = () => {
   const mode3dRef = useRef(launch.pitched);
   mode3dRef.current = mode3d;
   const [gridView, setGridView] = useState<GridView>(launch.realistic ? 'realistic' : 'analysis');
+  const [weatherOn, setWeatherOn] = useState(launch.realistic);
   const gridViewRef = useRef<GridView>(launch.realistic ? 'realistic' : 'analysis');
   gridViewRef.current = gridView;
   const [spinBlades, setSpinBlades] = useState(true);
@@ -1015,7 +1016,7 @@ const txColorExpr = (): ExpressionSpecification => [
           ],
           layout: {
             'symbol-placement': 'line',       // Labels follow the line path
-            'symbol-spacing': 1400,
+            'symbol-spacing': 2400,
             'text-field': [
               'concat',
               // Format as "345 kV" — strip decimals for whole-number voltages
@@ -1034,9 +1035,10 @@ const txColorExpr = (): ExpressionSpecification => [
             'text-keep-upright': true,         // Flip labels so they're never upside-down
             'text-anchor': 'center',
             'text-offset': [0, -0.6],          // Nudge slightly above the line
-            'text-allow-overlap': false,       // Let Mapbox dedupe overlapping labels
+            'text-allow-overlap': false,
             'text-ignore-placement': false,
-            'text-padding': 2
+            'text-optional': true,
+            'text-padding': 14
           },
           paint: {
             // Color matches the voltage tier
@@ -1306,15 +1308,17 @@ const txColorExpr = (): ExpressionSpecification => [
           Map unavailable: {mapError}
         </div>
       )}
-      <OutageBanner mapRef={mapRef} mapReady={mapLoaded && layersAdded} />
+      <OutageBanner mapRef={mapRef} mapReady={mapLoaded && layersAdded} showWeather={weatherOn} />
       <View3dToggle on={mode3d} onChange={setMode3d} />
       {mode3d && (
         <GridViewToggle
           view={gridView}
-          onView={setGridView}
+          onView={(view) => { setGridView(view); setWeatherOn(view === 'realistic'); }}
           spin={spinBlades}
           onSpin={setSpinBlades}
           note={grid3d.note}
+          weather={weatherOn}
+          onWeather={setWeatherOn}
         />
       )}
       <NorthReset mapRef={mapRef} active={mode3d} />

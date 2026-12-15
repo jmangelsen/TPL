@@ -567,10 +567,26 @@
   .tpl-dock.tpl-terrain-studio.is-panel-right,
   .tpl-map-root:has(.tpl-outage-banner) .tpl-dock.tpl-terrain-studio {
     top: auto;
-    bottom: 8px;
-    right: 8px;
-    left: 8px;
+    bottom: 0;
+    right: 0;
+    left: 0;
     width: auto;
-    max-height: min(46vh, 380px);
+    max-height: 38vh;
+    border-radius: 16px 16px 0 0;
+  }
+  .tpl-terrain-studio:not(.is-collapsed)::before {
+    content: '';
+    display: block;
+    width: 36px;
+    height: 4px;
+    margin: 8px auto 0;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.35);
+  }
+  .tpl-map-root:has(.tpl-outage-banner) .tpl-terrain-toggle,
+  .tpl-map-root:has(.tpl-outage-banner) .tpl-grid3d-toggle,
+  .tpl-map-root:has(.tpl-outage-banner) .tpl-grid3d-toggle.is-panel-right,
+  .tpl-map-root:has(.tpl-outage-banner) .tpl-view3d-toggle {
+    top: 12px;
   }
 }

@@ -9,9 +9,8 @@ import { haversineM, polylineLengthM, ringCentroid, ringSizeM, type LngLat } fro
 import type { FootprintHit } from './structures';
 import type { OsmExtract, OsmNode, OsmRelation, OsmTags, OsmWay } from './overpass';
 import {
-  MAX_CATENARY_SPAN_M,
-  MIN_CATENARY_SPAN_M,
   SHIELD_ATTACHMENT_FRACTION,
+  spanIsDrawn,
   attachmentFraction,
   classifyStructure,
   hasShieldWire,
@@ -130,6 +129,7 @@ export function assembleOsm(
   const byId = new Map(kept.map((tower) => [tower.osmId, tower]));
 
   const spans: SpanDraft[] = [];
+  const usedPoles = new Set<number>();
   for (const way of lineWays) {
     const kv = parseVoltageKv(way.tags.voltage);
     if (!lineOk(kv)) continue;
@@ -149,10 +149,11 @@ export function assembleOsm(
       const to = indexes[i];
       const slice = coords.slice(from, to + 1).map((row) => [row.node.lng, row.node.lat] as LngLat);
       const lengthM = polylineLengthM(slice);
-      if (lengthM < MIN_CATENARY_SPAN_M || lengthM > MAX_CATENARY_SPAN_M) continue;
       const a = byId.get(coords[from].node.id);
       const b = byId.get(coords[to].node.id);
-      if (!a || !b) continue;
+      if (!a || !b || !spanIsDrawn(a.power, b.power, lengthM)) continue;
+      if (a.power === 'pole') usedPoles.add(a.osmId);
+      if (b.power === 'pole') usedPoles.add(b.osmId);
       const shield = hasShieldWire(kv);
       spans.push({
         id: `way-${way.id}-${a.osmId}-${b.osmId}`,
@@ -172,7 +173,8 @@ export function assembleOsm(
     }
   }
 
-  return { towers: kept, spans, plants: plantDrafts(extract) };
+  const towersOut = kept.filter((tower) => tower.power !== 'pole' || usedPoles.has(tower.osmId));
+  return { towers: towersOut, spans, plants: plantDrafts(extract) };
 }
 
 function structurePower(node: OsmNode): 'tower' | 'pole' | null {

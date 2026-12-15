@@ -75,6 +75,7 @@ export const GroundTruthMap = () => {
   const mode3dRef = useRef(launch.pitched);
   mode3dRef.current = mode3d;
   const [gridView, setGridView] = useState<GridView>(launch.realistic ? 'realistic' : 'analysis');
+  const [weatherOn, setWeatherOn] = useState(launch.realistic);
   const gridViewRef = useRef<GridView>(launch.realistic ? 'realistic' : 'analysis');
   gridViewRef.current = gridView;
   const [spinBlades, setSpinBlades] = useState(true);
@@ -591,10 +592,12 @@ export const GroundTruthMap = () => {
       {mode3d && (
         <GridViewToggle
           view={gridView}
-          onView={setGridView}
+          onView={(view) => { setGridView(view); setWeatherOn(view === 'realistic'); }}
           spin={spinBlades}
           onSpin={setSpinBlades}
           note={grid3d.note}
+          weather={weatherOn}
+          onWeather={setWeatherOn}
           besidePanel
         />
       )}

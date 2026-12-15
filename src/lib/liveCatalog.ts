@@ -42,7 +42,7 @@ export const LIVE_SOURCES: Record<LiveSourceId, LiveSourceMeta> = {
     label: "DOE ODIN outages",
     refreshSeconds: 5 * MIN,
     staleAfterSeconds: 30 * MIN,
-    cadenceNote: "DOE ODIN's map endpoint is uncached at the source and can change within minutes. TPL polls about every 5 minutes.",
+    cadenceNote: "ODIN is polled about every 5 minutes. As of 2026-12-15 the public host odin.ornl.gov returns HTTP 404 for /, /odi, /odi/map?scale=NATIVE, /odi/map?scale=COUNTY, and /v3/api-docs, so this feed is down at the source. No key is required and none is stored.",
     attribution: "Outages: U.S. Department of Energy / Oak Ridge National Laboratory ODIN.",
     license: "DOE public data. The ODIN developer-guide reuse wording was not confirmed.",
   },

@@ -5,7 +5,7 @@ import { perfMark } from '../map/perf';
 import { syncPlaceLayers } from '../places/localExtract';
 import { centerInLongmont, longmontPavementLayers, whenRoadSurfaceReady } from '../places/roadSurface';
 import { pointInRing, seatFootprint, seatOnTerrain, type LngLat } from '../seating';
-import { setCityDeckLayers } from './cityBridge';
+import { getCityDeckLayers, setCityDeckLayers } from './cityBridge';
 import {
   BUILDING_FACADE_TEXTURE,
   MASS_MIN_ZOOM,
@@ -167,7 +167,12 @@ function legibleRoadNames(map: MapLibreMap): void {
     const sourceLayer = (layer as { 'source-layer'?: string })['source-layer'];
     if (sourceLayer !== 'transportation_name') continue;
     try {
-      map.setLayoutProperty(layer.id, 'text-size', ['interpolate', ['linear'], ['zoom'], 12, 11, 15, 13, 18, 13]);
+      map.setLayerZoomRange(layer.id, 13, 24);
+      map.setLayoutProperty(layer.id, 'visibility', 'visible');
+      map.setLayoutProperty(layer.id, 'text-size', ['interpolate', ['linear'], ['zoom'], 13, 12, 15, 14, 18, 15]);
+      map.setLayoutProperty(layer.id, 'text-allow-overlap', false);
+      map.setLayoutProperty(layer.id, 'text-padding', 8);
+      map.setLayoutProperty(layer.id, 'text-optional', true);
       map.setPaintProperty(layer.id, 'text-color', '#e7edf4');
       map.setPaintProperty(layer.id, 'text-halo-color', '#0b1016');
       map.setPaintProperty(layer.id, 'text-halo-width', 1.4);
@@ -462,9 +467,16 @@ function plantCover(map: MapLibreMap): (lng: number, lat: number) => boolean {
 function heightOf(props: Record<string, unknown> | null | undefined): { lift: number; height: number } {
   const top = Number(props?.render_height);
   const base = Number(props?.render_min_height);
+  const levels = Number(props?.render_levels ?? props?.levels);
   const lift = Number.isFinite(base) && base > 0 ? base : 0;
-  const crown = Number.isFinite(top) && top > lift + 1 ? top : lift + 6;
-  return { lift, height: Math.max(2.4, crown - lift) };
+  let crown = Number.isFinite(top) && top > lift + 1 ? top : Number.NaN;
+  if (!Number.isFinite(crown) && Number.isFinite(levels) && levels > 0) crown = lift + levels * 3.2;
+  if (!Number.isFinite(crown)) {
+    const kind = String(props?.class || '').toLowerCase();
+    const fallback = /apartment|commercial|office|industrial|retail|school|hospital|public/.test(kind) ? 12 : /house|detached|residential|garage/.test(kind) ? 5.5 : 7;
+    crown = lift + fallback;
+  }
+  return { lift, height: Math.max(2.4, Math.min(120, crown - lift)) };
 }
 
 function publishMasses(map: MapLibreMap, night: number): void {
@@ -556,8 +568,8 @@ function publishMasses(map: MapLibreMap, night: number): void {
     return 1 - t * t;
   };
 
-  const NEAR_CAP = 320;
-  const FAR_CAP = 5000;
+  const NEAR_CAP = 240;
+  const FAR_CAP = 8000;
   const coversPlant = plantCover(map);
   const seen = new Set<string>();
   const candidates: { ring: LngLat[]; center: [number, number]; dist: number; props: Record<string, unknown> | null | undefined }[] = [];
@@ -565,7 +577,6 @@ function publishMasses(map: MapLibreMap, night: number): void {
     for (const ring of asRings(feature.geometry)) {
       const c = centroid(ring);
       const dist = meters(center.lng, center.lat, c[0], c[1]);
-      if (dist > viewRadius) continue;
       const key = `${c[0].toFixed(5)}:${c[1].toFixed(5)}`;
       if (seen.has(key)) continue;
       seen.add(key);
@@ -627,7 +638,7 @@ function publishMasses(map: MapLibreMap, night: number): void {
         stroked: false,
         wireframe: false,
         pickable: false,
-        material: false,
+        material: buildingMaterial(night),
         getPolygon: (row) => row.ring,
         getElevation: (row) => row.height,
         getFillColor: farColor,
@@ -693,7 +704,7 @@ function publishMasses(map: MapLibreMap, night: number): void {
   const step = () => {
     if (job !== farJob) return;
     if (isCameraMoving()) {
-      if (massStamp === viewKey) massStamp = '';
+      window.setTimeout(step, 140);
       return;
     }
     const end = Math.min(farItems.length, index + 600);
@@ -765,7 +776,11 @@ function hook(map: MapLibreMap): void {
   const later = () => { if (sceneOn) schedule(map, 160); };
   map.on('movestart', () => {
     setCameraMoving(true);
-    try { restoreStock(map); } catch { /* stock roads stay as they are */ }
+    // The draped streets stay up through the gesture. Putting the stock lines
+    // back on top of them doubles every road and rebuilds the style mid-drag.
+    if (getCityDeckLayers().length === 0) {
+      try { restoreStock(map); } catch { /* stock roads stay as they are */ }
+    }
   });
   map.on('moveend', () => {
     setCameraMoving(false);

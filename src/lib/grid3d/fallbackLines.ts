@@ -40,7 +40,7 @@ export function hifldFallbackLayers(lines: HifldPath[]): Layer[] {
       widthUnits: 'pixels',
       widthMinPixels: 2,
       widthMaxPixels: 4,
-      opacity: night ? 0.78 : 0.55,
+      opacity: night ? 0.9 : 0.86,
       getPath: fallbackPath,
       getColor: fallbackColor,
       getWidth: 2.6,

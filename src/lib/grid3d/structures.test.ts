@@ -28,7 +28,7 @@ test('chimneys and cooling towers are structures and generators are not', () => 
   assert.equal(roleOf({ building: 'industrial' }), 'hall');
 });
 
-test('a coal plant without footprints still gets a typed kit inside the ring', () => {
+test('a plant with no OSM footprints gets no invented kit and no coal pile', () => {
   const centroid: LngLat = [-104.5782, 38.2076];
   const ring = ringAround(centroid[0], centroid[1], 500, 600);
   const rows = structuresForPlant({
@@ -39,18 +39,31 @@ test('a coal plant without footprints still gets a typed kit inside the ring', (
     widthM: 1000,
     depthM: 1200,
   }, []);
-  const roles = new Set(rows.map((row) => row.role));
-  for (const role of ['boiler', 'stack', 'cooling', 'coal', 'switch']) {
-    assert.ok(roles.has(role as 'stack'), role);
-  }
-  assert.ok(rows.filter((row) => row.role === 'stack').length >= 2);
-  for (const row of rows) {
-    assert.ok(row.lng > ring[0][0] && row.lng < ring[1][0]);
-    assert.ok(row.lat < ring[0][1] && row.lat > ring[2][1]);
-  }
+  assert.equal(rows.length, 0);
 });
 
-test('a second stack does not sit on the fallback stack', () => {
+test('a coal depot tag is not drawn as a pile', () => {
+  const centroid: LngLat = [-104.578, 38.2094];
+  const at = offsetMeters(centroid[0], centroid[1], 80, -40);
+  const ring = ringAround(centroid[0], centroid[1], 400, 400);
+  const rows = structuresForPlant({
+    id: 'comanche',
+    tech: 'Coal',
+    centroid,
+    rings: [ring],
+    widthM: 800,
+    depthM: 800,
+  }, [{
+    id: 'yard',
+    tags: { industrial: 'coal', resource: 'coal' },
+    ring: ringAround(at[0], at[1], 30, 20),
+    lng: at[0],
+    lat: at[1],
+  }]);
+  assert.equal(rows.some((row) => row.role === 'coal'), false);
+});
+
+test('a second stack is not invented when OSM has no chimney', () => {
   const centroid: LngLat = [-104.578, 38.2094];
   const east = offsetMeters(centroid[0], centroid[1], 80, 0);
   const ring = ringAround(east[0], east[1], 70, 120);
@@ -62,13 +75,7 @@ test('a second stack does not sit on the fallback stack', () => {
     widthM: 200,
     depthM: 240,
   }, []);
-  const stacks = rows.filter((row) => row.role === 'stack');
-  assert.equal(stacks.length, 2);
-  const apart = Math.hypot(
-    (stacks[0].lng - stacks[1].lng) * 111320 * Math.cos((centroid[1] * Math.PI) / 180),
-    (stacks[0].lat - stacks[1].lat) * 110540,
-  );
-  assert.ok(apart > 20, String(apart));
+  assert.equal(rows.filter((row) => row.role === 'stack').length, 0);
 });
 
 test('an industrial building inside the plant is kept and a generator is dropped', () => {
@@ -163,7 +170,7 @@ test('flat lines stay up until a smoothed chord or seated span is drawing', () =
   assert.equal(detailFade(12), 1);
 });
 
-test('a synthetic kit piece does not land on an existing structure pad', () => {
+test('an OSM structure is kept and nothing is invented beside it', () => {
   const centroid: LngLat = [-104.88, 40.09];
   const ring = ringAround(centroid[0], centroid[1], 400, 400);
   const coolingAt = offsetMeters(centroid[0], centroid[1], 70, -10);

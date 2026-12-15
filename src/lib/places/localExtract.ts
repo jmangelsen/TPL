@@ -16,9 +16,8 @@ import type { BBox, LngLat } from '../grid3d/geo';
 import { haversineM, polylineLengthM } from '../grid3d/geo';
 import { voltageRgba } from '../grid3d/styleAdapter';
 import {
-  MAX_CATENARY_SPAN_M,
-  MIN_CATENARY_SPAN_M,
   SHIELD_ATTACHMENT_FRACTION,
+  spanIsDrawn,
   attachmentFraction,
   classifyStructure,
   hasShieldWire,
@@ -148,6 +147,7 @@ export function placePower(extract: PlaceExtract, bands: Record<string, boolean>
   const spans: SpanDraft[] = [];
   const unmapped: PlacePower['unmapped'] = [];
   const underground: PlacePower['underground'] = [];
+  const usedPoles = new Set<number>();
   for (const way of extract.powerWays) {
     const voltageKv = parseVoltageKv(way.voltage);
     if (!voltageAllowed(voltageKv, bands)) continue;
@@ -170,16 +170,19 @@ export function placePower(extract: PlaceExtract, bands: Record<string, boolean>
       if (way.geom.length >= 2) unmapped.push({ id: way.id, voltageKv, path: way.geom });
       continue;
     }
+    let drew = false;
     for (let i = 1; i < unique.length; i++) {
       const from = unique[i - 1];
       const to = unique[i];
       const slice = way.geom.slice(from.index, to.index + 1);
       if (slice.length < 2) continue;
       const lengthM = polylineLengthM(slice);
-      if (lengthM < MIN_CATENARY_SPAN_M || lengthM > MAX_CATENARY_SPAN_M) continue;
       const a = towers.find((tower) => tower.osmId === from.node.id);
       const b = towers.find((tower) => tower.osmId === to.node.id);
-      if (!a || !b) continue;
+      if (!a || !b || !spanIsDrawn(a.power, b.power, lengthM)) continue;
+      drew = true;
+      if (a.power === 'pole') usedPoles.add(a.osmId);
+      if (b.power === 'pole') usedPoles.add(b.osmId);
       const shield = hasShieldWire(voltageKv);
       spans.push({
         id: `way-${way.id}-${a.osmId}-${b.osmId}`,
@@ -197,8 +200,10 @@ export function placePower(extract: PlaceExtract, bands: Record<string, boolean>
         kindB: b.kind,
       });
     }
+    if (!drew && way.geom.length >= 2) unmapped.push({ id: way.id, voltageKv, path: way.geom });
   }
-  return { towers, spans, unmapped, underground };
+  const drawn = towers.filter((tower) => tower.power !== 'pole' || usedPoles.has(tower.osmId));
+  return { towers: drawn, spans, unmapped, underground };
 }
 
 export function countByVoltage(extract: PlaceExtract): Record<string, { lines: number; towers: number; poles: number; substations: number }> {
@@ -225,8 +230,10 @@ export function countByVoltage(extract: PlaceExtract): Record<string, { lines: n
 }
 
 const WOOD: [number, number, number, number] = [140, 112, 78, 255];
-const WATER: [number, number, number, number] = [46, 104, 124, 210];
-const WATER_FILL: [number, number, number, number] = [28, 72, 90, 190];
+const WATER: [number, number, number, number] = [42, 128, 168, 235];
+const WATER_FILL: [number, number, number, number] = [24, 86, 118, 210];
+const UNMAPPED: [number, number, number, number] = [168, 176, 186, 200];
+const UNMAPPED_LABEL = 'unmapped structures';
 const WARM: [number, number, number] = [255, 236, 210];
 const NOTE = 'planning only, not for excavation';
 
@@ -283,10 +290,10 @@ function seatPath(path: LngLat[], terrain: (lng: number, lat: number) => number 
 }
 
 function waterWidth(kind: string | null | undefined): number {
-  if (kind === 'river') return 4.2;
-  if (kind === 'stream') return 2.2;
-  if (kind === 'canal') return 2;
-  return 1.35;
+  if (kind === 'river') return 6.4;
+  if (kind === 'stream') return 3.6;
+  if (kind === 'canal') return 3.2;
+  return 2.4;
 }
 
 let layerKey = '';
@@ -355,9 +362,18 @@ export function syncPlaceLayers(map: { getBounds: () => { getWest: () => number;
     }
     const power = placePower(extract, null);
     const unmapped: SeatedPath[] = [];
+    const unmappedNotes: { position: [number, number, number]; text: string }[] = [];
+    const unmappedCells = new Set<string>();
     for (const line of power.unmapped) {
       const path = seatPath(line.path, terrain, 6);
-      if (path) unmapped.push({ path, width: 1.6, color: voltageRgba(line.voltageKv, 150) });
+      if (!path) continue;
+      unmapped.push({ path, width: 1.4, color: UNMAPPED });
+      if (zoom < 13) continue;
+      const at = path[0];
+      const cell = `${at[0].toFixed(2)}|${at[1].toFixed(2)}`;
+      if (unmappedCells.has(cell)) continue;
+      unmappedCells.add(cell);
+      unmappedNotes.push({ position: [at[0], at[1], at[2] + 8], text: UNMAPPED_LABEL });
     }
     const buried: SeatedPath[] = [];
     const notes: { position: [number, number, number]; text: string }[] = [];
@@ -366,11 +382,12 @@ export function syncPlaceLayers(map: { getBounds: () => { getWest: () => number;
       const path = seatPath(line.path, terrain, 0.8);
       if (!path) continue;
       buried.push({ path, width: 1.4, color: voltageRgba(line.voltageKv, 90) });
-      const mid = path[Math.floor(path.length / 2)];
-      const cell = `${mid[0].toFixed(3)}|${mid[1].toFixed(3)}`;
+      if (zoom < 14) continue;
+      const at = path[0];
+      const cell = `${at[0].toFixed(2)}|${at[1].toFixed(2)}`;
       if (noted.has(cell)) continue;
       noted.add(cell);
-      notes.push({ position: mid, text: NOTE });
+      notes.push({ position: [at[0], at[1], at[2] + 14], text: NOTE });
     }
     const subs: SeatedRing[] = [];
     const subLabels: { position: [number, number, number]; text: string }[] = [];
@@ -436,7 +453,7 @@ export function syncPlaceLayers(map: { getBounds: () => { getWest: () => number;
         widthUnits: 'pixels',
         getPath: (row) => row.path,
         getColor: (row) => row.color,
-        getWidth: 1.6,
+        getWidth: 1.4,
       }),
       new PathLayer<SeatedPath>({
         id: 'tpl-place-underground',
@@ -468,13 +485,16 @@ export function syncPlaceLayers(map: { getBounds: () => { getWest: () => number;
       }),
       new TextLayer<{ position: [number, number, number]; text: string }>({
         id: 'tpl-place-notes',
-        data: [...notes, ...subLabels, ...utilLabels],
+        data: zoom >= 13 ? [...notes, ...unmappedNotes, ...subLabels, ...utilLabels] : [],
         billboard: true,
         sizeUnits: 'pixels',
         getPosition: (row) => row.position,
         getText: (row) => row.text,
-        getSize: 11,
-        getColor: [214, 218, 222, 220],
+        getSize: 13,
+        getColor: [232, 236, 242, 235],
+        background: true,
+        getBackgroundColor: [8, 12, 18, 180],
+        backgroundPadding: [3, 2],
         fontFamily: 'Inter, sans-serif',
       }),
     ];
