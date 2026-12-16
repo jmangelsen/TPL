@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { labelBox } from '../map/labelCollision.ts';
+import { placeNoteAnchor } from '../map/labels.ts';
 import { cssLabelSize, groundToScreen, streetLabelPoints, type StreetBlock, type StreetRoad, type StreetView } from './streetLabels.ts';
 
 const LAT = 40.1672;
@@ -180,6 +182,21 @@ test('Pace Street is one label even when the way is tagged secondary', () => {
     { name: 'East 17th Avenue', kind: 'primary', line: [at(-300, 400), at(300, 400)] },
   ], [], pitched);
   assert.equal(labels.filter((label) => label.text === 'Pace Street').length, 1);
+});
+
+test('Terry Substation chip wins and 1st Avenue yields', () => {
+  const ground = { x: 420, y: 300 };
+  const chip = placeNoteAnchor(ground.x, ground.y, 12);
+  const blocked = [labelBox(chip.x, chip.y, 'Terry Substation', 12)];
+  const labels = streetLabelPoints([
+    { name: '1st Avenue', kind: 'residential', line: [at(-40, 0), at(40, 0)] },
+    { name: 'Main Street', kind: 'primary', line: [at(-400, 500), at(400, 500)] },
+  ], [], pitched, blocked, (_lng, lat) => {
+    const north = (lat - LAT) * 110540;
+    return north > 200 ? { x: 80, y: 80 } : { x: chip.x, y: chip.y };
+  });
+  assert.equal(labels.some((label) => label.text === '1st Avenue'), false);
+  assert.equal(labels.some((label) => label.text === 'Main Street'), true);
 });
 
 test('names that share one screen point cannot stack into Whitehall Drive Street', () => {

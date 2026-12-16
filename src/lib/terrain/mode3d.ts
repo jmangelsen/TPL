@@ -8,6 +8,7 @@ import { clearCityScene, setCityBuildings, syncCityScene } from './cityScene';
 import { setHillshadeSun, syncHillshade } from './hillshade';
 import { clearRangeRelief, syncRangeRelief } from './rangeRelief';
 import { clearPeakLayer } from './horizon';
+import { watchTerrainLoads } from './drawnElevation';
 import { sharpenDistantTerrain } from './terrainLod';
 import { attachSceneLighting } from './lighting';
 import { clearNightLayers } from './night';
@@ -166,7 +167,7 @@ export function syncMeshExaggeration(map: Map, reapply = false): number {
       console.warn('[terrain] exaggeration update failed', err);
     }
   }
-  try { sharpenDistantTerrain(map); } catch { /* terrain not up yet */ }
+  try { sharpenDistantTerrain(map); watchTerrainLoads(map); } catch { /* terrain not up yet */ }
   return next;
 }
 
@@ -314,6 +315,7 @@ export function applyCamera3d(map: Map, on: boolean, animate: boolean): () => vo
       host.__tplExaggeration = exaggeration;
       map.setTerrain({ source: TERRAIN_SOURCE_ID, exaggeration });
       sharpenDistantTerrain(map);
+      watchTerrainLoads(map);
       host.__tplTerrainError = '';
     } catch (err) {
       host.__tplTerrainError = err instanceof Error ? err.message : 'terrain failed';

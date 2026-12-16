@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { offsetMeters } from './geo';
 import { haversineM } from './geo';
-import { crossTrackM, prepareLineEnds, segmentT, smoothTransmissionLine, spreadSharedEnds } from './smoothLine';
+import { bumpTerrainRevision, elevationFromRenderedTile } from '../terrain/drawnElevation';
+import { crossTrackM, drapeLoadedRuns, prepareLineEnds, segmentT, smoothTransmissionLine, spreadSharedEnds } from './smoothLine';
 
 test('a straight HIFLD segment drapes on rough terrain instead of cutting a chord', () => {
   const a: [number, number] = [-105.2, 39.6];
@@ -53,6 +54,28 @@ test('a nodata hole does not pull the line underground', () => {
   const path = smoothTransmissionLine(line, terrain, 1, 8);
   assert.ok(path && path.length >= 2);
   assert.ok(path.every((point) => point[2] > 1600), 'nodata stays off the path');
+});
+
+test('line height matches the rendered tile, and an unloaded sample is not a spike', () => {
+  assert.equal(elevationFromRenderedTile(undefined), null);
+  assert.equal(elevationFromRenderedTile(Number.NaN), null);
+  const line: [number, number][] = [[-105.12, 40.15], [-105.08, 40.15]];
+  let mesh = 1488;
+  const terrain = () => elevationFromRenderedTile(mesh);
+  const first = smoothTransmissionLine(line, terrain, 1, 8);
+  assert.ok(first);
+  for (const point of first) assert.ok(Math.abs(point[2] - 1496) < 1, `first seat ${point[2]}`);
+  mesh = 1517;
+  bumpTerrainRevision();
+  const second = smoothTransmissionLine(line, terrain, 1, 8);
+  assert.ok(second);
+  for (const point of second) assert.ok(Math.abs(point[2] - 1525) < 1, `finer tile ${point[2]}`);
+  const holed = (lng: number) => elevationFromRenderedTile(lng > -105.15 && lng < -105.1 ? undefined : 1516);
+  const runs = drapeLoadedRuns([[-105.2, 40.1], [-105.05, 40.1]], holed, 1, 8);
+  assert.ok(runs.length >= 2, 'the unloaded stretch splits the line');
+  for (const run of runs) {
+    for (const point of run) assert.ok(Math.abs(point[2] - 1524) < 2, `spike ${point[2]}`);
+  }
 });
 
 const HUB: [number, number] = [-77.15853, 37.43738];

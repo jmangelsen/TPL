@@ -30,6 +30,7 @@ test('a lattice foot uses the low shore sample beside a lake', () => {
   const z = towerFootElevation(1, 40.1, shore, 8);
   assert.equal(z, 1512);
   assert.equal(towerFootElevation(1, 40.1, () => 1604, 8), 1604);
+  assert.equal(towerFootElevation(1, 40.1, (lng) => (lng > 1 ? null : 1604), 8), null, 'a foot still loading holds the tower');
 });
 
 test('seatOnTerrain keeps a miss empty and adds the offset', () => {

@@ -1,15 +1,46 @@
 import { LngLat, type Map } from 'maplibre-gl';
-import { TERRAIN_MAX_ZOOM, terrainQueryZoom } from './dem';
 
 /**
  * Elevation of the terrain mesh that is actually drawn, exaggeration included.
- * Undefined where that mesh has no DEM yet. queryTerrainElevation falls back to 0,
- * which would plant a model at sea level.
+ * A parent tile standing in for one that has not loaded can be hundreds of
+ * meters off. Lines and towers wait for the drawn tile's own DEM.
+ * queryTerrainElevation falls back to 0, which would plant a model at sea level,
+ * so nothing here calls it.
  */
 type TerrainMesh = {
-  getDrawnElevationForLngLat?: (lnglat: LngLat) => number | undefined;
-  getElevationAndDEMStateForLngLat?: (lnglat: LngLat, zoom: number) => { elevation: number; demState: string };
+  getDrawnElevationForLngLat?: (lnglat: LngLat, ownDemOnly?: boolean) => number | undefined;
 };
+
+type TerrainEvent = { sourceId?: string; sourceDataType?: string };
+
+let revision = 0;
+const revisionListeners = new Set<() => void>();
+
+/** Bumps when a DEM tile arrives, so a seat taken while loading is not reused. */
+export function terrainRevision(): number {
+  return revision;
+}
+
+export function subscribeTerrainRevision(listener: () => void): () => void {
+  revisionListeners.add(listener);
+  return () => revisionListeners.delete(listener);
+}
+
+export function bumpTerrainRevision(): number {
+  revision += 1;
+  seatCache.clear();
+  for (const listener of revisionListeners) listener();
+  return revision;
+}
+
+/**
+ * Own DEM of the tile the mesh is drawing. Undefined, or a parent stand-in,
+ * is not a height: the caller holds the line until this tile has loaded.
+ */
+export function elevationFromRenderedTile(ownDem: number | null | undefined): number | null {
+  if (ownDem == null || !Number.isFinite(ownDem)) return null;
+  return ownDem;
+}
 
 function meshOf(map: Map): TerrainMesh | undefined {
   return (map as Map & { terrain?: TerrainMesh }).terrain;
@@ -24,62 +55,73 @@ export function clearSeatingCache(): void {
   seatCache.clear();
 }
 
-export function sampleDrawnTerrain(map: Map, lng: number, lat: number): number | null {
+function readMesh(map: Map, lng: number, lat: number, ownDemOnly: boolean): number | null {
   try {
-    const drawn = meshOf(map)?.getDrawnElevationForLngLat?.(new LngLat(lng, lat));
-    if (drawn == null || !Number.isFinite(drawn)) return null;
-    return drawn;
+    const drawn = meshOf(map)?.getDrawnElevationForLngLat?.(new LngLat(lng, lat), ownDemOnly);
+    return elevationFromRenderedTile(drawn);
   } catch {
     return null;
   }
 }
 
+/** The surface currently drawn, including a parent tile filling in. Buildings sit on this. */
+export function sampleDrawnTerrain(map: Map, lng: number, lat: number): number | null {
+  return readMesh(map, lng, lat, false);
+}
+
 /**
- * Drawn-mesh elevation when the tile under the point is on screen, otherwise a
- * loaded DEM fallback. The fallback covers halls that sit just outside the
- * pitched frustum so one off-screen footprint does not hide the campus.
+ * The drawn tile's own DEM at the zoom the mesh is rendering.
+ * Null while that tile is still a parent stand-in, so a line is held instead
+ * of spiked. A different zoom is never substituted.
+ */
+export function sampleRenderedTile(map: Map, lng: number, lat: number): number | null {
+  const exaggeration = map.getTerrain()?.exaggeration ?? 1;
+  const zoom = Number.isFinite(map.getZoom()) ? map.getZoom() : 0;
+  const key = `own|${revision}|${exaggeration.toFixed(2)}|${zoom.toFixed(1)}|${Math.round(lng * SEAT_CELL)}|${Math.round(lat * SEAT_CELL)}`;
+  const cached = seatCache.get(key);
+  if (cached !== undefined) return cached;
+  const own = readMesh(map, lng, lat, true);
+  if (own == null) return null;
+  if (seatCache.size > SEAT_CACHE_MAX) seatCache.clear();
+  seatCache.set(key, own);
+  return own;
+}
+
+/**
+ * Drawn-mesh elevation for buildings and roads. Only the mesh that is on
+ * screen: no z15 fallback and no sea-level query. The key includes the DEM
+ * revision, so a finer tile replaces the height that was cached while it loaded.
  */
 export function sampleSeatingTerrain(map: Map, lng: number, lat: number): number | null {
   const exaggeration = map.getTerrain()?.exaggeration ?? 1;
-  const key = `${exaggeration.toFixed(2)}|${Math.round(lng * SEAT_CELL)}|${Math.round(lat * SEAT_CELL)}`;
+  const zoom = Number.isFinite(map.getZoom()) ? map.getZoom() : 0;
+  const key = `drawn|${revision}|${exaggeration.toFixed(2)}|${zoom.toFixed(1)}|${Math.round(lng * SEAT_CELL)}|${Math.round(lat * SEAT_CELL)}`;
   const cached = seatCache.get(key);
   if (cached !== undefined) return cached;
-  const drawn = sampleUncached(map, lng, lat);
+  const drawn = sampleDrawnTerrain(map, lng, lat);
   if (drawn == null) return null;
   if (seatCache.size > SEAT_CACHE_MAX) seatCache.clear();
   seatCache.set(key, drawn);
   return drawn;
 }
 
-function elevationAt(map: Map, lng: number, lat: number, zoom: number): number | null {
-  try {
-    const state = meshOf(map)?.getElevationAndDEMStateForLngLat?.(new LngLat(lng, lat), zoom);
-    if (state && state.demState === 'loaded' && Number.isFinite(state.elevation)) return state.elevation;
-  } catch {
-    return null;
-  }
-  return null;
-}
-
-function sampleUncached(map: Map, lng: number, lat: number): number | null {
-  const drawn = sampleDrawnTerrain(map, lng, lat);
-  if (drawn != null) return drawn;
-  // A pitched camera queries a coarse LOD. Prefer the loaded z15 tile so one
-  // sample is not the elevation of a whole coarse tile.
-  const fine = elevationAt(map, lng, lat, TERRAIN_MAX_ZOOM);
-  if (fine != null) return fine;
-  const zoom = terrainQueryZoom(map.getZoom());
-  if (zoom < TERRAIN_MAX_ZOOM) {
-    const coarse = elevationAt(map, lng, lat, zoom);
-    if (coarse != null) return coarse;
-  }
-  // The public query returns 0 when the DEM is missing. A real coast can be 0,
-  // so only trust a non-zero answer here; a loaded DEM of 0 already returned above.
-  try {
-    const queried = map.queryTerrainElevation([lng, lat]);
-    if (queried != null && Number.isFinite(queried) && queried !== 0) return queried;
-  } catch {
-    return null;
-  }
-  return null;
+/**
+ * One trailing bump after a burst of DEM tiles, so lines and the town reseat
+ * once the rendered zoom has arrived instead of on every tile.
+ */
+export function watchTerrainLoads(map: Map): void {
+  const host = map as Map & { __tplDemWatch?: boolean };
+  if (host.__tplDemWatch) return;
+  host.__tplDemWatch = true;
+  let timer = 0;
+  map.on('sourcedata', (event: TerrainEvent) => {
+    const source = map.getTerrain()?.source;
+    if (!source || event.sourceId !== source) return;
+    if (event.sourceDataType && event.sourceDataType !== 'content') return;
+    if (timer) window.clearTimeout(timer);
+    timer = window.setTimeout(() => {
+      timer = 0;
+      bumpTerrainRevision();
+    }, 150);
+  });
 }

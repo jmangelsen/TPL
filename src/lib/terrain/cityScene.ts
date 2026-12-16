@@ -36,7 +36,7 @@ import { cssLabelSize, projectLabel, streetLabelPoints, type StreetView } from '
 import { buildSkyline, clearPeakLayer, currentHorizon, horizonRevision, requestHorizon, syncPeakLayer } from './horizon';
 import { syncRangeRelief } from './rangeRelief';
 import { fullyInside, labelBox, reservedLabels, symbolAnchor, symbolText, type ScreenBox } from '../map/labelCollision';
-import { sampleSeatingTerrain } from './drawnElevation';
+import { sampleSeatingTerrain, subscribeTerrainRevision, terrainRevision, watchTerrainLoads } from './drawnElevation';
 import { reloadGradedTerrain, setTerrainCorridorGroup, type TerrainCorridor } from './gradeDem';
 import { reseatLamps } from './nightPointLayer';
 import {
@@ -606,7 +606,7 @@ function publishMasses(map: MapLibreMap, night: number): void {
   const center = map.getCenter();
   const zoom = map.getZoom();
   const ex = meshExaggeration(map);
-  const viewKey = `${center.lng.toFixed(3)}|${center.lat.toFixed(3)}|${zoom.toFixed(1)}|${night.toFixed(2)}|${ex.toFixed(2)}|${buildingsOn ? 1 : 0}|${horizonRevision()}`;
+  const viewKey = `${center.lng.toFixed(3)}|${center.lat.toFixed(3)}|${zoom.toFixed(1)}|${night.toFixed(2)}|${ex.toFixed(2)}|${buildingsOn ? 1 : 0}|${horizonRevision()}|${terrainRevision()}`;
   if (viewKey === massStamp) return;
   massStamp = viewKey;
   const cityStarted = performance.now();
@@ -808,7 +808,7 @@ function publishMasses(map: MapLibreMap, night: number): void {
     });
   }
   stockRoadNames(map, false);
-  const epoch = `${ex.toFixed(2)}|${night.toFixed(1)}`;
+  const epoch = `${ex.toFixed(2)}|${night.toFixed(1)}|${terrainRevision()}`;
   if (epoch !== farEpoch) {
     farMesh = new Map();
     farEpoch = epoch;
@@ -818,6 +818,15 @@ function publishMasses(map: MapLibreMap, night: number): void {
     if (!wanted.has(key)) farMesh.delete(key);
   }
   const emit = (rows: FarMass[]) => {
+    if (slices.length + rows.length === 0 && candidates.length > 8 && emptyTries < 40) {
+      const kept = getCityDeckLayers();
+      if (kept.some((layer) => layer.id === 'tpl-building-mass' || layer.id === 'tpl-building-far')) {
+        emptyTries += 1;
+        massStamp = '';
+        schedule(map, 200);
+        return;
+      }
+    }
     hideFlatFootprints(map, slices.length + rows.length > 0);
     setCityDeckLayers([
       ...surfaceLayers,
@@ -1028,6 +1037,12 @@ function hook(map: MapLibreMap): void {
   const host = map as MapLibreMap & { __tplCityHooked?: boolean };
   if (host.__tplCityHooked) return;
   host.__tplCityHooked = true;
+  watchTerrainLoads(map);
+  subscribeTerrainRevision(() => {
+    massStamp = '';
+    farEpoch = '';
+    if (sceneOn) schedule(map, 40);
+  });
   whenRoadSurfaceReady(() => { massStamp = ''; if (sceneOn) schedule(map, 40); });
   const later = () => { if (sceneOn) schedule(map, 160); };
   map.on('movestart', () => {
@@ -1060,10 +1075,11 @@ function hook(map: MapLibreMap): void {
       && update.sourceId !== terrainId
     ) return;
     if (update.sourceId === 'tpl-grid3d-plant-foot') massStamp = '';
-    if (update.sourceId === terrainId && (pendingResample || waitingForDem)) {
+    if (update.sourceId === terrainId) {
       pendingResample = false;
       waitingForDem = false;
       massStamp = '';
+      farEpoch = '';
     }
     if (update.sourceDataType && update.sourceDataType !== 'content') return;
     if (update.sourceId === 'openmaptiles') massStamp = '';
