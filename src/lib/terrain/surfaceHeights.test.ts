@@ -8,6 +8,7 @@ import {
   median,
   ringArea,
   shorelineElevation,
+  solidPolygonRings,
   waterParts,
 } from './surfaceHeights.ts';
 
@@ -25,6 +26,24 @@ test('one known sample is not copied down a long road', () => {
   assert.ok(held < draped.length, 'the rest of the road stays unset');
   assert.equal(draped[0], 1520);
   assert.equal(draped[draped.length - 1], null);
+});
+
+test('a missing elevation does not chord across a filled ring', () => {
+  const points = [
+    { lng: -105.1, lat: 40.17, z: 1500 },
+    { lng: -105.1, lat: 40.171, z: 1501 },
+    { lng: -105.09, lat: 40.17, z: null },
+    { lng: -105.08, lat: 40.17, z: 1502 },
+    { lng: -105.08, lat: 40.171, z: 1503 },
+    { lng: -105.079, lat: 40.171, z: 1504 },
+  ];
+  const filled = solidPolygonRings(points);
+  assert.equal(filled.length, 1);
+  assert.ok(filled[0].every((point) => point.lng > -105.085));
+  const paths = solidPolygonRings(points, 2);
+  assert.equal(paths.length, 2);
+  assert.ok(paths[0].every((point) => point.lng < -105.095));
+  assert.ok(paths[1].every((point) => point.lng > -105.085));
 });
 
 test('a flat tile that steps off the grade is bridged', () => {

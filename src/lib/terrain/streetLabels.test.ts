@@ -72,6 +72,18 @@ test('the same street from two tiles is one label, at a fixed size', () => {
   assert.ok(labels.every((label) => label.sizePx === 13));
 });
 
+test('adjacent street names cannot share the same screen box', () => {
+  const labels = streetLabelPoints([
+    { name: 'East 5th Avenue', kind: 'residential', line: [at(-80, 20), at(220, 20)] },
+    { name: 'Ashley Street', kind: 'residential', line: [at(-80, 48), at(220, 48)] },
+    { name: 'Marshall Place', kind: 'residential', line: [at(-80, 76), at(220, 76)] },
+    { name: 'Kensington Drive', kind: 'residential', line: [at(-80, 104), at(220, 104)] },
+  ], [], pitched);
+  assert.ok(labels.length >= 1 && labels.length <= 2);
+  const names = new Set(labels.map((label) => label.text));
+  assert.equal(names.size, labels.length);
+});
+
 test('a long minor road keeps one label, and the horizon stays clear of minor names', () => {
   const near: StreetRoad[] = [];
   for (let i = 0; i < 5; i++) {

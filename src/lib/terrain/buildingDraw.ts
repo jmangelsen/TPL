@@ -4,8 +4,6 @@
  * with a slightly different ring. Drawing both is the flicker.
  */
 
-import { buildingTileKeyAt } from './buildingTiles';
-
 export interface BuildingStamp {
   id: string | null;
   ring: [number, number][];
@@ -40,38 +38,55 @@ function meters(a: [number, number], b: [number, number]): number {
   return Math.hypot(dx, dy);
 }
 
+function bounds(ring: [number, number][]): { minLng: number; maxLng: number; minLat: number; maxLat: number } {
+  let minLng = Infinity;
+  let maxLng = -Infinity;
+  let minLat = Infinity;
+  let maxLat = -Infinity;
+  for (const point of ring) {
+    minLng = Math.min(minLng, point[0]);
+    maxLng = Math.max(maxLng, point[0]);
+    minLat = Math.min(minLat, point[1]);
+    maxLat = Math.max(maxLat, point[1]);
+  }
+  return { minLng, maxLng, minLat, maxLat };
+}
+
+function sameHouse(a: BuildingStamp, b: BuildingStamp): boolean {
+  const ca = centroid(a.ring);
+  const cb = centroid(b.ring);
+  if (meters(ca, cb) > 3.5) return false;
+  const ba = bounds(a.ring);
+  const bb = bounds(b.ring);
+  const pad = 0.00003;
+  const inside = (p: [number, number], box: ReturnType<typeof bounds>) => p[0] >= box.minLng - pad
+    && p[0] <= box.maxLng + pad
+    && p[1] >= box.minLat - pad
+    && p[1] <= box.maxLat + pad;
+  return inside(ca, bb) && inside(cb, ba);
+}
+
 /**
- * Keep a single ring per OSM id. A coarser ring is dropped when its tile
- * already has a zoom-14 footprint, and again when its centroid sits within
- * about a meter of a ring that was kept. The higher zoom wins.
+ * One ring per house. A second copy is dropped only when its centroid lies
+ * inside the other footprint, so a zoom-13 ring and its zoom-14 ring collapse
+ * and the house next door does not. The higher zoom wins.
  */
 export function uniqueBuildings<T extends BuildingStamp>(rows: readonly T[]): T[] {
   const pool = rows.filter((row) => row.ring.length >= 4);
-  const childTiles = new Set<string>();
-  for (const row of pool) {
-    if (row.zoom < 14) continue;
-    const c = centroid(row.ring);
-    childTiles.add(buildingTileKeyAt(c[0], c[1]));
-  }
-  const detailed = pool.filter((row) => {
-    if (row.zoom >= 14) return true;
-    const c = centroid(row.ring);
-    return !childTiles.has(buildingTileKeyAt(c[0], c[1]));
-  });
-  detailed.sort((a, b) => b.zoom - a.zoom || b.ring.length - a.ring.length);
+  pool.sort((a, b) => b.zoom - a.zoom || b.ring.length - a.ring.length);
   const kept: T[] = [];
   const cells = new Map<string, T[]>();
-  for (const row of detailed) {
+  for (const row of pool) {
     const c = centroid(row.ring);
     const gx = Math.round(c[0] / CELL);
     const gy = Math.round(c[1] / CELL);
     let clash = false;
-    for (let dx = -1; dx <= 1 && !clash; dx++) {
-      for (let dy = -1; dy <= 1 && !clash; dy++) {
+    for (let dx = -4; dx <= 4 && !clash; dx++) {
+      for (let dy = -4; dy <= 4 && !clash; dy++) {
         const bucket = cells.get(`${gx + dx}:${gy + dy}`);
         if (!bucket) continue;
         for (const other of bucket) {
-          if (meters(c, centroid(other.ring)) <= 1.2) {
+          if (sameHouse(row, other)) {
             clash = true;
             break;
           }

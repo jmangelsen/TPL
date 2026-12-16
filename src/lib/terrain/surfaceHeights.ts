@@ -38,6 +38,28 @@ export type DrapeOptions = {
  * A long flat run that steps off the previous grade is bridged across,
  * which is the square plateau at a tile edge.
  */
+/**
+ * Filled rings cannot skip a vertex. A missing elevation ends the run, so the
+ * next vertex does not chord across the gap and paint a triangle.
+ */
+export function solidPolygonRings(
+  points: readonly { lng: number; lat: number; z: number | null }[],
+  minCount = 3,
+): { lng: number; lat: number; z: number }[][] {
+  const runs: { lng: number; lat: number; z: number }[][] = [];
+  let current: { lng: number; lat: number; z: number }[] = [];
+  const flush = () => {
+    if (current.length >= minCount) runs.push(current);
+    current = [];
+  };
+  for (const point of points) {
+    if (point.z == null || !Number.isFinite(point.z)) flush();
+    else current.push({ lng: point.lng, lat: point.lat, z: point.z });
+  }
+  flush();
+  return runs;
+}
+
 export function drapeElevations(
   points: { lng: number; lat: number }[],
   samples: (number | null)[],

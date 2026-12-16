@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { simplifyFootprint } from './footprint.ts';
+import { edgesWithinSource, simplifyFootprint } from './footprint.ts';
 
 const LAT = 40.1672;
 const LNG = -105.1015;
@@ -74,6 +74,14 @@ test('a degenerate sliver is drawn as a box instead of being dropped', () => {
   const kept = simplifyFootprint(line, 6);
   assert.ok(kept.length >= 4);
   assert.ok(areaM2(kept) > 20);
+});
+
+test('a generated triangle cannot grow an edge the footprint did not have', () => {
+  const house = [at(0, 0), at(12, 0), at(12, 8), at(0, 8)];
+  const spike = [at(0, 0), at(12, 0), at(900, 400)];
+  assert.equal(edgesWithinSource(house, spike), false);
+  assert.equal(edgesWithinSource(house, simplifyFootprint(house, 6)), true);
+  assert.equal(simplifyFootprint(spike, 8).length, 0);
 });
 
 test('every small residential footprint survives the far LOD', () => {

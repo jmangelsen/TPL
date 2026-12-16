@@ -105,6 +105,26 @@ function fromMeters(origin: [number, number], x: number, y: number): [number, nu
   return [origin[0] + x / (111320 * Math.cos(lat)), origin[1] + y / 110540];
 }
 
+function maxEdge(ring: [number, number][]): number {
+  let longest = 0;
+  for (let i = 1; i < ring.length; i++) longest = Math.max(longest, distM(ring[i - 1], ring[i]));
+  if (ring.length > 2) longest = Math.max(longest, distM(ring[0], ring[ring.length - 1]));
+  return longest;
+}
+
+/**
+ * A generated ring stays inside the source footprint. Simplifying may join
+ * two short sides into one longer side. It may not reach past the source box,
+ * and the 6 m sliver pad is the only growth allowed on the short side.
+ */
+export function edgesWithinSource(source: [number, number][], generated: [number, number][]): boolean {
+  if (generated.length < 2 || source.length < 2) return false;
+  const src = boxSize(source);
+  const gen = boxSize(generated);
+  if (gen.long > Math.max(24, src.long * 1.15)) return false;
+  return gen.short <= Math.max(8, src.short * 1.35);
+}
+
 /** The source ring is already too thin to extrude as itself. */
 function degenerate(ring: [number, number][]): boolean {
   if (ring.length < 3) return true;
@@ -180,7 +200,11 @@ function footprintBox(open: [number, number][]): [number, number][] {
 export function simplifyFootprint(ring: [number, number][], maxVerts: number): [number, number][] {
   const open = openRing(ring);
   if (open.length === 0) return [];
-  if (open.length < 3 || degenerate(open)) return footprintBox(open);
+  if (maxEdge(open) > 400) return [];
+  if (open.length < 3 || degenerate(open)) {
+    const box = footprintBox(open);
+    return edgesWithinSource(open, box) ? box : open.length >= 3 ? open : [];
+  }
   const budget = Math.max(4, maxVerts);
   let verts = open;
   if (verts.length > budget) {
@@ -192,6 +216,6 @@ export function simplifyFootprint(ring: [number, number][], maxVerts: number): [
       tol *= 1.85;
     }
   }
-  if (verts.length < 3 || lostShape(open, verts) || verts.length > budget) return open;
+  if (verts.length < 3 || lostShape(open, verts) || verts.length > budget || !edgesWithinSource(open, verts)) return open;
   return verts;
 }
