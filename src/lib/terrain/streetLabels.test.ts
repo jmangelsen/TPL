@@ -2,7 +2,17 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { labelBox } from '../map/labelCollision.ts';
 import { placeNoteAnchor } from '../map/labels.ts';
-import { cssLabelSize, groundToScreen, streetLabelPoints, type StreetBlock, type StreetRoad, type StreetView } from './streetLabels.ts';
+import {
+  FAR_SCREEN_FRACTION,
+  SAME_NAME_ARTERIAL_PX,
+  SAME_NAME_SECONDARY_PX,
+  cssLabelSize,
+  groundToScreen,
+  streetLabelPoints,
+  type StreetBlock,
+  type StreetRoad,
+  type StreetView,
+} from './streetLabels.ts';
 
 const LAT = 40.1672;
 const LNG = -105.1015;
@@ -105,15 +115,16 @@ test('a long minor road keeps one label, and the horizon stays clear of minor na
   assert.equal(labels.filter((label) => label.text.startsWith('Court')).length, 0);
 });
 
-test('an arterial can keep a label farther out than a minor road', () => {
+test('an arterial inside the near view stays, and the far third drops even a primary', () => {
   const labels = streetLabelPoints([
-    { name: 'East 17th Avenue', kind: 'primary', line: [at(-200, 900), at(400, 900)] },
+    { name: 'East 17th Avenue', kind: 'primary', line: [at(-200, 280), at(400, 280)] },
     { name: 'Pace Street', kind: 'residential', line: [at(-40, 900), at(80, 900)] },
+    { name: 'Hover Street', kind: 'primary', line: [at(-80, 1600), at(80, 1600)] },
   ], [], pitched);
-  const avenue = labels.filter((label) => label.text === 'East 17th Avenue');
-  assert.ok(avenue.length >= 1 && avenue.length <= 2);
+  assert.equal(labels.filter((label) => label.text === 'East 17th Avenue').length, 1);
   assert.equal(labels.filter((label) => label.text === 'Pace Street').length, 0);
-  assert.ok(labels.every((label) => label.sizePx <= 13));
+  assert.equal(labels.filter((label) => label.text === 'Hover Street').length, 0);
+  assert.ok(labels.every((label) => label.sizePx >= 12 && label.sizePx <= 13));
 });
 
 test('a buffer-sized iPhone canvas is measured in CSS pixels', () => {
@@ -147,8 +158,8 @@ test('parallel downtown names do not share a row on a phone', () => {
   const boxAt = (text: string, lng: number, lat: number) => {
     const screen = groundToScreen(lng, lat, phone);
     assert.ok(screen);
-    const width = Math.max(36, text.length * 13 * 0.62) + 22;
-    const height = 13 + 20;
+    const width = Math.max(48, text.length * 13 * 0.62) + 56;
+    const height = 13 + 36;
     return {
       x: screen.x,
       y: screen.y,
@@ -193,7 +204,7 @@ test('Terry Substation chip wins and 1st Avenue yields', () => {
     { name: 'Main Street', kind: 'primary', line: [at(-400, 500), at(400, 500)] },
   ], [], pitched, blocked, (_lng, lat) => {
     const north = (lat - LAT) * 110540;
-    return north > 200 ? { x: 80, y: 80 } : { x: chip.x, y: chip.y };
+    return north > 200 ? { x: 200, y: 420 } : { x: chip.x, y: chip.y };
   });
   assert.equal(labels.some((label) => label.text === '1st Avenue'), false);
   assert.equal(labels.some((label) => label.text === 'Main Street'), true);
@@ -207,6 +218,50 @@ test('names that share one screen point cannot stack into Whitehall Drive Street
     { name: 'Clarendon Drive', kind: 'residential', line: [at(0, 96), at(90, 96)] },
   ], [], pitched, [], () => ({ x: 220, y: 280 }));
   assert.equal(labels.length, 1);
+});
+
+test('one arterial name across the view, even when the copies are far apart on screen', () => {
+  assert.equal(SAME_NAME_SECONDARY_PX, 250);
+  assert.equal(SAME_NAME_ARTERIAL_PX, 400);
+  assert.ok(FAR_SCREEN_FRACTION >= 0.3 && FAR_SCREEN_FRACTION <= 0.4);
+  const labels = streetLabelPoints([
+    { name: 'East Ken Pratt Boulevard', kind: 'primary', line: [at(-80, 40), at(80, 40)] },
+    { name: 'East Ken Pratt Boulevard', kind: 'primary', line: [at(420, 40), at(580, 40)] },
+    { name: 'East 3rd Avenue', kind: 'secondary', line: [at(-40, 90), at(40, 90)] },
+    { name: 'East 3rd Avenue', kind: 'secondary', line: [at(300, 90), at(420, 90)] },
+  ], [], pitched, [], (lng) => {
+    const east = (lng - LNG) * 111320 * Math.cos((LAT * Math.PI) / 180);
+    return { x: 200 + east, y: 500 };
+  });
+  assert.equal(labels.filter((label) => label.text === 'East Ken Pratt Boulevard').length, 1);
+  assert.equal(labels.filter((label) => label.text === 'East 3rd Avenue').length, 1);
+});
+
+test('a pitched phone drops street names in the far third and lets the major road win', () => {
+  const phone: StreetView = {
+    centerLng: LNG,
+    centerLat: LAT,
+    zoom: 13.4,
+    pitch: 70,
+    bearing: 270,
+    width: 390,
+    height: 844,
+  };
+  const labels = streetLabelPoints([
+    { name: 'Alley', kind: 'service', line: [at(-20, 10), at(20, 10)] },
+    { name: 'Ken Pratt Boulevard', kind: 'primary', line: [at(-20, 12), at(20, 12)] },
+    { name: '1st Avenue', kind: 'primary', line: [at(-40, 30), at(40, 30)] },
+    { name: 'Main Street', kind: 'primary', line: [at(-30, 16), at(30, 16)] },
+  ], [], phone, [], (_lng, lat) => {
+    const north = (lat - LAT) * 110540;
+    if (north > 24) return { x: 180, y: 40 };
+    if (north > 14) return { x: 180, y: 560 };
+    return { x: 180, y: 560 };
+  });
+  assert.equal(labels.some((label) => label.text === '1st Avenue'), false);
+  assert.equal(labels.filter((label) => label.text === 'Ken Pratt Boulevard').length, 1);
+  assert.equal(labels.some((label) => label.text === 'Alley'), false);
+  assert.equal(labels.some((label) => label.text === 'Main Street'), false);
 });
 
 test('a road buried in a footprint gets no label', () => {

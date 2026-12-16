@@ -615,7 +615,8 @@ function publishMasses(map: MapLibreMap, night: number): void {
   const surface = local ? longmontPavementLayers(map, night, zoom) : null;
   if (surface?.pending) waitingForDem = true;
   else if (local) waitingForDem = false;
-  if (local) suppressStock(map, zoom, Boolean(surface?.pending));
+  const pavementOn = (surface?.layers.length ?? 0) > 0;
+  if (local) suppressStock(map, zoom, Boolean(surface?.pending) && !pavementOn);
   const surfaceLayers = surface?.layers ?? [];
   const roads = !local && zoom >= STREET_MIN_ZOOM ? buildRoads(map, night, ex, center.lng, center.lat) : emptyRoads();
   if (!local && zoom < STREET_MIN_ZOOM) {

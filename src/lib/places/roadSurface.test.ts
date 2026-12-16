@@ -21,6 +21,21 @@ test('Longmont pavement is cool gray, not a voltage color', () => {
   for (const color of [PAVEMENT_DAY, PAVEMENT_NIGHT, CURB_DAY, WALK_DAY, LOT_DAY]) {
     assert.equal(looksLikeVoltage(color), false);
   }
+  for (const color of [PAVEMENT_DAY, PAVEMENT_NIGHT, CURB_DAY]) {
+    assert.ok(color[2] + 8 >= color[0], 'road gray stays cool');
+  }
+  const lum = (color: [number, number, number, number]) => 0.3 * color[0] + 0.59 * color[1] + 0.11 * color[2];
+  const paleGround = 0.3 * 168 + 0.59 * 164 + 0.11 * 150;
+  assert.ok(lum(PAVEMENT_DAY) < paleGround - 40, 'the fill separates from pale ground');
+  assert.ok(lum(CURB_DAY) < lum(PAVEMENT_DAY) - 12, 'one casing, darker than the fill');
+});
+
+test('the pavement casing is the polygon stroke, not a second offset path', () => {
+  const source = readFileSync(new URL('./roadSurface.ts', import.meta.url), 'utf8');
+  assert.equal(source.includes("id: 'tpl-lm-curb'"), false);
+  assert.equal(source.includes("id: 'tpl-lm-pavement'"), true);
+  assert.match(source, /lineWidthUnits:\s*'pixels'/);
+  assert.match(source, /getLineColor:\s*casing/);
 });
 
 test('the baked Longmont pavement pack decodes inside the widened bbox', () => {
