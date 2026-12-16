@@ -6,6 +6,8 @@ import { forgetSavedRelief } from './relief';
 import { ensureTerrainSource, TERRAIN_SOURCE_ID } from './dem';
 import { clearCityScene, setCityBuildings, syncCityScene } from './cityScene';
 import { setHillshadeSun, syncHillshade } from './hillshade';
+import { clearRangeRelief, syncRangeRelief } from './rangeRelief';
+import { clearPeakLayer } from './horizon';
 import { attachSceneLighting } from './lighting';
 import { clearNightLayers } from './night';
 
@@ -315,6 +317,7 @@ export function applyCamera3d(map: Map, on: boolean, animate: boolean): () => vo
       console.warn('[3d] terrain unavailable', err);
     }
     try { syncHillshade(map, true, true); } catch { /* hillshade is optional */ }
+    try { syncRangeRelief(map); } catch { /* hypsometry is optional */ }
     try { syncBuildings(map, true); } catch { /* buildings are optional */ }
     try { syncDrapedSheets(map, true); } catch { /* fills are optional */ }
     let detachLight = () => {};
@@ -324,6 +327,7 @@ export function applyCamera3d(map: Map, on: boolean, animate: boolean): () => vo
       ensureTerrainSource(map);
       try { syncMeshExaggeration(map, true); } catch { /* style still settling */ }
       try { syncHillshade(map, true, true); } catch { /* hillshade is optional */ }
+      try { syncRangeRelief(map); } catch { /* hypsometry is optional */ }
       try { syncBuildings(map, true); } catch { /* buildings are optional */ }
       try { syncDrapedSheets(map, true); } catch { /* fills are optional */ }
       try { detachLight(); } catch { /* replace the camera listener */ }
@@ -348,6 +352,8 @@ export function applyCamera3d(map: Map, on: boolean, animate: boolean): () => vo
   try { syncDrapedSheets(map, false); } catch { /* already flat */ }
 
   try { syncBuildings(map, false); } catch { /* already flat */ }
+  try { clearRangeRelief(map); } catch { /* already flat */ }
+  try { clearPeakLayer(map); } catch { /* already flat */ }
   try { clearCityScene(map); } catch { /* already flat */ }
   try { clearNightLayers(map); } catch { /* already flat */ }
   try { setHillshadeSun(map, 315, 40, 0); } catch { /* hillshade is optional */ }

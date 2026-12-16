@@ -83,9 +83,9 @@ export function dedupeLabels<T extends { lng: number; lat: number; text: string 
 }
 
 /** Individual "unmapped structures" notes stay off below this zoom. */
-export const UNMAPPED_MIN_ZOOM = 15;
-/** Hard cap so a city view never fills with the same chip. */
-export const UNMAPPED_ON_SCREEN = 4;
+export const UNMAPPED_MIN_ZOOM = 16;
+/** One subtle chip. The line itself stays; the words do not tile the view. */
+export const UNMAPPED_ON_SCREEN = 1;
 const UNMAPPED_TEXT = 'unmapped structures';
 
 /**

@@ -31,9 +31,11 @@ export const GRID3D_PICK_LAYER_IDS = Object.values(GRID3D_LAYER_IDS).filter((id)
 export const SOLAR_SOURCE_ID = 'tpl-grid3d-solar';
 export const SOLAR_FILL_ID = 'tpl-grid3d-solar-fill';
 export const SOLAR_LINE_ID = 'tpl-grid3d-solar-line';
+export const SOLAR_LABEL_SOURCE_ID = 'tpl-grid3d-solar-labels';
+export const SOLAR_LABEL_ID = 'tpl-grid3d-solar-label';
 export const PLANT_FOOT_SOURCE_ID = 'tpl-grid3d-plant-foot';
 export const PLANT_EXTRUDE_ID = 'tpl-grid3d-plant-extrude';
 export const PLANT_FOOT_LINE_ID = 'tpl-grid3d-plant-line';
 export const SOLAR_PATTERN_ID = 'tpl-solar-panels';
 
-export const GRID3D_MAP_LAYER_IDS = [SOLAR_FILL_ID, SOLAR_LINE_ID, PLANT_EXTRUDE_ID, PLANT_FOOT_LINE_ID];
+export const GRID3D_MAP_LAYER_IDS = [SOLAR_FILL_ID, SOLAR_LINE_ID, SOLAR_LABEL_ID, PLANT_EXTRUDE_ID, PLANT_FOOT_LINE_ID];

@@ -236,6 +236,17 @@ export function restyleBasemap(map: any) {
   }
   ensureHighwayShields(map);
   liftRoadNames(map);
+  keepLabelsInFrame(map);
+}
+
+/** Drop glyphs that would paint past the screen edge, and keep type a constant pixel size when pitched. */
+export function keepLabelsInFrame(map: any): void {
+  const layers = map.getStyle?.()?.layers ?? [];
+  for (const layer of layers) {
+    if (layer.type !== 'symbol') continue;
+    try { map.setLayoutProperty(layer.id, 'symbol-avoid-edges', true); } catch { /* not a text symbol */ }
+    try { map.setLayoutProperty(layer.id, 'text-pitch-alignment', 'viewport'); } catch { /* line placement differs */ }
+  }
 }
 
 const SHIELD_REFS = ['I 25', 'I-25', 'US 287', 'US-287', 'US 36', 'US-36', 'SH 119', 'CO 119', 'I 70', 'I-70'];

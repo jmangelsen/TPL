@@ -32,7 +32,10 @@ import {
 import { chooseNear, uniqueBuildings } from './buildingDraw';
 import { BUILDING_TILE_ZOOM, cachedFootprints, ensureBuildingTiles, hasBuildingTile } from './buildingTiles';
 import { simplifyFootprint } from './footprint';
-import { cssLabelSize, streetLabelPoints } from './streetLabels';
+import { cssLabelSize, groundToScreen, streetLabelPoints, type StreetView } from './streetLabels';
+import { buildSkyline, clearPeakLayer, currentHorizon, horizonRevision, requestHorizon, syncPeakLayer } from './horizon';
+import { syncRangeRelief } from './rangeRelief';
+import { fullyInside, labelBox, reservedLabels, symbolAnchor, symbolText, type ScreenBox } from '../map/labelCollision';
 import { sampleSeatingTerrain } from './drawnElevation';
 import { reloadGradedTerrain, setTerrainCorridorGroup, type TerrainCorridor } from './gradeDem';
 import { reseatLamps } from './nightPointLayer';
@@ -534,6 +537,66 @@ function heightOf(props: Record<string, unknown> | null | undefined): { lift: nu
   return { lift, height: Math.max(2.4, Math.min(120, crown - lift)) };
 }
 
+function skylineDeck(map: MapLibreMap, night: number) {
+  const center = map.getCenter();
+  const canvas = map.getCanvas();
+  const size = cssLabelSize(canvas?.clientWidth || 0, canvas?.clientHeight || 0, canvas?.width || 0, canvas?.height || 0);
+  const minDistance = visibleMassRadiusM(map.getZoom(), map.getPitch(), center.lat, size.width, size.height);
+  const terrain = (lng: number, lat: number) => sampleSeatingTerrain(map, lng, lat);
+  const rows = buildSkyline(
+    horizonBuildings(),
+    center.lng,
+    center.lat,
+    Math.max(3500, minDistance),
+    night,
+    terrain,
+  );
+  if (!rows.length) return [];
+  return [new PolygonLayer({
+    id: 'tpl-skyline',
+    data: rows,
+    extruded: true,
+    filled: true,
+    stroked: false,
+    wireframe: false,
+    pickable: false,
+    getPolygon: (row: { ring: [number, number, number][] }) => row.ring,
+    getElevation: (row: { heightM: number }) => row.heightM,
+    getFillColor: (row: { color: [number, number, number, number] }) => row.color,
+    parameters: { depthCompare: 'less-equal', depthWriteEnabled: true },
+  })];
+}
+
+function horizonBuildings() {
+  return currentHorizon()?.buildings ?? [];
+}
+
+function renderedSymbolBoxes(map: MapLibreMap, view: StreetView): ScreenBox[] {
+  const query = (map as MapLibreMap & {
+    queryRenderedFeatures?: (geometry?: undefined, options?: { layers?: string[] }) => { properties?: Record<string, unknown>; geometry?: { type?: string; coordinates?: unknown } }[];
+  }).queryRenderedFeatures;
+  if (!query) return [];
+  try {
+    const layers = (map.getStyle()?.layers ?? []).filter((layer) => layer.type === 'symbol').map((layer) => layer.id);
+    if (!layers.length) return [];
+    const features = query(undefined, { layers }).slice(0, 400);
+    const boxes: ScreenBox[] = [];
+    for (const feature of features) {
+      const text = symbolText(feature.properties);
+      const anchor = symbolAnchor(feature.geometry);
+      if (!text || !anchor) continue;
+      const screen = groundToScreen(anchor[0], anchor[1], view);
+      if (!screen) continue;
+      const box = labelBox(screen.x, screen.y, text, 12);
+      if (!fullyInside(box, view.width, view.height, 0)) continue;
+      boxes.push(box);
+    }
+    return boxes;
+  } catch {
+    return [];
+  }
+}
+
 function publishMasses(map: MapLibreMap, night: number): void {
   if (!sceneOn) {
     if (massStamp !== 'off') setCityDeckLayers([]);
@@ -543,7 +606,7 @@ function publishMasses(map: MapLibreMap, night: number): void {
   const center = map.getCenter();
   const zoom = map.getZoom();
   const ex = meshExaggeration(map);
-  const viewKey = `${center.lng.toFixed(3)}|${center.lat.toFixed(3)}|${zoom.toFixed(1)}|${night.toFixed(2)}|${ex.toFixed(2)}|${buildingsOn ? 1 : 0}`;
+  const viewKey = `${center.lng.toFixed(3)}|${center.lat.toFixed(3)}|${zoom.toFixed(1)}|${night.toFixed(2)}|${ex.toFixed(2)}|${buildingsOn ? 1 : 0}|${horizonRevision()}`;
   if (viewKey === massStamp) return;
   massStamp = viewKey;
   const cityStarted = performance.now();
@@ -568,7 +631,7 @@ function publishMasses(map: MapLibreMap, night: number): void {
   if (!showMasses) {
     stockRoadNames(map, true);
     hideFlatFootprints(map, false);
-    const layers = [...surfaceLayers, ...roadLayers(roads, center.lat)];
+    const layers = [...surfaceLayers, ...roadLayers(roads, center.lat), ...skylineDeck(map, night)];
     if (!layers.length && emptyTries < 8) {
       emptyTries += 1;
       massStamp = '';
@@ -718,11 +781,7 @@ function publishMasses(map: MapLibreMap, night: number): void {
     }
     edges.push(roofRing);
   }
-  const streetLabels: StreetGlyph[] = [];
-  for (const row of streetLabelPoints(namedRoads(map), candidates.map((item) => {
-    const sized = heightOf(item.props);
-    return { ring: item.ring, heightM: sized.lift + sized.height };
-  }), {
+  const streetView: StreetView = {
     centerLng: center.lng,
     centerLat: center.lat,
     zoom,
@@ -730,7 +789,12 @@ function publishMasses(map: MapLibreMap, night: number): void {
     bearing: map.getBearing(),
     width: labelSize.width,
     height: labelSize.height,
-  })) {
+  };
+  const streetLabels: StreetGlyph[] = [];
+  for (const row of streetLabelPoints(namedRoads(map), candidates.map((item) => {
+    const sized = heightOf(item.props);
+    return { ring: item.ring, heightM: sized.lift + sized.height };
+  }), streetView, [...reservedLabels(), ...renderedSymbolBoxes(map, streetView)])) {
     const z = seatOnTerrain(row.lng, row.lat, terrain);
     if (z == null) continue;
     streetLabels.push({
@@ -755,6 +819,7 @@ function publishMasses(map: MapLibreMap, night: number): void {
     setCityDeckLayers([
       ...surfaceLayers,
       ...roadLayers(roads, center.lat),
+      ...skylineDeck(map, night),
       new TextLayer<StreetGlyph>({
         id: 'tpl-street-names',
         data: streetLabels,
@@ -934,7 +999,11 @@ function refresh(map: MapLibreMap): void {
     suppressStock(map, map.getZoom());
     if (buildingsOn && map.getZoom() >= MASS_MIN_ZOOM && !BUILDING_FACADE_TEXTURE) stockRoadNames(map, false);
     legibleRoadNames(map);
+    const center = map.getCenter();
+    requestHorizon(center.lng, center.lat, () => schedule(map, 80));
+    try { syncRangeRelief(map); } catch { /* DEM source still settling */ }
     syncPlaceLayers(map, nightT > 0.35);
+    try { syncPeakLayer(map); } catch { /* peak labels follow the next settle */ }
     publishMasses(map, nightT);
   } catch (err) {
     massStamp = '';
@@ -1039,6 +1108,7 @@ export function clearCityScene(map: MapLibreMap): void {
   emptyTries = 0;
   seatStamp = '';
   setCityDeckLayers([]);
+  try { clearPeakLayer(map); } catch { /* style already gone */ }
   setRoadEdgeSeats([]);
   try { reseatLamps(map); } catch { /* lamps follow the next night pass */ }
   try { restoreStock(map); } catch { /* style already gone */ }

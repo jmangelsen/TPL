@@ -4,6 +4,7 @@
  * so a pitched view cannot stack or balloon them.
  */
 
+import { fullyInside, type ScreenBox } from '../map/labelCollision';
 import { pointInRing, type LngLat } from '../seating';
 
 export interface StreetRoad {
@@ -232,6 +233,7 @@ export function streetLabelPoints(
   roads: readonly StreetRoad[],
   blocks: readonly StreetBlock[],
   view?: StreetView,
+  blocked: readonly ScreenBox[] = [],
 ): StreetLabel[] {
   const camera = view ?? defaultView(roads);
   const grid = indexBlocks(blocks);
@@ -252,7 +254,6 @@ export function streetLabelPoints(
       if (around.some((block) => pointInRing(point[0], point[1], block.ring))) continue;
       const screen = groundToScreen(point[0], point[1], camera);
       if (!screen || screen.persp < (major ? 0.2 : 0.38)) continue;
-      if (screen.x < -20 || screen.y < -20 || screen.x > camera.width + 20 || screen.y > camera.height + 20) continue;
       let lift = OPEN_LIFT_M;
       for (const block of around) {
         if (!beside(point, block)) continue;
@@ -280,6 +281,8 @@ export function streetLabelPoints(
   for (const row of candidates) {
     if (!row.major && named.has(row.text.toLowerCase())) continue;
     const box = boxOf(row);
+    if (!fullyInside(box, camera.width, camera.height, 4)) continue;
+    if (blocked.some((other) => overlaps(box, other))) continue;
     const crowded = placed.some((other) => {
       const dx = other.screen.x - row.screen.x;
       const dy = other.screen.y - row.screen.y;

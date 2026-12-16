@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from 'react';
 import type { GeoJSONSource, Map } from 'maplibre-gl';
 import type { FeatureCollection } from 'geojson';
-import { Layers, Mountain, PanelRightClose, PanelRightOpen, Ruler, Sun } from 'lucide-react';
+import { Layers, Mountain, PanelRightClose, PanelRightOpen, Ruler, Sun, Type } from 'lucide-react';
 import { syncImagery, type BasemapMode } from '../basemap/imagery';
 import { analyzeTerrain } from '../../../lib/terrain/analysisClient';
 import { TERRAIN_SOURCE_ID, ensureTerrainSource } from '../../../lib/terrain/dem';
@@ -576,11 +576,13 @@ export default function TerrainStudio({
         ))}
         <button
           type="button"
+          className="tpl-dock-density"
           title={compact ? 'Roomy' : 'Compact'}
           aria-pressed={compact}
           onClick={() => { const next = !compact; setCompact(next); remember('tpl.dock.compact', next); }}
         >
-          <span className="tpl-dock-compact">Aa</span>
+          <Type size={15} strokeWidth={1.75} />
+          <span>Text</span>
         </button>
         <button
           type="button"

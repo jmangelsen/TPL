@@ -29,7 +29,9 @@ import {
   structureHeight,
 } from '../grid3d/towerHeight';
 import { parseVoltageKv, voltageAllowed, voltageBandId } from '../grid3d/voltage';
+import { keepVisibleLabels, labelBox, setPlaceLabelBoxes } from '../map/labelCollision';
 import { PLACE_NOTE_HALO_PX, PLACE_NOTE_LIFT_M, PLACE_NOTE_MAX_WIDTH_EM, PLACE_NOTE_OFFSET, PLANNING_NOTE, primaryName, selectPlaceLabels, showsPlanningTag, UNMAPPED_MIN_ZOOM } from '../map/labels';
+import { cssLabelSize, groundToScreen, type StreetView } from '../terrain/streetLabels';
 import { sampleSeatingTerrain } from '../terrain/drawnElevation';
 import { WATER_EDGE, WATER_FILL, WATER_SHEEN, WATERWAY_COLOR, waterwayWidthPx } from '../terrain/cityStyle';
 import { cleanLineElevations, shorelineElevation, waterParts } from '../terrain/surfaceHeights';
@@ -264,6 +266,40 @@ const NOTE = PLANNING_NOTE;
 
 type NoteRow = { lng: number; lat: number; text: string; kind: 'unmapped' | 'named'; sort: number };
 
+function screenPlaceLabels(map: {
+  getCenter?: () => { lng: number; lat: number };
+  getZoom?: () => number;
+  getPitch?: () => number;
+  getBearing?: () => number;
+  getCanvas?: () => { clientWidth: number; clientHeight: number; width: number; height: number };
+}, rows: NoteRow[]): NoteRow[] {
+  const canvas = map.getCanvas?.();
+  if (!canvas || !map.getCenter || !map.getPitch || !map.getBearing || !map.getZoom) {
+    setPlaceLabelBoxes([]);
+    return rows;
+  }
+  const size = cssLabelSize(canvas.clientWidth || 0, canvas.clientHeight || 0, canvas.width || 0, canvas.height || 0);
+  const center = map.getCenter();
+  const view: StreetView = {
+    centerLng: center.lng,
+    centerLat: center.lat,
+    zoom: map.getZoom(),
+    pitch: map.getPitch(),
+    bearing: map.getBearing(),
+    width: size.width,
+    height: size.height,
+  };
+  const projected = [];
+  for (const row of rows) {
+    const screen = groundToScreen(row.lng, row.lat, view);
+    if (!screen) continue;
+    projected.push({ ...row, x: screen.x, y: screen.y, sizePx: row.kind === 'unmapped' ? 9 : 12 });
+  }
+  const kept = keepVisibleLabels(projected, view.width, view.height, [], 8);
+  setPlaceLabelBoxes(kept.map((row) => labelBox(row.x, row.y, row.text, row.sizePx)));
+  return kept;
+}
+
 function syncPlaceNoteLayer(map: object, rows: NoteRow[]): void {
   const live = map as {
     getStyle?: () => { layers?: { type?: string; layout?: { 'text-font'?: string[] } }[] };
@@ -288,7 +324,7 @@ function syncPlaceNoteLayer(map: object, rows: NoteRow[]): void {
     type: 'FeatureCollection',
     features: rows.map((row) => ({
       type: 'Feature',
-      properties: { text: row.text, sort: row.sort },
+      properties: { text: row.text, sort: row.sort, kind: row.kind },
       geometry: { type: 'Point', coordinates: [row.lng, row.lat] },
     })),
   };
@@ -299,12 +335,13 @@ function syncPlaceNoteLayer(map: object, rows: NoteRow[]): void {
     const layout: Record<string, unknown> = {
       'text-field': ['get', 'text'],
       'text-font': font,
-      'text-size': 12,
-      'text-padding': 8,
+      'text-size': ['match', ['get', 'kind'], 'unmapped', 9, 12],
+      'text-padding': 14,
       'text-max-width': PLACE_NOTE_MAX_WIDTH_EM,
-      'text-optional': false,
-      'text-allow-overlap': true,
-      'text-ignore-placement': true,
+      'text-optional': true,
+      'text-allow-overlap': false,
+      'text-ignore-placement': false,
+      'symbol-avoid-edges': true,
       'text-keep-upright': true,
       'text-pitch-alignment': 'viewport',
       'text-anchor': 'top',
@@ -313,9 +350,10 @@ function syncPlaceNoteLayer(map: object, rows: NoteRow[]): void {
       'symbol-height-anchor': 'ground',
     };
     const paint: Record<string, unknown> = {
-      'text-color': '#d7dee6',
+      'text-color': ['match', ['get', 'kind'], 'unmapped', '#8b97a6', '#d7dee6'],
       'text-halo-color': '#0b1016',
-      'text-halo-width': PLACE_NOTE_HALO_PX,
+      'text-halo-width': ['match', ['get', 'kind'], 'unmapped', 1.1, PLACE_NOTE_HALO_PX],
+      'text-opacity': ['match', ['get', 'kind'], 'unmapped', 0.62, 1],
     };
     if (live.getLayer && !live.getLayer('tpl-place-notes')) {
       live.addLayer?.({
@@ -598,8 +636,8 @@ export function syncPlaceLayers(map: { getBounds: () => { getWest: () => number;
     }));
     const labelRows = [...subLabels, ...utilLabels, ...planning, ...unmappedNotes]
       .filter((row) => row.text.length > 0)
-      .sort((a, b) => haversineM([a.lng, a.lat], [center.lng, center.lat]) - haversineM([b.lng, b.lat], [center.lng, center.lat]));
-    syncPlaceNoteLayer(map, selectPlaceLabels(labelRows, zoom));
+      .sort((a, b) => b.sort - a.sort || haversineM([a.lng, a.lat], [center.lng, center.lat]) - haversineM([b.lng, b.lat], [center.lng, center.lat]));
+    syncPlaceNoteLayer(map, screenPlaceLabels(map, selectPlaceLabels(labelRows, zoom)));
     const nearLamps = lamps.filter((lamp) => lamp.near);
     const layers: Layer[] = [
       new PolygonLayer<SeatedWater>({
