@@ -29,6 +29,14 @@ test('a label that would render past the screen edge is dropped', () => {
   assert.deepEqual(kept.map((row) => row.text), ['Main Street']);
 });
 
+test('Terry Substation stays and a street on the same spot yields', () => {
+  const kept = keepVisibleLabels([
+    { text: 'Terry Substation', x: 80, y: 360, sizePx: 12 },
+    { text: 'Pace Street', x: 96, y: 368, sizePx: 13 },
+  ], 1100, 800);
+  assert.deepEqual(kept.map((row) => row.text), ['Terry Substation']);
+});
+
 test('a blocked street box rejects the next label', () => {
   const solar = labelBox(200, 240, "Jack's Solar Garden 1 MW", 12);
   const kept = keepVisibleLabels([

@@ -173,6 +173,25 @@ test('parallel downtown names do not share a row on a phone', () => {
   assert.ok(Math.max(...placedYs) - Math.min(...placedYs) > 40, 'collision moved names out of the one row');
 });
 
+test('Pace Street is one label even when the way is tagged secondary', () => {
+  const labels = streetLabelPoints([
+    { name: 'Pace Street', kind: 'secondary', line: [at(-300, 20), at(300, 20)] },
+    { name: 'Pace Street', kind: 'secondary', line: [at(-280, 70), at(280, 70)] },
+    { name: 'East 17th Avenue', kind: 'primary', line: [at(-300, 400), at(300, 400)] },
+  ], [], pitched);
+  assert.equal(labels.filter((label) => label.text === 'Pace Street').length, 1);
+});
+
+test('names that share one screen point cannot stack into Whitehall Drive Street', () => {
+  const labels = streetLabelPoints([
+    { name: 'Whitehall Drive', kind: 'residential', line: [at(0, 12), at(90, 12)] },
+    { name: 'Pace Street', kind: 'secondary', line: [at(0, 40), at(90, 40)] },
+    { name: 'Signature Court', kind: 'residential', line: [at(0, 68), at(90, 68)] },
+    { name: 'Clarendon Drive', kind: 'residential', line: [at(0, 96), at(90, 96)] },
+  ], [], pitched, [], () => ({ x: 220, y: 280 }));
+  assert.equal(labels.length, 1);
+});
+
 test('a road buried in a footprint gets no label', () => {
   const labels = streetLabelPoints([{
     name: 'Main Street',

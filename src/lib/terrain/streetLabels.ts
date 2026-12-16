@@ -44,13 +44,34 @@ const CLEAR_M = 2;
 const LIFT_CAP_M = 28;
 const CELL = 0.0012;
 const LABEL_PX = 13;
-const SAME_NAME_PX = 340;
+const SAME_NAME_PX = 250;
 const CHAR_PX = 0.62;
 const MINOR_RANGE_M = 620;
 const MAJOR_RANGE_M = 2600;
 const FOV = 0.6435011087932844;
 
-const MAJOR = new Set(['motorway', 'trunk', 'primary', 'secondary']);
+/** Secondary is a neighborhood road here (Pace Street). It does not repeat. */
+const MAJOR = new Set(['motorway', 'trunk', 'primary']);
+
+export type ScreenProjector = (lng: number, lat: number) => { x: number; y: number } | null;
+
+/** The map's own projection when it has one, so a pitched terrain view matches the glyphs. */
+export function projectLabel(
+  map: { project?: (lngLat: [number, number]) => { x: number; y: number } },
+  lng: number,
+  lat: number,
+  view: StreetView,
+): ScreenPoint | null {
+  if (map.project) {
+    try {
+      const point = map.project([lng, lat]);
+      if (point && Number.isFinite(point.x) && Number.isFinite(point.y)) {
+        return { x: point.x, y: point.y, persp: 1 };
+      }
+    } catch { /* use the flat camera */ }
+  }
+  return groundToScreen(lng, lat, view);
+}
 
 function meters(aLng: number, aLat: number, bLng: number, bLat: number): number {
   const lat = ((aLat + bLat) / 2 * Math.PI) / 180;
@@ -234,6 +255,7 @@ export function streetLabelPoints(
   blocks: readonly StreetBlock[],
   view?: StreetView,
   blocked: readonly ScreenBox[] = [],
+  project?: ScreenProjector,
 ): StreetLabel[] {
   const camera = view ?? defaultView(roads);
   const grid = indexBlocks(blocks);
@@ -252,7 +274,15 @@ export function streetLabelPoints(
       if (dist > limit) continue;
       const around = nearby(grid, point[0], point[1]);
       if (around.some((block) => pointInRing(point[0], point[1], block.ring))) continue;
-      const screen = groundToScreen(point[0], point[1], camera);
+      let screen: ScreenPoint | null = null;
+      if (project) {
+        const projected = project(point[0], point[1]);
+        if (projected && Number.isFinite(projected.x) && Number.isFinite(projected.y)) {
+          screen = { x: projected.x, y: projected.y, persp: 1 };
+        }
+      } else {
+        screen = groundToScreen(point[0], point[1], camera);
+      }
       if (!screen || screen.persp < (major ? 0.2 : 0.38)) continue;
       let lift = OPEN_LIFT_M;
       for (const block of around) {

@@ -32,7 +32,7 @@ import {
 import { chooseNear, uniqueBuildings } from './buildingDraw';
 import { BUILDING_TILE_ZOOM, cachedFootprints, ensureBuildingTiles, hasBuildingTile } from './buildingTiles';
 import { simplifyFootprint } from './footprint';
-import { cssLabelSize, groundToScreen, streetLabelPoints, type StreetView } from './streetLabels';
+import { cssLabelSize, projectLabel, streetLabelPoints, type StreetView } from './streetLabels';
 import { buildSkyline, clearPeakLayer, currentHorizon, horizonRevision, requestHorizon, syncPeakLayer } from './horizon';
 import { syncRangeRelief } from './rangeRelief';
 import { fullyInside, labelBox, reservedLabels, symbolAnchor, symbolText, type ScreenBox } from '../map/labelCollision';
@@ -585,7 +585,7 @@ function renderedSymbolBoxes(map: MapLibreMap, view: StreetView): ScreenBox[] {
       const text = symbolText(feature.properties);
       const anchor = symbolAnchor(feature.geometry);
       if (!text || !anchor) continue;
-      const screen = groundToScreen(anchor[0], anchor[1], view);
+      const screen = projectLabel(map, anchor[0], anchor[1], view);
       if (!screen) continue;
       const box = labelBox(screen.x, screen.y, text, 12);
       if (!fullyInside(box, view.width, view.height, 0)) continue;
@@ -794,7 +794,10 @@ function publishMasses(map: MapLibreMap, night: number): void {
   for (const row of streetLabelPoints(namedRoads(map), candidates.map((item) => {
     const sized = heightOf(item.props);
     return { ring: item.ring, heightM: sized.lift + sized.height };
-  }), streetView, [...reservedLabels(), ...renderedSymbolBoxes(map, streetView)])) {
+  }), streetView, [...reservedLabels(), ...renderedSymbolBoxes(map, streetView)], (lng, lat) => {
+    const screen = projectLabel(map, lng, lat, streetView);
+    return screen ? { x: screen.x, y: screen.y } : null;
+  })) {
     const z = seatOnTerrain(row.lng, row.lat, terrain);
     if (z == null) continue;
     streetLabels.push({
