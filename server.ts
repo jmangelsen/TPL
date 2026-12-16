@@ -153,6 +153,23 @@ export function createApiApp() {
 
   // API Routes
   app.use("/api/geocode", geocodeRouter());
+  app.get("/api/horizon", async (req, res) => {
+    const lng = Number(req.query.lng);
+    const lat = Number(req.query.lat);
+    if (!Number.isFinite(lng) || !Number.isFinite(lat)) {
+      res.status(400).json({ error: "lng and lat are required" });
+      return;
+    }
+    try {
+      const { fetchHorizon } = await import("./src/lib/terrain/horizon.ts");
+      const pack = await fetchHorizon(lng, lat);
+      res.setHeader("Cache-Control", "public, max-age=1800");
+      res.json(pack);
+    } catch (error) {
+      console.error("horizon lookup failed", error);
+      res.status(502).json({ error: "horizon lookup failed" });
+    }
+  });
   // Future test-fit handlers live on this router. The Admin SDK check runs first.
   app.use("/api/testfit", testFitRouter(firebaseConfig.firestoreDatabaseId));
 

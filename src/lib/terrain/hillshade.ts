@@ -5,6 +5,8 @@ import { clampTerrainExaggeration } from './analysis';
 import { ensureTerrainSource, TERRAIN_SOURCE_ID } from './dem';
 
 export const HILLSHADE_LAYER_ID = 'tpl-hillshade';
+/** Shading only. The mesh exaggeration stays on the relief slider. */
+const RIDGE_SHADE = 0.55;
 const STORAGE_KEY = 'tpl.map.hillshade';
 
 /** Bottom-most overlay first, so hillshade is inserted underneath the grid. */
@@ -70,7 +72,7 @@ export function syncHillshade(map: Map, on: boolean, relief = false): void {
   if (!on && !map.getSource(TERRAIN_SOURCE_ID)) return;
   ensureTerrainSource(map);
   const before = beforeId(map);
-  const exaggeration = clampTerrainExaggeration(relief ? 0.18 : 0.28);
+  const exaggeration = clampTerrainExaggeration(relief ? RIDGE_SHADE : 0.42);
   if (!map.getLayer(HILLSHADE_LAYER_ID)) {
     map.addLayer(
       {
@@ -83,9 +85,9 @@ export function syncHillshade(map: Map, on: boolean, relief = false): void {
           'hillshade-exaggeration': exaggeration,
           'hillshade-illumination-direction': 315,
           'hillshade-illumination-altitude': 50,
-          'hillshade-shadow-color': '#3d4652',
-          'hillshade-highlight-color': '#c9c2b6',
-          'hillshade-accent-color': '#8d8680',
+          'hillshade-shadow-color': '#2a313c',
+          'hillshade-highlight-color': '#f3efe6',
+          'hillshade-accent-color': '#6e675e',
         },
       },
       before,
@@ -95,9 +97,9 @@ export function syncHillshade(map: Map, on: boolean, relief = false): void {
   map.setLayoutProperty(HILLSHADE_LAYER_ID, 'visibility', on ? 'visible' : 'none');
   map.setPaintProperty(HILLSHADE_LAYER_ID, 'hillshade-method', 'multidirectional');
   map.setPaintProperty(HILLSHADE_LAYER_ID, 'hillshade-exaggeration', exaggeration);
-  map.setPaintProperty(HILLSHADE_LAYER_ID, 'hillshade-shadow-color', '#3d4652');
-  map.setPaintProperty(HILLSHADE_LAYER_ID, 'hillshade-highlight-color', '#c9c2b6');
-  map.setPaintProperty(HILLSHADE_LAYER_ID, 'hillshade-accent-color', '#8d8680');
+  map.setPaintProperty(HILLSHADE_LAYER_ID, 'hillshade-shadow-color', '#2a313c');
+  map.setPaintProperty(HILLSHADE_LAYER_ID, 'hillshade-highlight-color', '#f3efe6');
+  map.setPaintProperty(HILLSHADE_LAYER_ID, 'hillshade-accent-color', '#6e675e');
   if (before) map.moveLayer(HILLSHADE_LAYER_ID, before);
 }
 
@@ -107,9 +109,9 @@ export function setHillshadeSun(map: Map, direction: number, altitude: number, n
   map.setPaintProperty(HILLSHADE_LAYER_ID, 'hillshade-illumination-direction', ((direction % 360) + 360) % 360);
   const moon = night > 0.55;
   map.setPaintProperty(HILLSHADE_LAYER_ID, 'hillshade-method', 'multidirectional');
-  map.setPaintProperty(HILLSHADE_LAYER_ID, 'hillshade-illumination-altitude', moon ? Math.max(28, Math.min(40, altitude)) : Math.max(45, Math.min(62, altitude)));
-  map.setPaintProperty(HILLSHADE_LAYER_ID, 'hillshade-shadow-color', moon ? '#1a222c' : '#3d4652');
-  map.setPaintProperty(HILLSHADE_LAYER_ID, 'hillshade-highlight-color', moon ? '#3e5568' : '#c9c2b6');
-  map.setPaintProperty(HILLSHADE_LAYER_ID, 'hillshade-accent-color', moon ? '#243240' : '#8d8680');
-  map.setPaintProperty(HILLSHADE_LAYER_ID, 'hillshade-exaggeration', clampTerrainExaggeration(moon ? 0.12 : 0.18));
+  map.setPaintProperty(HILLSHADE_LAYER_ID, 'hillshade-illumination-altitude', moon ? Math.max(28, Math.min(40, altitude)) : Math.max(32, Math.min(48, altitude)));
+  map.setPaintProperty(HILLSHADE_LAYER_ID, 'hillshade-shadow-color', moon ? '#1a222c' : '#2a313c');
+  map.setPaintProperty(HILLSHADE_LAYER_ID, 'hillshade-highlight-color', moon ? '#3e5568' : '#f3efe6');
+  map.setPaintProperty(HILLSHADE_LAYER_ID, 'hillshade-accent-color', moon ? '#243240' : '#6e675e');
+  map.setPaintProperty(HILLSHADE_LAYER_ID, 'hillshade-exaggeration', clampTerrainExaggeration(moon ? 0.22 : RIDGE_SHADE));
 }

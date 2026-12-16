@@ -1,6 +1,23 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { basemapBuildingFilter } from './drape';
+import { solarLabelPoint, solarLabelText } from './solarLabel';
+
+test('a solar name sits north of the panels and keeps a single MW suffix', () => {
+  const ring: [number, number][] = [
+    [-105.2, 40.1],
+    [-105.19, 40.1],
+    [-105.19, 40.12],
+    [-105.2, 40.12],
+    [-105.2, 40.1],
+  ];
+  const point = solarLabelPoint([ring]);
+  assert.ok(point);
+  assert.ok(point && point[1] > 40.12);
+  assert.equal(solarLabelText("Jack's Solar Garden", 1), "Jack's Solar Garden 1 MW");
+  assert.equal(solarLabelText("Jack's Solar Garden 1 MW", 1), "Jack's Solar Garden 1 MW");
+  assert.equal(solarLabelText('Solar array', 1), '');
+});
 
 test('modeled plant sites hide basemap extrusions, and an empty view restores them', () => {
   assert.equal(basemapBuildingFilter([]), null);

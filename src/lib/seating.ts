@@ -286,3 +286,26 @@ export function terrariumEncode(meters: number): [number, number, number] {
 export function terrariumDecode(r: number, g: number, b: number): number {
   return r * 256 + g + b / 256 - 32768;
 }
+
+/**
+ * Elevation under a lattice footprint.
+ * The feet use the lowest sample, so a tower whose base reaches over a
+ * lake edge sits on that water instead of hanging at the bank height.
+ */
+export function towerFootElevation(lng: number, lat: number, terrain: TerrainFn, halfM = 8): number | null {
+  const reach = Math.max(4, halfM);
+  const dLat = reach / 111132;
+  const dLng = reach / (111320 * Math.max(0.2, Math.cos((lat * Math.PI) / 180)));
+  const samples = [
+    terrain(lng, lat),
+    terrain(lng + dLng, lat),
+    terrain(lng - dLng, lat),
+    terrain(lng, lat + dLat),
+    terrain(lng, lat - dLat),
+    terrain(lng + dLng, lat + dLat),
+    terrain(lng - dLng, lat - dLat),
+  ];
+  const zs = samples.filter((z): z is number => z != null && Number.isFinite(z));
+  if (!zs.length) return null;
+  return Math.min(...zs);
+}

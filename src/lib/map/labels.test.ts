@@ -30,7 +30,7 @@ test('unmapped structure labels stay off below z15 and never fill the view', () 
   }));
   assert.equal(selectPlaceLabels(rows, 13.4).length, 0);
   const close = selectPlaceLabels(rows, 16);
-  assert.ok(close.length > 0 && close.length <= 4);
+  assert.ok(close.length > 0 && close.length <= 1);
   assert.ok(close.every((row) => row.text === 'unmapped structures'));
 });
 

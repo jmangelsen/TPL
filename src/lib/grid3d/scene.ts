@@ -8,7 +8,7 @@ import { plantHex, plantRgba, towerSteelRgba, voltageRgba, voltageShownAtZoom } 
 import { plantRecord, solarRecord, towerRecord, turbineRecord, wireRecord } from './cards';
 import { bearingDeg, haversineM, polylineLengthM, type LngLat } from './geo';
 import { spreadSharedEnds } from './smoothLine';
-import { seatOnTerrain } from '../seating';
+import { seatOnTerrain, towerFootElevation } from '../seating';
 import { seatConductor } from './conductors';
 import { placeStructurePad, placeTurbinePad } from './placePad';
 import { BLADE_NATIVE_RADIUS, MODEL_FOOTPRINT, MODEL_NATIVE_HEIGHT, modelForStructure, type ModelKind } from './gltf';
@@ -16,6 +16,7 @@ import type { PlantDraft, SpanDraft, TowerDraft } from './assemble';
 import type { GridRecord } from './records';
 import type { SolarArray, WindTurbine } from './usgs';
 import { panelsInRing, type SolarPanel } from './solarPanels';
+import { solarLabelPoint, solarLabelText } from './solarLabel';
 import { structuresForPlant, type StructureRole } from './structures';
 import { prepareTransmission } from './towerMerge';
 
@@ -81,6 +82,9 @@ export type DrapePolygon = {
   gid: string;
   rings: LngLat[][];
   color: string;
+  /** Solar arrays carry a name drawn above the panels. */
+  name?: string;
+  label?: [number, number] | null;
 };
 
 export type SeatedScene = {
@@ -163,7 +167,8 @@ export function seatScene(opts: {
     for (const tower of prepared.towers) {
       if (opts.zoom != null && !voltageShownAtZoom(tower.voltageKv, opts.zoom)) continue;
       attempted += 1;
-      const z = opts.terrain(tower.lng, tower.lat);
+      const half = Math.max(5, (4.2 * tower.heightM) / MODEL_NATIVE_HEIGHT.lattice);
+      const z = towerFootElevation(tower.lng, tower.lat, opts.terrain, half);
       if (z == null) {
         missed += 1;
         continue;
@@ -241,7 +246,14 @@ export function seatScene(opts: {
     for (const array of opts.solar) {
       const record = solarRecord(array);
       records.push(record);
-      solar.push({ gid: record.id, rings: array.rings, color: '#1a2430' });
+      const labelText = solarLabelText(array.name, array.acMw);
+      solar.push({
+        gid: record.id,
+        rings: array.rings,
+        color: '#1a2430',
+        name: labelText,
+        label: labelText ? solarLabelPoint(array.rings) : null,
+      });
       const outer = array.rings.find((ring) => ring.length >= 4);
       if (outer) panels.push(...panelsInRing(outer, opts.terrain));
     }

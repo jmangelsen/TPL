@@ -174,6 +174,7 @@ export const GroundTruthMap = () => {
       canvasContextAttributes: { antialias: true },
       fadeDuration: 0,
       pixelRatio: Math.min(2, window.devicePixelRatio || 1),
+      maxTileCacheSize: 480,
     });
     installMissingStyleImages(map);
 

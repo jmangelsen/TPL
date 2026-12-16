@@ -212,6 +212,12 @@ export function addPublicGridLayers(map: MaplibreMap, data: MapData) {
           'text-rotation-alignment': 'map',
           'text-keep-upright': true,
           'text-offset': [0, -0.6],
+          'text-allow-overlap': false,
+          'text-ignore-placement': false,
+          'text-optional': true,
+          'text-padding': 10,
+          'symbol-avoid-edges': true,
+          'text-pitch-alignment': 'viewport',
         },
         paint: {
           'text-color': [
