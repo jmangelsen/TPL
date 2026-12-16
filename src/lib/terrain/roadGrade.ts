@@ -86,6 +86,26 @@ export function filletLine(line: [number, number][], radiusM = 16): [number, num
   return out;
 }
 
+/**
+ * Pull each end a short distance past the vertex so a tile-clipped way
+ * overlaps its neighbor instead of opening a seam. The extra length is
+ * along the end tangent, so it does not grow a spike.
+ */
+export function overlapEnds(line: [number, number][], extraM = 1.6): [number, number][] {
+  if (line.length < 2 || extraM <= 0) return line.map((point) => [point[0], point[1]]);
+  const out = line.map((point) => [point[0], point[1]] as [number, number]);
+  const grow = (from: [number, number], toward: [number, number]): [number, number] => {
+    const dist = groundMeters(from[0], from[1], toward[0], toward[1]);
+    if (dist < 0.5) return [from[0], from[1]];
+    const t = extraM / dist;
+    return [from[0] + (from[0] - toward[0]) * t, from[1] + (from[1] - toward[1]) * t];
+  };
+  out[0] = grow(out[0], out[1]);
+  const last = out.length - 1;
+  out[last] = grow(out[last], out[last - 1]);
+  return out;
+}
+
 export function resampleCenterline(
   line: [number, number][],
   stepM = ROAD_SAMPLE_M,
@@ -211,6 +231,22 @@ export function smoothRoadProfile(
   }
   if (samples.length < 2) return null;
   return clampGradeProfile(samples, maxGrade);
+}
+
+/**
+ * A bridge deck is the chord between its abutments, plus a small clearance.
+ * Holding the whole span at the higher end floats the low abutment.
+ */
+export function bridgeDeck(samples: ProfileSample[], clearanceM = 0.5): ProfileSample[] {
+  if (samples.length < 2) return samples.map((sample) => ({ ...sample }));
+  const z0 = samples[0].z;
+  const z1 = samples[samples.length - 1].z;
+  const last = samples.length - 1;
+  return samples.map((sample, index) => ({
+    lng: sample.lng,
+    lat: sample.lat,
+    z: z0 + (z1 - z0) * (index / last) + clearanceM,
+  }));
 }
 
 /** Steepest drawn grade. Drawn relief is the true grade times exaggeration. */

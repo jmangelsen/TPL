@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
+import { nightRoadRgb } from '../terrain/cityStyle.ts';
 import {
   CURB_DAY,
   LOT_DAY,
@@ -21,21 +22,26 @@ test('Longmont pavement is cool gray, not a voltage color', () => {
   for (const color of [PAVEMENT_DAY, PAVEMENT_NIGHT, CURB_DAY, WALK_DAY, LOT_DAY]) {
     assert.equal(looksLikeVoltage(color), false);
   }
-  for (const color of [PAVEMENT_DAY, PAVEMENT_NIGHT, CURB_DAY]) {
-    assert.ok(color[2] + 8 >= color[0], 'road gray stays cool');
+  for (const color of [PAVEMENT_DAY, CURB_DAY]) {
+    assert.ok(color[2] + 8 >= color[0], 'day road gray stays cool');
   }
+  assert.deepEqual(PAVEMENT_NIGHT.slice(0, 3), nightRoadRgb('primary'));
+  assert.ok(PAVEMENT_NIGHT[0] > PAVEMENT_NIGHT[2], 'night pavement is the warm lit asphalt');
+  assert.ok(PAVEMENT_NIGHT[0] > 46 && PAVEMENT_NIGHT[1] > 50, 'night pavement is not the crushed fill that never showed');
   const lum = (color: [number, number, number, number]) => 0.3 * color[0] + 0.59 * color[1] + 0.11 * color[2];
   const paleGround = 0.3 * 168 + 0.59 * 164 + 0.11 * 150;
   assert.ok(lum(PAVEMENT_DAY) < paleGround - 40, 'the fill separates from pale ground');
   assert.ok(lum(CURB_DAY) < lum(PAVEMENT_DAY) - 12, 'one casing, darker than the fill');
 });
 
-test('the pavement casing is the polygon stroke, not a second offset path', () => {
+test('Longmont lots stay, and the driving surface is not a second polygon', () => {
   const source = readFileSync(new URL('./roadSurface.ts', import.meta.url), 'utf8');
   assert.equal(source.includes("id: 'tpl-lm-curb'"), false);
-  assert.equal(source.includes("id: 'tpl-lm-pavement'"), true);
-  assert.match(source, /lineWidthUnits:\s*'pixels'/);
-  assert.match(source, /getLineColor:\s*casing/);
+  assert.equal(source.includes("id: 'tpl-lm-pavement'"), false);
+  assert.equal(source.includes("'tpl-lm-lot'"), true);
+  assert.match(source, /depthWriteEnabled: false/);
+  assert.match(source, /unlit: true/);
+  assert.match(source, /updateTriggers: \{ getFillColor: color \}/);
 });
 
 test('the baked Longmont pavement pack decodes inside the widened bbox', () => {

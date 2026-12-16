@@ -288,6 +288,8 @@ function near(actual: number, expected: number, tol: number, msg: string): void 
   assert(distanceOpacity(11_000, reach.fullM, reach.outerM) > 0.7, 'a suburb inside the grid stays bright');
   assert(distanceOpacity(reach.outerM, reach.fullM, reach.outerM) === 0, 'lamps reach zero at the outer range');
   assert(distanceOpacity(reach.fullM + (reach.outerM - reach.fullM) * 0.5, reach.fullM, reach.outerM) < 0.5, 'the last ring feathers instead of clipping');
+  const farBand = reach.fullM + (reach.outerM - reach.fullM) * 0.15;
+  assert(distanceOpacity(farBand, reach.fullM, reach.outerM) > 0.55, 'the far band stays lit instead of dropping out');
   assert(marbleBeyondLamps(11_000, reach.fullM, reach.outerM) === 0, 'marble stays out of the street grid');
   assert(marbleBeyondLamps(reach.outerM + 1_000, reach.fullM, reach.outerM) === 1, 'marble is in beyond the lamps');
   const block = new Set<string>();

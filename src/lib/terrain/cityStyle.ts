@@ -124,13 +124,36 @@ for (const group of STREET_CLASSES) {
   for (const cls of group.classes) WIDTH_BY_CLASS.set(cls, group.widthM);
 }
 
-export function roadWidthMeters(cls: string): number | null {
-  return WIDTH_BY_CLASS.get(cls) ?? null;
+/** OSM `lanes` may be a number or a split value such as "2;3". */
+export function laneCount(value: unknown): number | null {
+  if (typeof value === 'number' && Number.isFinite(value) && value > 0) return value;
+  const text = String(value ?? '').trim();
+  if (!text || text === 'undefined' || text === 'null') return null;
+  const parts = text.split(/[;,|]/).map((part) => Number(part.trim())).filter((n) => Number.isFinite(n) && n > 0);
+  if (!parts.length) return null;
+  return Math.max(...parts);
+}
+
+/**
+ * Asphalt width in meters. With no lane count, the class default is used.
+ * A mapped lane count is 3.4 m per lane plus a shoulder on the highway classes,
+ * and it cannot shrink an arterial down to a residential street.
+ */
+export function roadWidthMeters(cls: string, lanes?: number | null): number | null {
+  const base = WIDTH_BY_CLASS.get(cls);
+  if (base == null) return null;
+  if (lanes == null || !Number.isFinite(lanes) || lanes < 2) return base;
+  const shoulder = cls === 'motorway' || cls === 'trunk' ? 2 : cls === 'primary' ? 1.2 : 0;
+  const fromLanes = lanes * 3.4 + shoulder;
+  const highway = cls === 'motorway' || cls === 'trunk' || cls === 'primary';
+  const lo = base * (highway ? 0.85 : 0.75);
+  const hi = cls === 'motorway' || cls === 'trunk' ? 22 : cls === 'primary' ? 20 : Math.max(base, 12);
+  return Math.round(Math.min(hi, Math.max(lo, fromLanes)) * 10) / 10;
 }
 
 /** Meter width of the ribbon. Zoom and exaggeration are ignored on purpose: there is no pixel floor. */
-export function ribbonWidthM(cls: string, _zoom?: number, _exaggeration?: number): number | null {
-  return roadWidthMeters(cls);
+export function ribbonWidthM(cls: string, _zoom?: number, _exaggeration?: number, lanes?: number | null): number | null {
+  return roadWidthMeters(cls, lanes);
 }
 
 /**
@@ -181,8 +204,27 @@ export function ribbonPixels(widthM: number, lat: number, zoom: number): number 
 }
 
 /**
+ * Night asphalt under streetlights. Warm-neutral, and lighter than the day
+ * analysis gray, so the network still reads as a lit city. Arterials are a
+ * step lighter than residential. Yellow and orange stay with the voltage bands.
+ */
+export const NIGHT_ROAD: Record<string, [number, number, number]> = {
+  motorway: [176, 164, 150],
+  trunk: [176, 164, 150],
+  primary: [164, 152, 138],
+  secondary: [152, 142, 130],
+  tertiary: [142, 134, 124],
+  residential: [132, 124, 116],
+};
+
+export function nightRoadRgb(cls: string): [number, number, number] {
+  return NIGHT_ROAD[cls] ?? NIGHT_ROAD.residential;
+}
+
+/**
  * Day color by class. Cool grays only: yellow and orange are voltage colors
- * (115 kV and 230 kV) and must not be reused on a road.
+ * (115 kV and 230 kV) and must not be reused on a road. At night the same
+ * classes shift onto the lit asphalt, which is what has to reach the screen.
  */
 export function streetColor(cls: string, night: number): string {
   const day: Record<string, string> = {
@@ -195,8 +237,9 @@ export function streetColor(cls: string, night: number): string {
   const hex = day[cls] ?? '#8d97a3';
   if (night < 0.35) return hex;
   const n = Number.parseInt(hex.slice(1), 16);
-  const mix = (channel: number) => Math.round(channel * (1 - night) + 58 * night);
-  return `#${mix((n >> 16) & 255).toString(16).padStart(2, '0')}${mix((n >> 8) & 255).toString(16).padStart(2, '0')}${mix(n & 255).toString(16).padStart(2, '0')}`;
+  const toward = nightRoadRgb(cls);
+  const mix = (channel: number, index: number) => Math.round(channel * (1 - night) + toward[index] * night);
+  return `#${mix((n >> 16) & 255, 0).toString(16).padStart(2, '0')}${mix((n >> 8) & 255, 1).toString(16).padStart(2, '0')}${mix(n & 255, 2).toString(16).padStart(2, '0')}`;
 }
 
 /** True when a hex sits in the yellow–orange band used by 100–344 kV lines. */
@@ -214,6 +257,11 @@ export function asphaltColor(night: number): string {
 
 export function asphaltEdgeColor(night: number): string {
   return night >= 0.35 ? '#3e3934' : '#a09990';
+}
+
+/** One casing, darker than the fill. Night is a warm curb, not a black gap and not a voltage hue. */
+export function roadCasingColor(night: number): string {
+  return night >= 0.35 ? '#3a342e' : '#3a424c';
 }
 
 export function concreteColor(night: number): string {

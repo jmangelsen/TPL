@@ -15,7 +15,8 @@ import {
   SIDEWALK_WIDTH_M,
   STREET_CLASSES,
   STREET_MIN_ZOOM,
-  asphaltEdgeColor,
+  laneCount,
+  roadCasingColor,
   concreteColor,
   curbOffsetMeters,
   buildingMaterial,
@@ -42,6 +43,8 @@ import { reloadGradedTerrain, setTerrainCorridorGroup, type TerrainCorridor } fr
 import { reseatLamps } from './nightPointLayer';
 import {
   ROAD_LIFT_M,
+  bridgeDeck,
+  overlapEnds,
   edgeSeats,
   maxGradeForClass,
   offsetProfile,
@@ -226,8 +229,18 @@ interface RoadStroke {
   path: [number, number, number][];
   width: number;
   color: [number, number, number, number];
+  casing: [number, number, number, number];
   floor: number;
 }
+
+/** Roads do not write depth, so lamp glow and the night drape paint over them. */
+const ROAD_PASS = {
+  depthCompare: 'less-equal' as const,
+  depthWriteEnabled: false,
+};
+
+/** Enough of the city to cover a pitched view. The old 360 cut streets off mid-block. */
+const ROAD_CAP = 3200;
 
 function roadFloorPx(cls: string): number {
   if (cls === 'motorway' || cls === 'trunk') return 3.6;
@@ -262,10 +275,10 @@ function buildRoads(map: MapLibreMap, night: number, exaggeration: number, camLn
     if (drawn == null || !Number.isFinite(drawn)) return null;
     return drawn / ex;
   };
-  const edgeColorHex = hexRgba(asphaltEdgeColor(night));
+  const casingColor = hexRgba(roadCasingColor(night));
   const walkColor = hexRgba(concreteColor(night));
   const seen = new Set<string>();
-  const ranked: { dist: number; cls: string; line: [number, number][]; bridge: boolean }[] = [];
+  const ranked: { dist: number; cls: string; line: [number, number][]; bridge: boolean; ramp: boolean; lanes: number | null }[] = [];
   let attempted = 0;
   let missed = 0;
   for (const feature of query(map, 'transportation', ['match', ['get', 'class'], ROAD_CLASSES, true, false])) {
@@ -287,24 +300,25 @@ function buildRoads(map: MapLibreMap, night: number, exaggeration: number, camLn
       const brunnel = String(feature.properties?.brunnel ?? '');
       const bridgeTag = feature.properties?.bridge;
       const bridge = brunnel === 'bridge' || bridgeTag === 'yes' || bridgeTag === 1 || bridgeTag === true;
-      ranked.push({ dist, cls, line, bridge });
+      const rampTag = feature.properties?.ramp;
+      const ramp = rampTag === 'yes' || rampTag === 1 || rampTag === true;
+      const lanes = laneCount(feature.properties?.lanes);
+      ranked.push({ dist, cls, line, bridge, ramp, lanes });
     }
   }
   ranked.sort((a, b) => a.dist - b.dist);
-  for (const item of ranked.slice(0, 360)) {
-    const width = ribbonWidthM(item.cls, zoom, ex);
+  for (const item of ranked.slice(0, ROAD_CAP)) {
+    let width = ribbonWidthM(item.cls, zoom, ex, item.lanes);
     if (width == null) continue;
+    if (item.ramp) width = Math.min(width, item.cls === 'motorway' || item.cls === 'trunk' ? 9 : 7.5);
     attempted += 1;
-    const profile = smoothRoadProfile(item.line, sampleTrue, maxGradeForClass(item.cls));
+    const profile = smoothRoadProfile(overlapEnds(item.line), sampleTrue, maxGradeForClass(item.cls));
     if (!profile) {
       missed += 1;
       continue;
     }
-    const deck = item.bridge ? profile.map((sample, index, all) => {
-      const hold = Math.max(all[0].z, all[all.length - 1].z);
-      return { ...sample, z: hold };
-    }) : profile;
-    pushRoad(out, deck, width, item.cls, zoom, ex, edgeColorHex, hexRgba(streetColor(item.cls, night)), walkColor, item.bridge);
+    const deck = item.bridge ? bridgeDeck(profile) : profile;
+    pushRoad(out, deck, width, item.cls, zoom, ex, casingColor, hexRgba(streetColor(item.cls, night)), walkColor, item.bridge);
   }
   out.missedDem = attempted > 0 && out.fills.length === 0 && missed > 0;
   return out;
@@ -329,12 +343,18 @@ function pushRoad(
 ): void {
   const path = roadPath(profile, exaggeration);
   const half = width / 2;
-  out.fills.push({ path, width, color: fillColor, floor: roadFloorPx(cls) });
+  out.fills.push({ path, width, color: fillColor, casing: _edgeColorHex, floor: roadFloorPx(cls) });
   const sidewalk = zoom >= SIDEWALK_MIN_ZOOM && wantsSidewalk(cls);
   if (sidewalk) {
     const shift = curbOffsetMeters(width);
     for (const side of [shift, -shift]) {
-      out.walks.push({ path: roadPath(offsetProfile(profile, side), exaggeration), width: SIDEWALK_WIDTH_M, color: walkColor, floor: 1.2 });
+      out.walks.push({
+        path: roadPath(offsetProfile(profile, side), exaggeration),
+        width: SIDEWALK_WIDTH_M,
+        color: walkColor,
+        casing: walkColor,
+        floor: 1.2,
+      });
     }
   }
   const bed = half + (sidewalk ? SIDEWALK_WIDTH_M + 1 : 0);
@@ -346,13 +366,17 @@ function pushRoad(
   out.seats.push(...edgeSeats(profile, half, exaggeration));
 }
 
-function roadLayers(roads: RoadGeometry, lat: number): PathLayer<RoadStroke>[] {
+function roadLayers(roads: RoadGeometry, lat: number, night: number): PathLayer<RoadStroke>[] {
   const common = {
     widthUnits: 'meters' as const,
     widthScale: ribbonWidthScale(lat),
     capRounded: true,
     jointRounded: true,
     pickable: false,
+    // A boolean `material: false` still runs the sun shader, which repaints a
+    // night fill with the day light. Unlit keeps the authored color.
+    material: { unlit: true } as const,
+    updateTriggers: { getColor: night.toFixed(2) },
   };
   const layers: PathLayer<RoadStroke>[] = [];
   const byFloor = new Map<number, RoadStroke[]>();
@@ -361,13 +385,27 @@ function roadLayers(roads: RoadGeometry, lat: number): PathLayer<RoadStroke>[] {
     bucket.push(row);
     byFloor.set(row.floor, bucket);
   }
-  for (const [floor, data] of byFloor) {
+  const floors = [...byFloor.keys()].sort((a, b) => a - b);
+  for (const floor of floors) {
+    const data = byFloor.get(floor) ?? [];
+    layers.push(new PathLayer<RoadStroke>({
+      ...common,
+      id: `tpl-road-casing-${floor}`,
+      data,
+      widthMinPixels: 0,
+      parameters: ROAD_PASS,
+      getPolygonOffset: () => [-1, -1],
+      getPath: (row) => row.path,
+      getColor: (row) => row.casing,
+      getWidth: (row) => row.width + 1.7,
+    }));
     layers.push(new PathLayer<RoadStroke>({
       ...common,
       id: `tpl-road-fill-${floor}`,
       data,
       widthMinPixels: 0.4,
-      getPolygonOffset: () => [-1 - floor, -2],
+      parameters: ROAD_PASS,
+      getPolygonOffset: () => [-1, -1],
       getPath: (row) => row.path,
       getColor: (row) => row.color,
       getWidth: (row) => row.width,
@@ -378,8 +416,9 @@ function roadLayers(roads: RoadGeometry, lat: number): PathLayer<RoadStroke>[] {
       ...common,
       id: 'tpl-road-walk',
       data: roads.walks,
-      widthMinPixels: 0.4,
-      getPolygonOffset: () => [-3, -3],
+      widthMinPixels: 0.35,
+      parameters: ROAD_PASS,
+      getPolygonOffset: () => [-1, -2],
       getPath: (row) => row.path,
       getColor: (row) => row.color,
       getWidth: (row) => row.width,
@@ -612,28 +651,28 @@ function publishMasses(map: MapLibreMap, night: number): void {
   massStamp = viewKey;
   const cityStarted = performance.now();
   const local = centerInLongmont(center.lng, center.lat);
-  const surface = local ? longmontPavementLayers(map, night, zoom) : null;
-  if (surface?.pending) waitingForDem = true;
-  else if (local) waitingForDem = false;
-  const pavementOn = (surface?.layers.length ?? 0) > 0;
-  if (local) suppressStock(map, zoom, Boolean(surface?.pending) && !pavementOn);
+  const surface = local && zoom >= STREET_MIN_ZOOM ? longmontPavementLayers(map, night, zoom) : null;
+  const roads = zoom >= STREET_MIN_ZOOM ? buildRoads(map, night, ex, center.lng, center.lat) : emptyRoads();
+  const roadsDrawing = roads.fills.length > 0 && !roads.missedDem;
+  if (surface?.pending || (zoom >= STREET_MIN_ZOOM && !roadsDrawing)) waitingForDem = true;
+  else waitingForDem = false;
+  suppressStock(map, zoom, zoom >= STREET_MIN_ZOOM && !roadsDrawing);
   const surfaceLayers = surface?.layers ?? [];
-  const roads = !local && zoom >= STREET_MIN_ZOOM ? buildRoads(map, night, ex, center.lng, center.lat) : emptyRoads();
-  if (!local && zoom < STREET_MIN_ZOOM) {
+  if (zoom < STREET_MIN_ZOOM) {
     syncCorridors(map, zoom, [], center.lng, center.lat);
     syncSeats(map, []);
     waitingForDem = false;
-  } else if (!local && !roads.missedDem) {
+  } else if (!roads.missedDem) {
     syncCorridors(map, zoom, roads.corridors, center.lng, center.lat);
     syncSeats(map, roads.seats);
     waitingForDem = false;
-  } else if (!local) waitingForDem = true;
+  } else waitingForDem = true;
   const showMasses = buildingsOn && zoom >= MASS_MIN_ZOOM && !BUILDING_FACADE_TEXTURE;
   if (showMasses) stockRoadNames(map, false);
   if (!showMasses) {
     stockRoadNames(map, true);
     hideFlatFootprints(map, false);
-    const layers = [...surfaceLayers, ...roadLayers(roads, center.lat), ...skylineDeck(map, night)];
+    const layers = [...surfaceLayers, ...roadLayers(roads, center.lat, night), ...skylineDeck(map, night)];
     if (!layers.length && emptyTries < 8) {
       emptyTries += 1;
       massStamp = '';
@@ -832,7 +871,7 @@ function publishMasses(map: MapLibreMap, night: number): void {
     hideFlatFootprints(map, slices.length + rows.length > 0);
     setCityDeckLayers([
       ...surfaceLayers,
-      ...roadLayers(roads, center.lat),
+      ...roadLayers(roads, center.lat, night),
       ...skylineDeck(map, night),
       new TextLayer<StreetGlyph>({
         id: 'tpl-street-names',
