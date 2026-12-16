@@ -15,6 +15,19 @@ export const PLANNING_NOTE = 'planning only, not for excavation';
  */
 export const PLACE_NOTE_OFFSET: [number, number] = [0.9, 2.8];
 export const PLACE_NOTE_HALO_PX = 4;
+
+/**
+ * Screen point of the chip, not the ground anchor. The symbol is anchored at
+ * the top of the glyphs and shifted by {@link PLACE_NOTE_OFFSET} ems, so a
+ * street box built on the anchor misses the chip and both labels draw.
+ */
+export function placeNoteAnchor(x: number, y: number, sizePx: number): { x: number; y: number } {
+  const size = sizePx > 0 ? sizePx : 12;
+  return {
+    x: x + PLACE_NOTE_OFFSET[0] * size,
+    y: y + PLACE_NOTE_OFFSET[1] * size + size * 0.5,
+  };
+}
 export const PLACE_NOTE_LIFT_M = 16;
 export const PLACE_NOTE_MAX_WIDTH_EM = 16;
 

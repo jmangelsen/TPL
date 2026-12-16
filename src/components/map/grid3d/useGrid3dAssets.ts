@@ -4,7 +4,7 @@ import type { Map } from 'maplibre-gl';
 import type { Layer } from '@deck.gl/core';
 import { isCameraMoving } from '../../../lib/map/cameraMotion';
 import { perfMark } from '../../../lib/map/perf';
-import { sampleSeatingTerrain } from '../../../lib/terrain/drawnElevation';
+import { sampleRenderedTile, subscribeTerrainRevision, terrainRevision, watchTerrainLoads } from '../../../lib/terrain/drawnElevation';
 import { groundBBox, type LngLat } from '../../../lib/grid3d/geo';
 import { detailFade, GRID3D_DETAIL_MIN_ZOOM } from '../../../lib/grid3d/lod';
 import { clearGridRecords } from '../../../lib/grid3d/records';
@@ -115,7 +115,7 @@ export function useGrid3dAssets(opts: {
       const center = live.getCenter();
       const zoom = live.getZoom();
       const exaggeration = live.getTerrain()?.exaggeration || 1;
-      return `${center.lng.toFixed(2)}:${center.lat.toFixed(2)}:${zoom.toFixed(0)}:${exaggeration.toFixed(2)}`;
+      return `${center.lng.toFixed(2)}:${center.lat.toFixed(2)}:${zoom.toFixed(0)}:${exaggeration.toFixed(2)}:${terrainRevision()}`;
     };
 
     const refreshFallback = (live: Map): number => {
@@ -132,7 +132,7 @@ export function useGrid3dAssets(opts: {
       if (key === fallbackKey) return extra.length ? 1 : 0;
       const started = performance.now();
       const terrain = (lng: number, lat: number) => {
-        const drawn = sampleSeatingTerrain(live, lng, lat);
+        const drawn = sampleRenderedTile(live, lng, lat);
         if (drawn == null) return null;
         return drawn / exaggeration;
       };
@@ -223,7 +223,7 @@ export function useGrid3dAssets(opts: {
         return count > 0;
       }
       const seatStarted = performance.now();
-      const terrain = (lng: number, lat: number) => sampleSeatingTerrain(live, lng, lat);
+      const terrain = (lng: number, lat: number) => sampleRenderedTile(live, lng, lat);
       const center = live.getCenter();
       const bboxKey = `${center.lng.toFixed(3)}:${center.lat.toFixed(3)}:${zoom.toFixed(1)}:${opts.plantsVisible}:${opts.transmissionVisible}`;
       const scene = runtime.seatBundle(snapshot.bundle, {
@@ -429,6 +429,13 @@ export function useGrid3dAssets(opts: {
     };
     const onIdle = () => retrySeat();
 
+    watchTerrainLoads(map);
+    const unsubTerrain = subscribeTerrainRevision(() => {
+      awaitingTerrain = true;
+      seatedBucket = '';
+      fallbackKey = '';
+      void seat();
+    });
     const unsubLight = subscribeLighting(() => {
       const live = opts.mapRef.current;
       if (!live || !lastScene || dead) return;
@@ -444,6 +451,7 @@ export function useGrid3dAssets(opts: {
 
     return () => {
       dead = true;
+      unsubTerrain();
       unsubLight();
       window.clearTimeout(timer);
       window.clearInterval(terrainTimer);

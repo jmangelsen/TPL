@@ -17,7 +17,7 @@ import {
 } from './horizon.ts';
 import { HYPSO_STOPS, hypsometricExpression } from './rangeRelief.ts';
 import { RIDGE_HIGHLIGHT } from './hillshade.ts';
-import { coverTileSize, DISTANT_TERRAIN_ZOOM_BOOST, terrainMeshZoomCap } from './terrainLod.ts';
+import { coverTileSize, DISTANT_TERRAIN_ZOOM_BOOST } from './terrainLod.ts';
 
 test('curvature drop matches a spherical earth and skylines stay visible', () => {
   assert.equal(earthDropM(0), 0);
@@ -131,10 +131,8 @@ test('hypsometry leaves the plains clear and snows only the highest peaks', () =
   assert.ok(alpha < 0.35, `highlight alpha ${alpha}`);
 });
 
-test('horizon terrain climbs two zooms and the town stays at the camera zoom', () => {
-  assert.equal(DISTANT_TERRAIN_ZOOM_BOOST, 2);
-  assert.equal(coverTileSize(512), 128);
-  assert.equal(terrainMeshZoomCap(14.4), 14);
-  assert.equal(terrainMeshZoomCap(18), 15);
-  assert.equal(terrainMeshZoomCap(Number.NaN), 0);
+test('horizon cover stays the same size as the drape so no skirt opens', () => {
+  assert.equal(DISTANT_TERRAIN_ZOOM_BOOST, 0);
+  assert.equal(coverTileSize(512), 512);
+  assert.equal(coverTileSize(256), 256);
 });

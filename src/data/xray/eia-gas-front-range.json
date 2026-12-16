@@ -1,0 +1,41 @@
+{
+  "type": "FeatureCollection",
+  "source": "EIA Natural Gas Interstate and Intrastate Pipelines",
+  "sourceUrl": "https://arcgis.netl.doe.gov/server/rest/services/Hosted/EIA_pipeline_data/FeatureServer/3",
+  "retrieved": "2026-12-16",
+  "note": "Published vertices only. None of these segments intersect the Longmont city box.",
+  "features": [
+    {
+      "type": "Feature",
+      "properties": { "typepipe": "Interstate", "operator": "Colorado Interstate Gas Co", "miles": 5.64918966 },
+      "geometry": { "type": "LineString", "coordinates": [[-104.759853, 40.171535], [-104.754353, 40.089766]] }
+    },
+    {
+      "type": "Feature",
+      "properties": { "typepipe": "Interstate", "operator": "Colorado Interstate Gas Co", "miles": 6.25531238 },
+      "geometry": { "type": "LineString", "coordinates": [[-104.754353, 40.089766], [-104.748032, 39.999232]] }
+    },
+    {
+      "type": "Feature",
+      "properties": { "typepipe": "Interstate", "operator": "Colorado Interstate Gas Co", "miles": 6.8047963 },
+      "geometry": { "type": "LineString", "coordinates": [[-104.754353, 40.089766], [-104.882752, 40.091264]] }
+    },
+    {
+      "type": "Feature",
+      "properties": { "typepipe": "Interstate", "operator": "Colorado Interstate Gas Co", "miles": 27.73111226 },
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [-104.781007, 40.572991],
+          [-104.777265, 40.453061],
+          [-104.775168, 40.38784],
+          [-104.77293, 40.356492],
+          [-104.763242, 40.220771],
+          [-104.762853, 40.215326],
+          [-104.760163, 40.177631],
+          [-104.759722, 40.171457]
+        ]
+      }
+    }
+  ]
+}

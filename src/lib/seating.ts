@@ -305,7 +305,6 @@ export function towerFootElevation(lng: number, lat: number, terrain: TerrainFn,
     terrain(lng + dLng, lat + dLat),
     terrain(lng - dLng, lat - dLat),
   ];
-  const zs = samples.filter((z): z is number => z != null && Number.isFinite(z));
-  if (!zs.length) return null;
-  return Math.min(...zs);
+  if (samples.some((z) => z == null || !Number.isFinite(z))) return null;
+  return Math.min(...(samples as number[]));
 }

@@ -30,7 +30,7 @@ import {
 } from '../grid3d/towerHeight';
 import { parseVoltageKv, voltageAllowed, voltageBandId } from '../grid3d/voltage';
 import { keepVisibleLabels, labelBox, setPlaceLabelBoxes } from '../map/labelCollision';
-import { PLACE_NOTE_HALO_PX, PLACE_NOTE_LIFT_M, PLACE_NOTE_MAX_WIDTH_EM, PLACE_NOTE_OFFSET, PLANNING_NOTE, primaryName, selectPlaceLabels, showsPlanningTag, UNMAPPED_MIN_ZOOM } from '../map/labels';
+import { PLACE_NOTE_HALO_PX, PLACE_NOTE_LIFT_M, PLACE_NOTE_MAX_WIDTH_EM, PLACE_NOTE_OFFSET, PLANNING_NOTE, placeNoteAnchor, primaryName, selectPlaceLabels, showsPlanningTag, UNMAPPED_MIN_ZOOM } from '../map/labels';
 import { cssLabelSize, projectLabel, type StreetView } from '../terrain/streetLabels';
 import { sampleSeatingTerrain } from '../terrain/drawnElevation';
 import { WATER_EDGE, WATER_FILL, WATER_SHEEN, WATERWAY_COLOR, waterwayWidthPx } from '../terrain/cityStyle';
@@ -294,7 +294,9 @@ function screenPlaceLabels(map: {
   for (const row of rows) {
     const screen = projectLabel(map, row.lng, row.lat, view);
     if (!screen) continue;
-    projected.push({ ...row, x: screen.x, y: screen.y, sizePx: row.kind === 'unmapped' ? 9 : 12 });
+    const sizePx = row.kind === 'unmapped' ? 9 : 12;
+    const at = placeNoteAnchor(screen.x, screen.y, sizePx);
+    projected.push({ ...row, x: at.x, y: at.y, sizePx });
   }
   const kept = keepVisibleLabels(projected, view.width, view.height, [], 8);
   setPlaceLabelBoxes(kept.map((row) => labelBox(row.x, row.y, row.text, row.sizePx)));

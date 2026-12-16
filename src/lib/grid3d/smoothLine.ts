@@ -8,6 +8,7 @@
 
 import { haversineM, type LngLat } from './geo';
 import { uncoveredLines } from './lineMask';
+import { terrainRevision } from '../terrain/drawnElevation';
 import { cleanLineElevations } from '../terrain/surfaceHeights';
 
 /** Drop HIFLD kinks smaller than this. Real bends stay. */
@@ -42,8 +43,12 @@ export function simplifyLine(coords: LngLat[], toleranceM = HIFLD_SIMPLIFY_M): L
   return coords.filter((_, index) => keep[index]).map((coord) => [coord[0], coord[1]]);
 }
 
-const drapeCache = new Map<string, [number, number, number][]>();
+const drapeCache = new Map<string, [number, number, number][][]>();
 const DRAPE_CACHE_MAX = 2500;
+
+export function clearDrapeCache(): void {
+  drapeCache.clear();
+}
 
 /** True meters MapLibre can drape. A nodata hole is not a riverbed. */
 function usableGround(meters: number | null): number | null {
@@ -52,22 +57,21 @@ function usableGround(meters: number | null): number | null {
 }
 
 /**
- * Terrain-following path for one HIFLD part.
+ * Contiguous runs whose samples came back loaded. A hole is a break, not a
+ * bridge: bridging an unloaded tile is the triangular spike.
  * `terrain` returns true meters. The result z is `meters * exaggeration + lift`.
- * Plan stays on the simplified segment. Height is sampled along it so a slope
- * is followed instead of cut.
  */
-export function smoothTransmissionLine(
+export function drapeLoadedRuns(
   coords: LngLat[],
   terrain: TerrainMeters,
   exaggeration: number,
   liftM = HIFLD_LIFT_M,
-): [number, number, number][] | null {
+): [number, number, number][][] {
   const simple = simplifyLine(coords);
-  if (simple.length < 2) return null;
+  if (simple.length < 2) return [];
   const scale = Number.isFinite(exaggeration) && exaggeration > 0 ? exaggeration : 1;
   const lift = Number.isFinite(liftM) ? liftM : 0;
-  const cacheKey = `${scale.toFixed(2)}|${lift}|${simple.map((point) => `${point[0].toFixed(4)},${point[1].toFixed(4)}`).join(';')}`;
+  const cacheKey = `${terrainRevision()}|${scale.toFixed(2)}|${lift}|${simple.map((point) => `${point[0].toFixed(4)},${point[1].toFixed(4)}`).join(';')}`;
   const cached = drapeCache.get(cacheKey);
   if (cached) return cached;
   const sampledCoords: [number, number][] = [];
@@ -88,19 +92,47 @@ export function smoothTransmissionLine(
       meters.push(sampled);
     }
   }
-  const cleaned = cleanLineElevations(meters, 160, sampledCoords.map(([lng, lat]) => ({ lng, lat })));
-  const path: [number, number, number][] = [];
-  for (let i = 0; i < sampledCoords.length; i++) {
-    const z = cleaned[i];
-    if (z == null) continue;
-    path.push([sampledCoords[i][0], sampledCoords[i][1], z * scale + lift]);
+  const runs: [number, number, number][][] = [];
+  let start = 0;
+  const flush = (end: number) => {
+    if (end - start < 2) return;
+    const sliceCoords = sampledCoords.slice(start, end);
+    const cleaned = cleanLineElevations(meters.slice(start, end), 160, sliceCoords.map(([lng, lat]) => ({ lng, lat })));
+    const path: [number, number, number][] = [];
+    for (let i = 0; i < sliceCoords.length; i++) {
+      const z = cleaned[i];
+      if (z == null) continue;
+      path.push([sliceCoords[i][0], sliceCoords[i][1], z * scale + lift]);
+    }
+    if (path.length >= 2) runs.push(path);
+  };
+  for (let i = 0; i <= meters.length; i++) {
+    if (i === meters.length || meters[i] == null) {
+      flush(i);
+      start = i + 1;
+    }
   }
-  if (path.length < 2) return null;
-  if (!missed) {
+  if (!missed && runs.length) {
     if (drapeCache.size > DRAPE_CACHE_MAX) drapeCache.clear();
-    drapeCache.set(cacheKey, path);
+    drapeCache.set(cacheKey, runs);
   }
-  return path;
+  return runs;
+}
+
+/**
+ * Terrain-following path for one HIFLD part.
+ * Plan stays on the simplified segment. Height is sampled along it so a slope
+ * is followed instead of cut. An unloaded stretch is left out rather than joined.
+ */
+export function smoothTransmissionLine(
+  coords: LngLat[],
+  terrain: TerrainMeters,
+  exaggeration: number,
+  liftM = HIFLD_LIFT_M,
+): [number, number, number][] | null {
+  const runs = drapeLoadedRuns(coords, terrain, exaggeration, liftM);
+  if (!runs.length) return null;
+  return runs.reduce((best, run) => (run.length > best.length ? run : best));
 }
 
 export type HifldPart = { coords: LngLat[]; voltageKv: number | null };
@@ -236,8 +268,9 @@ export function smoothedFallback(
     if (line.coords.length < 2) continue;
     const pieces = covered.length ? uncoveredLines([line.coords], covered) : [line.coords];
     for (const piece of pieces) {
-      const path = smoothTransmissionLine(piece, terrain, exaggeration);
-      if (path) out.push({ path, voltageKv: line.voltageKv });
+      for (const path of drapeLoadedRuns(piece, terrain, exaggeration)) {
+        out.push({ path, voltageKv: line.voltageKv });
+      }
     }
   }
   return out;
