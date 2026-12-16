@@ -574,6 +574,27 @@
     max-height: 38vh;
     border-radius: 16px 16px 0 0;
   }
+  .tpl-dock.tpl-terrain-studio:not(.is-collapsed) {
+    background: rgba(10, 10, 12, 0.98);
+    z-index: 70;
+  }
+  .tpl-dock.tpl-terrain-studio.is-collapsed {
+    left: auto;
+    right: 8px;
+    bottom: 8px;
+    top: auto;
+    width: max-content;
+    max-height: none;
+    border-radius: 12px;
+    background: rgba(7, 9, 12, 0.96);
+  }
+  .tpl-dock.is-collapsed .tpl-dock-bar {
+    flex-direction: row;
+  }
+  .tpl-dock.is-collapsed .tpl-dock-bar button {
+    flex: none;
+    width: 40px;
+  }
   .tpl-terrain-studio:not(.is-collapsed)::before {
     content: '';
     display: block;

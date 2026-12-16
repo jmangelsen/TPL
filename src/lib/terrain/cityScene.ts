@@ -32,7 +32,7 @@ import {
 import { chooseNear, uniqueBuildings } from './buildingDraw';
 import { BUILDING_TILE_ZOOM, cachedFootprints, ensureBuildingTiles, hasBuildingTile } from './buildingTiles';
 import { simplifyFootprint } from './footprint';
-import { streetLabelPoints } from './streetLabels';
+import { cssLabelSize, streetLabelPoints } from './streetLabels';
 import { sampleSeatingTerrain } from './drawnElevation';
 import { reloadGradedTerrain, setTerrainCorridorGroup, type TerrainCorridor } from './gradeDem';
 import { reseatLamps } from './nightPointLayer';
@@ -190,6 +190,10 @@ function stockStreetIds(map: MapLibreMap): string[] {
 let roadNamesHeld = false;
 
 function legibleRoadNames(map: MapLibreMap): void {
+  if (roadNamesHeld) {
+    stockRoadNames(map, false);
+    return;
+  }
   for (const layer of map.getStyle()?.layers ?? []) {
     if (layer.type !== 'symbol') continue;
     const sourceLayer = (layer as { 'source-layer'?: string })['source-layer'];
@@ -197,7 +201,6 @@ function legibleRoadNames(map: MapLibreMap): void {
     styleRoadNameLayer(map, layer.id);
   }
   liftRoadNames(map);
-  if (roadNamesHeld) stockRoadNames(map, false);
 }
 
 function stockRoadNames(map: MapLibreMap, visible: boolean): void {
@@ -561,6 +564,7 @@ function publishMasses(map: MapLibreMap, night: number): void {
     waitingForDem = false;
   } else if (!local) waitingForDem = true;
   const showMasses = buildingsOn && zoom >= MASS_MIN_ZOOM && !BUILDING_FACADE_TEXTURE;
+  if (showMasses) stockRoadNames(map, false);
   if (!showMasses) {
     stockRoadNames(map, true);
     hideFlatFootprints(map, false);
@@ -581,12 +585,18 @@ function publishMasses(map: MapLibreMap, night: number): void {
     return;
   }
   const canvas = map.getCanvas();
+  const labelSize = cssLabelSize(
+    canvas?.clientWidth || 0,
+    canvas?.clientHeight || 0,
+    canvas?.width || 0,
+    canvas?.height || 0,
+  );
   const viewRadius = visibleMassRadiusM(
     zoom,
     map.getPitch(),
     center.lat,
-    canvas?.clientWidth || 1280,
-    canvas?.clientHeight || 800,
+    labelSize.width,
+    labelSize.height,
   );
   const nearRadius = Math.min(detailRadius(zoom), viewRadius);
   const terrain = (lng: number, lat: number) => sampleSeatingTerrain(map, lng, lat);
@@ -718,8 +728,8 @@ function publishMasses(map: MapLibreMap, night: number): void {
     zoom,
     pitch: map.getPitch(),
     bearing: map.getBearing(),
-    width: canvas?.clientWidth || 1280,
-    height: canvas?.clientHeight || 800,
+    width: labelSize.width,
+    height: labelSize.height,
   })) {
     const z = seatOnTerrain(row.lng, row.lat, terrain);
     if (z == null) continue;
@@ -922,6 +932,7 @@ function refresh(map: MapLibreMap): void {
   try {
     dropPixelStreets(map);
     suppressStock(map, map.getZoom());
+    if (buildingsOn && map.getZoom() >= MASS_MIN_ZOOM && !BUILDING_FACADE_TEXTURE) stockRoadNames(map, false);
     legibleRoadNames(map);
     syncPlaceLayers(map, nightT > 0.35);
     publishMasses(map, nightT);

@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { terrariumEncode } from '../seating.ts';
-import { repairDemSpikes } from './gradeDem.ts';
+import { terrariumDecode, terrariumEncode } from '../seating.ts';
+import { decodeTerrariumPng, repairDemSpikes } from './gradeDem.ts';
+import { rgbPng } from '../clash/png.ts';
 import {
   cleanLineElevations,
   drapeElevations,
@@ -103,4 +104,24 @@ test('a one-pixel terrarium needle is replaced and a slope is kept', () => {
   };
   assert.ok(Math.abs(decode(3, 3) - 1600) < 2, `needle stayed ${decode(3, 3)}`);
   assert.ok(decode(7, 6) > decode(0, 6) + 20, 'a real slope across the tile stays');
+});
+
+test('one terrarium red level is 256 m, and a PNG round trip keeps the file bytes', async () => {
+  const low = terrariumEncode(1510);
+  const high = terrariumEncode(1510 + 256);
+  assert.equal(high[0] - low[0], 1, 'red steps by 1 per 256 m');
+  assert.equal(terrariumDecode(high[0], low[1], low[2]) - terrariumDecode(low[0], low[1], low[2]), 256);
+  const rgb = new Uint8Array(2 * 2 * 3);
+  rgb.set(low, 0);
+  rgb.set([low[0], low[1], (low[2] + 1) & 255], 3);
+  rgb.set(high, 6);
+  rgb.set(low, 9);
+  const decoded = await decodeTerrariumPng(rgbPng(2, 2, rgb));
+  assert.ok(decoded);
+  assert.equal(decoded.width, 2);
+  const bytes = [0, 1, 2, 4, 5, 6, 8, 9, 10, 12, 13, 14].map((i) => decoded.rgba[i]);
+  assert.deepEqual(bytes, [...rgb]);
+  const elev = (i: number) => terrariumDecode(decoded.rgba[i], decoded.rgba[i + 1], decoded.rgba[i + 2]);
+  assert.ok(Math.abs(elev(0) - 1510) < 0.02);
+  assert.ok(Math.abs(elev(8) - (1510 + 256)) < 0.02, 'the high pixel is one red level, not a canvas-converted needle');
 });
