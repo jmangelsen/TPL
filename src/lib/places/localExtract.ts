@@ -31,7 +31,7 @@ import {
 import { parseVoltageKv, voltageAllowed, voltageBandId } from '../grid3d/voltage';
 import { keepVisibleLabels, labelBox, setPlaceLabelBoxes } from '../map/labelCollision';
 import { PLACE_NOTE_HALO_PX, PLACE_NOTE_LIFT_M, PLACE_NOTE_MAX_WIDTH_EM, PLACE_NOTE_OFFSET, PLANNING_NOTE, primaryName, selectPlaceLabels, showsPlanningTag, UNMAPPED_MIN_ZOOM } from '../map/labels';
-import { cssLabelSize, groundToScreen, type StreetView } from '../terrain/streetLabels';
+import { cssLabelSize, projectLabel, type StreetView } from '../terrain/streetLabels';
 import { sampleSeatingTerrain } from '../terrain/drawnElevation';
 import { WATER_EDGE, WATER_FILL, WATER_SHEEN, WATERWAY_COLOR, waterwayWidthPx } from '../terrain/cityStyle';
 import { cleanLineElevations, shorelineElevation, waterParts } from '../terrain/surfaceHeights';
@@ -272,6 +272,7 @@ function screenPlaceLabels(map: {
   getPitch?: () => number;
   getBearing?: () => number;
   getCanvas?: () => { clientWidth: number; clientHeight: number; width: number; height: number };
+  project?: (lngLat: [number, number]) => { x: number; y: number };
 }, rows: NoteRow[]): NoteRow[] {
   const canvas = map.getCanvas?.();
   if (!canvas || !map.getCenter || !map.getPitch || !map.getBearing || !map.getZoom) {
@@ -291,7 +292,7 @@ function screenPlaceLabels(map: {
   };
   const projected = [];
   for (const row of rows) {
-    const screen = groundToScreen(row.lng, row.lat, view);
+    const screen = projectLabel(map, row.lng, row.lat, view);
     if (!screen) continue;
     projected.push({ ...row, x: screen.x, y: screen.y, sizePx: row.kind === 'unmapped' ? 9 : 12 });
   }

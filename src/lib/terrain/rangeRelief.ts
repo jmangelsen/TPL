@@ -12,18 +12,24 @@ import { HILLSHADE_LAYER_ID } from './hillshade';
 export const HYPSO_LAYER_ID = 'tpl-hypsometry';
 
 /**
- * Meters to color. Alpha is 0 through the high plains (Longmont is about
- * 1,520 m) and climbs through the Front Range. Snow starts at treeline.
+ * Meters, from the Terrarium bytes. A decoded z12 tile reads Longmont at
+ * 1,517 m, the ground 15 km west at 1,816 m, and Longs Peak at 4,328 m.
+ * Plains stay clear. Grassland and hogbacks are tan, the montane slope stays
+ * dark green through 3,300 m, rock holds 3,350–3,700 m, and snow starts only
+ * above about 3,900 m so a winter crest is not a plaster blanket.
  */
 export const HYPSO_STOPS: readonly [number, string][] = [
   [1200, 'rgba(0, 0, 0, 0)'],
-  [1650, 'rgba(0, 0, 0, 0)'],
-  [1780, 'rgba(138, 126, 102, 0.34)'],
-  [2100, 'rgba(86, 104, 74, 0.55)'],
-  [2600, 'rgba(118, 108, 92, 0.62)'],
-  [3100, 'rgba(154, 146, 134, 0.7)'],
-  [3500, 'rgba(214, 216, 214, 0.82)'],
-  [4400, 'rgba(246, 247, 248, 0.92)'],
+  [1600, 'rgba(0, 0, 0, 0)'],
+  [1720, 'rgba(176, 154, 112, 0.62)'],
+  [1900, 'rgba(124, 118, 70, 0.82)'],
+  [2100, 'rgba(42, 74, 40, 0.9)'],
+  [2700, 'rgba(34, 68, 38, 0.92)'],
+  [3300, 'rgba(48, 74, 46, 0.9)'],
+  [3450, 'rgba(118, 108, 94, 0.9)'],
+  [3700, 'rgba(132, 122, 110, 0.92)'],
+  [3950, 'rgba(228, 230, 228, 0.84)'],
+  [4400, 'rgba(246, 248, 246, 0.92)'],
 ];
 
 export function hypsometricExpression(): unknown[] {

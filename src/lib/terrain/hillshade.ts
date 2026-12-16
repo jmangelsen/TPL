@@ -5,8 +5,16 @@ import { clampTerrainExaggeration } from './analysis';
 import { ensureTerrainSource, TERRAIN_SOURCE_ID } from './dem';
 
 export const HILLSHADE_LAYER_ID = 'tpl-hillshade';
-/** Shading only. The mesh exaggeration stays on the relief slider. */
-const RIDGE_SHADE = 0.55;
+/**
+ * Shading only. The mesh exaggeration stays on the relief slider.
+ * Combined hillshade darkens the fall line. The highlight stays nearly
+ * transparent so a sunlit forest slope is not painted white.
+ */
+const RIDGE_SHADE = 0.65;
+const SHADE_METHOD = 'combined';
+export const RIDGE_HIGHLIGHT = 'rgba(236, 230, 216, 0.16)';
+export const RIDGE_SHADOW = 'rgba(22, 28, 36, 0.8)';
+export const RIDGE_ACCENT = 'rgba(72, 66, 56, 0.4)';
 const STORAGE_KEY = 'tpl.map.hillshade';
 
 /** Bottom-most overlay first, so hillshade is inserted underneath the grid. */
@@ -81,13 +89,13 @@ export function syncHillshade(map: Map, on: boolean, relief = false): void {
         source: TERRAIN_SOURCE_ID,
         layout: { visibility: on ? 'visible' : 'none' },
         paint: {
-          'hillshade-method': 'multidirectional',
+          'hillshade-method': SHADE_METHOD,
           'hillshade-exaggeration': exaggeration,
           'hillshade-illumination-direction': 315,
           'hillshade-illumination-altitude': 50,
-          'hillshade-shadow-color': '#2a313c',
-          'hillshade-highlight-color': '#f3efe6',
-          'hillshade-accent-color': '#6e675e',
+          'hillshade-shadow-color': RIDGE_SHADOW,
+          'hillshade-highlight-color': RIDGE_HIGHLIGHT,
+          'hillshade-accent-color': RIDGE_ACCENT,
         },
       },
       before,
@@ -95,11 +103,11 @@ export function syncHillshade(map: Map, on: boolean, relief = false): void {
     return;
   }
   map.setLayoutProperty(HILLSHADE_LAYER_ID, 'visibility', on ? 'visible' : 'none');
-  map.setPaintProperty(HILLSHADE_LAYER_ID, 'hillshade-method', 'multidirectional');
+  map.setPaintProperty(HILLSHADE_LAYER_ID, 'hillshade-method', SHADE_METHOD);
   map.setPaintProperty(HILLSHADE_LAYER_ID, 'hillshade-exaggeration', exaggeration);
-  map.setPaintProperty(HILLSHADE_LAYER_ID, 'hillshade-shadow-color', '#2a313c');
-  map.setPaintProperty(HILLSHADE_LAYER_ID, 'hillshade-highlight-color', '#f3efe6');
-  map.setPaintProperty(HILLSHADE_LAYER_ID, 'hillshade-accent-color', '#6e675e');
+  map.setPaintProperty(HILLSHADE_LAYER_ID, 'hillshade-shadow-color', RIDGE_SHADOW);
+  map.setPaintProperty(HILLSHADE_LAYER_ID, 'hillshade-highlight-color', RIDGE_HIGHLIGHT);
+  map.setPaintProperty(HILLSHADE_LAYER_ID, 'hillshade-accent-color', RIDGE_ACCENT);
   if (before) map.moveLayer(HILLSHADE_LAYER_ID, before);
 }
 
@@ -108,10 +116,10 @@ export function setHillshadeSun(map: Map, direction: number, altitude: number, n
   if (!map.getLayer(HILLSHADE_LAYER_ID)) return;
   map.setPaintProperty(HILLSHADE_LAYER_ID, 'hillshade-illumination-direction', ((direction % 360) + 360) % 360);
   const moon = night > 0.55;
-  map.setPaintProperty(HILLSHADE_LAYER_ID, 'hillshade-method', 'multidirectional');
+  map.setPaintProperty(HILLSHADE_LAYER_ID, 'hillshade-method', SHADE_METHOD);
   map.setPaintProperty(HILLSHADE_LAYER_ID, 'hillshade-illumination-altitude', moon ? Math.max(28, Math.min(40, altitude)) : Math.max(32, Math.min(48, altitude)));
-  map.setPaintProperty(HILLSHADE_LAYER_ID, 'hillshade-shadow-color', moon ? '#1a222c' : '#2a313c');
-  map.setPaintProperty(HILLSHADE_LAYER_ID, 'hillshade-highlight-color', moon ? '#3e5568' : '#f3efe6');
-  map.setPaintProperty(HILLSHADE_LAYER_ID, 'hillshade-accent-color', moon ? '#243240' : '#6e675e');
+  map.setPaintProperty(HILLSHADE_LAYER_ID, 'hillshade-shadow-color', moon ? 'rgba(16, 22, 32, 0.72)' : RIDGE_SHADOW);
+  map.setPaintProperty(HILLSHADE_LAYER_ID, 'hillshade-highlight-color', moon ? 'rgba(62, 85, 104, 0.18)' : RIDGE_HIGHLIGHT);
+  map.setPaintProperty(HILLSHADE_LAYER_ID, 'hillshade-accent-color', moon ? 'rgba(24, 34, 46, 0.4)' : RIDGE_ACCENT);
   map.setPaintProperty(HILLSHADE_LAYER_ID, 'hillshade-exaggeration', clampTerrainExaggeration(moon ? 0.22 : RIDGE_SHADE));
 }

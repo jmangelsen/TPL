@@ -16,6 +16,8 @@ import {
   type HorizonPeak,
 } from './horizon.ts';
 import { HYPSO_STOPS, hypsometricExpression } from './rangeRelief.ts';
+import { RIDGE_HIGHLIGHT } from './hillshade.ts';
+import { coverTileSize, DISTANT_TERRAIN_ZOOM_BOOST, terrainMeshZoomCap } from './terrainLod.ts';
 
 test('curvature drop matches a spherical earth and skylines stay visible', () => {
   assert.equal(earthDropM(0), 0);
@@ -110,13 +112,29 @@ test('a phone frame keeps at most 120 far towers and skips the near city', () =>
   assert.equal(missing.length, 0);
 });
 
-test('hypsometry leaves the plains clear and snows the alpine', () => {
-  const plains = HYPSO_STOPS.find(([stop]) => stop === 1650);
-  const snow = HYPSO_STOPS.find(([stop]) => stop >= 3500);
-  assert.ok(plains && plains[1].includes('0)'));
-  assert.ok(snow && /246|214/.test(snow[1]));
+test('hypsometry leaves the plains clear and snows only the highest peaks', () => {
+  const plains = HYPSO_STOPS.find(([stop]) => stop === 1600);
+  const forest = HYPSO_STOPS.find(([stop]) => stop === 2700);
+  const rock = HYPSO_STOPS.find(([stop]) => stop === 3700);
+  const snow = HYPSO_STOPS.find(([stop]) => stop >= 3900);
+  assert.ok(plains && plains[1].endsWith('0)'));
+  assert.ok(forest && /34,\s*68,\s*38/.test(forest[1]));
+  assert.ok(rock && !/228|246/.test(rock[1]));
+  assert.ok(snow && /228|246/.test(snow[1]));
   const expr = hypsometricExpression();
   assert.equal(expr[0], 'interpolate');
-  assert.ok(expr.includes(3500));
-  assert.ok(!HYPSO_STOPS.some(([, color]) => /255,\s*1[6-9]\d,\s*[0-9]\d/.test(color)));
+  assert.ok(expr.includes(3950));
+  assert.ok(!expr.includes(3500));
+  assert.ok(!HYPSO_STOPS.some(([stop, color]) => stop < 3900 && /22[0-9],\s*23[0-9],\s*22[0-9]/.test(color)));
+  assert.match(RIDGE_HIGHLIGHT, /0\.\d+\)$/);
+  const alpha = Number(RIDGE_HIGHLIGHT.match(/,\s*([0-9.]+)\)$/)?.[1]);
+  assert.ok(alpha < 0.35, `highlight alpha ${alpha}`);
+});
+
+test('horizon terrain climbs two zooms and the town stays at the camera zoom', () => {
+  assert.equal(DISTANT_TERRAIN_ZOOM_BOOST, 2);
+  assert.equal(coverTileSize(512), 128);
+  assert.equal(terrainMeshZoomCap(14.4), 14);
+  assert.equal(terrainMeshZoomCap(18), 15);
+  assert.equal(terrainMeshZoomCap(Number.NaN), 0);
 });
