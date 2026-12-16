@@ -36,6 +36,7 @@ import { cssLabelSize, projectLabel, streetLabelPoints, type StreetView } from '
 import { buildSkyline, clearPeakLayer, currentHorizon, horizonRevision, requestHorizon, syncPeakLayer } from './horizon';
 import { syncRangeRelief } from './rangeRelief';
 import { fullyInside, labelBox, reservedLabels, symbolAnchor, symbolText, type ScreenBox } from '../map/labelCollision';
+import { subscribeXray, xrayBuildingColor } from '../map/xray';
 import { sampleSeatingTerrain, subscribeTerrainRevision, terrainRevision, watchTerrainLoads } from './drawnElevation';
 import { reloadGradedTerrain, setTerrainCorridorGroup, type TerrainCorridor } from './gradeDem';
 import { reseatLamps } from './nightPointLayer';
@@ -562,7 +563,7 @@ function skylineDeck(map: MapLibreMap, night: number) {
     pickable: false,
     getPolygon: (row: { ring: [number, number, number][] }) => row.ring,
     getElevation: (row: { heightM: number }) => row.heightM,
-    getFillColor: (row: { color: [number, number, number, number] }) => row.color,
+    getFillColor: (row: { color: [number, number, number, number] }) => xrayBuildingColor(row.color),
     parameters: { depthCompare: 'less-equal', depthWriteEnabled: true },
   })];
 }
@@ -866,7 +867,7 @@ function publishMasses(map: MapLibreMap, night: number): void {
         getPolygonOffset: () => [-1, -1],
         getPolygon: (row) => row.ring,
         getElevation: (row) => row.height,
-        getFillColor: farColor,
+        getFillColor: () => xrayBuildingColor(farColor),
       }),
       new PolygonLayer<Slice>({
         id: 'tpl-building-mass',
@@ -880,7 +881,7 @@ function publishMasses(map: MapLibreMap, night: number): void {
         getPolygonOffset: () => [-1, -1],
         getPolygon: (row) => row.ring,
         getElevation: (row) => row.height,
-        getFillColor: (row) => row.color,
+        getFillColor: (row) => xrayBuildingColor(row.color),
       }),
       new PolygonLayer<Roof>({
         id: 'tpl-building-roof',
@@ -892,7 +893,7 @@ function publishMasses(map: MapLibreMap, night: number): void {
         material: buildingMaterial(night),
         getPolygonOffset: () => [-2, -2],
         getPolygon: (row) => row.ring,
-        getFillColor: (row) => row.color,
+        getFillColor: (row) => xrayBuildingColor(row.color),
         getLineColor: (row) => row.edge,
         getLineWidth: 1.25,
         lineWidthUnits: 'pixels',
@@ -1039,6 +1040,11 @@ function hook(map: MapLibreMap): void {
   host.__tplCityHooked = true;
   watchTerrainLoads(map);
   subscribeTerrainRevision(() => {
+    massStamp = '';
+    farEpoch = '';
+    if (sceneOn) schedule(map, 40);
+  });
+  subscribeXray(() => {
     massStamp = '';
     farEpoch = '';
     if (sceneOn) schedule(map, 40);

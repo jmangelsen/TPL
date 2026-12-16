@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from 'react';
+import { setXray, subscribeXray, XRAY_DISCLAIMER, XRAY_LEGEND, XRAY_MODE_LABEL, xrayOn } from '../../../lib/map/xray';
 import type { GeoJSONSource, Map } from 'maplibre-gl';
 import type { FeatureCollection } from 'geojson';
 import { Layers, Mountain, PanelRightClose, PanelRightOpen, Ruler, Sun, Type } from 'lucide-react';
@@ -225,6 +226,7 @@ export default function TerrainStudio({
   const [buildingsOn, setBuildingsOn] = useState(true);
   const [localBasemap, setLocalBasemap] = useState<BasemapMode>(basemap ?? 'map');
   const light = useSyncExternalStore(subscribeLighting, getLighting, getLighting);
+  const xray = useSyncExternalStore(subscribeXray, xrayOn, () => false);
   const lamps = useSyncExternalStore(subscribeLampStatus, getLampStatus, getLampStatus);
   const [shade, setShade] = useState<Shade>('off');
   const [tool, setTool] = useState<Tool>('none');
@@ -741,6 +743,15 @@ export default function TerrainStudio({
           )}
           {tab === 'layers' && (
             <>
+              <label className="tpl-terrain-row">
+                <input type="checkbox" checked={xray} onChange={(e) => setXray(e.target.checked)} />
+                {XRAY_MODE_LABEL}
+              </label>
+              {xray && (
+                <p className="tpl-terrain-hint">
+                  {XRAY_LEGEND.map((item) => item.label).join(' · ')}. {XRAY_DISCLAIMER}
+                </p>
+              )}
               <label className="tpl-terrain-row">
                 <input type="checkbox" checked={imagery === 'satellite'} onChange={(e) => chooseImagery(e.target.checked ? 'satellite' : 'map')} />
                 USGS imagery

@@ -26,6 +26,7 @@ import { syncLongmontGround } from './basemap/groundCover';
 import { TerrainReadout, TerrainToggle } from './terrain/TerrainControl';
 import { NorthReset, View3dToggle } from './terrain/View3dControl';
 import { usePlantColumns, useTerrainCamera, useVoltageLift } from './terrain/useRelief';
+import { useXrayScene } from '../../lib/map/xrayView';
 import { TERRAIN_SOURCE_ID } from '../../lib/terrain/dem';
 import { readHillshade, syncHillshade, writeHillshade } from '../../lib/terrain/hillshade';
 import { columnFeature, pickPlantColumn } from '../../lib/terrain/plantColumns';
@@ -1221,6 +1222,7 @@ const txColorExpr = (): ExpressionSpecification => [
   }, [mapLoaded]);
   // Lines drape on the terrain mesh. Voltage stays in the line color; the old screen-space lift stays off.
   useVoltageLift(mapRef, mapLoaded && layersAdded, false, 0);
+  useXrayScene(mapRef, mapLoaded && layersAdded);
   usePlantColumns(
     mapRef,
     mapLoaded && layersAdded,

@@ -13,6 +13,7 @@ import { enrichDataCenterCard } from '../../lib/dcProfile';
 import { useGridRouting, type RouteSelection } from './useGridRouting';
 import { NorthReset, View3dToggle } from './terrain/View3dControl';
 import { useContextLineStyle, usePlantColumns, useTerrainCamera } from './terrain/useRelief';
+import { useXrayScene } from '../../lib/map/xrayView';
 import { columnFeature, pickPlantColumn } from '../../lib/terrain/plantColumns';
 import { flyToFeature, isTerrainDrawing } from '../../lib/terrain/navigate';
 import { TERRAIN_SOURCE_ID } from '../../lib/terrain/dem';
@@ -560,6 +561,7 @@ export const GroundTruthMap = () => {
     return bindCameraUrl(map);
   }, [mapLoaded]);
   useContextLineStyle(mapRef, mapLoaded && dataLoaded, mode3d && layers.TRANSMISSION);
+  useXrayScene(mapRef, mapLoaded && dataLoaded);
   usePlantColumns(
     mapRef,
     mapLoaded && dataLoaded,
