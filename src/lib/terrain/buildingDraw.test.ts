@@ -37,12 +37,19 @@ test('a building that arrives from two zooms is drawn once', () => {
   assert.ok((winner?.ring.length ?? 0) > parent.ring.length);
 });
 
-test('a parent-tile house is dropped once that tile has a child footprint', () => {
+test('a coarser copy of the same house is dropped and the neighbor stays', () => {
   const child = house(0, 0, 'osm-1', 14);
-  const parentNeighbor = house(40, 10, 'osm-9', 13);
-  const otherTile = house(4000, 0, 'osm-8', 13);
-  const kept = uniqueBuildings([child, parentNeighbor, otherTile]);
-  assert.deepEqual(kept.map((row) => row.id).sort(), ['osm-1', 'osm-8']);
+  const copy = house(1.2, 0.6, 'osm-1b', 13);
+  const neighbor = house(40, 10, 'osm-9', 13);
+  const kept = uniqueBuildings([child, copy, neighbor]);
+  assert.deepEqual(kept.map((row) => row.id).sort(), ['osm-1', 'osm-9']);
+  assert.equal(kept.find((row) => row.id === 'osm-1')?.zoom, 14);
+});
+
+test('distinct houses that share a tile are all drawn', () => {
+  const rows = [];
+  for (let i = 0; i < 40; i++) rows.push(house((i % 8) * 28, Math.floor(i / 8) * 28, `h${i}`, i % 5 === 0 ? 13 : 14));
+  assert.equal(uniqueBuildings(rows).length, 40);
 });
 
 test('two houses a lot apart both stay', () => {

@@ -8,6 +8,7 @@
 import { VectorTile } from '@mapbox/vector-tile';
 import type { Map as MapLibreMap } from 'maplibre-gl';
 import { PbfReader } from 'pbf';
+import { visibleMassRadiusM } from './cityStyle';
 
 /**
  * OpenMapTiles draws the building layer at zoom 13 and 14, and 14 is the
@@ -227,12 +228,43 @@ async function fetchTile(template: string, tile: TileId): Promise<Footprint[]> {
   return rows;
 }
 
+/**
+ * The pitched camera's geographic bounds run out to the horizon, which is a
+ * much bigger box than the ground the masses actually draw. Tiles are limited
+ * to that ground disk so the town arrives before empty land past the view.
+ */
+function massView(map: MapLibreMap): ViewBounds {
+  const bounds = map.getBounds();
+  const center = map.getCenter();
+  const canvas = map.getCanvas();
+  const radius = visibleMassRadiusM(
+    map.getZoom(),
+    map.getPitch(),
+    center.lat,
+    canvas?.clientWidth || 1280,
+    canvas?.clientHeight || 800,
+  );
+  const dLat = radius / 111320;
+  const dLng = radius / (111320 * Math.max(0.2, Math.cos((center.lat * Math.PI) / 180)));
+  return {
+    west: Math.max(bounds.getWest(), center.lng - dLng),
+    east: Math.min(bounds.getEast(), center.lng + dLng),
+    south: Math.max(bounds.getSouth(), center.lat - dLat),
+    north: Math.min(bounds.getNorth(), center.lat + dLat),
+  };
+}
+
+function tileDistance(tile: TileId, lng: number, lat: number): number {
+  const box = tileBounds(tile);
+  const dx = (box.west + box.east) / 2 - lng;
+  const dy = (box.south + box.north) / 2 - lat;
+  return dx * dx + dy * dy;
+}
+
 export function buildingTilesPending(map: MapLibreMap): boolean {
   const template = tileTemplate(map);
   if (!template) return false;
-  const bounds = map.getBounds();
-  const view = { west: bounds.getWest(), south: bounds.getSouth(), east: bounds.getEast(), north: bounds.getNorth() };
-  return buildingTilesForView(readLoaded(map), view).some((tile) => !cache.has(tileKey(tile)));
+  return buildingTilesForView(readLoaded(map), massView(map)).some((tile) => !cache.has(tileKey(tile)));
 }
 
 /** Fetch any zoom-14 building tiles the view is missing. `onUpdate` runs after new tiles land. */
@@ -240,12 +272,12 @@ export function ensureBuildingTiles(map: MapLibreMap, onUpdate: () => void): voi
   notify = onUpdate;
   const template = tileTemplate(map);
   if (!template) return;
-  const bounds = map.getBounds();
-  const view = { west: bounds.getWest(), south: bounds.getSouth(), east: bounds.getEast(), north: bounds.getNorth() };
-  const missing = buildingTilesForView(readLoaded(map), view).filter((tile) => {
+  const center = map.getCenter();
+  const missing = buildingTilesForView(readLoaded(map), massView(map)).filter((tile) => {
     const key = tileKey(tile);
     return !cache.has(key) && !inflight.has(key);
   });
+  missing.sort((a, b) => tileDistance(a, center.lng, center.lat) - tileDistance(b, center.lng, center.lat));
   if (!missing.length) return;
   for (const tile of missing) inflight.add(tileKey(tile));
   void pump(template, missing);

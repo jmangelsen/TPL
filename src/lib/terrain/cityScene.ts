@@ -30,7 +30,7 @@ import {
   wallBands,
 } from './cityStyle';
 import { chooseNear, uniqueBuildings } from './buildingDraw';
-import { BUILDING_TILE_ZOOM, buildingGeneration, buildingTilesPending, cachedFootprints, ensureBuildingTiles, hasBuildingTile } from './buildingTiles';
+import { BUILDING_TILE_ZOOM, cachedFootprints, ensureBuildingTiles, hasBuildingTile } from './buildingTiles';
 import { simplifyFootprint } from './footprint';
 import { streetLabelPoints } from './streetLabels';
 import { sampleSeatingTerrain } from './drawnElevation';
@@ -73,6 +73,7 @@ interface Slice {
 }
 
 interface FarMass {
+  key: string;
   ring: [number, number, number][];
   height: number;
 }
@@ -105,7 +106,11 @@ let timer = 0;
 let fillOpacity: unknown;
 let massStamp = '';
 let farJob = 0;
-let farCache: { key: string; rows: FarMass[] } | null = null;
+let farBusy = false;
+let farAgain = false;
+let shownFar: FarMass[] = [];
+let farMesh = new Map<string, FarMass>();
+let farEpoch = '';
 let stockHidden: boolean | null = null;
 let corridorRev = -1;
 let reloadBudget = 0;
@@ -570,6 +575,11 @@ function publishMasses(map: MapLibreMap, night: number): void {
     setCityDeckLayers(layers);
     return;
   }
+  if (farBusy) {
+    farAgain = true;
+    massStamp = '';
+    return;
+  }
   const canvas = map.getCanvas();
   const viewRadius = visibleMassRadiusM(
     zoom,
@@ -654,7 +664,6 @@ function publishMasses(map: MapLibreMap, night: number): void {
     candidates.push({ key, ring: item.ring as LngLat[], center: c, dist: meters(center.lng, center.lat, c[0], c[1]), props: item.props });
   }
   ensureBuildingTiles(map, () => {
-    farCache = null;
     massStamp = '';
     tileTries = 0;
     schedule(map, 40);
@@ -722,7 +731,15 @@ function publishMasses(map: MapLibreMap, night: number): void {
     });
   }
   stockRoadNames(map, false);
-  const farKey = `${center.lng.toFixed(2)}|${center.lat.toFixed(2)}|${Math.round(zoom)}|${ex.toFixed(2)}|${night.toFixed(1)}|g${buildingGeneration()}|n${candidates.length}`;
+  const epoch = `${ex.toFixed(2)}|${night.toFixed(1)}`;
+  if (epoch !== farEpoch) {
+    farMesh = new Map();
+    farEpoch = epoch;
+  }
+  const wanted = new Set(farItems.map((item) => item.key));
+  for (const key of farMesh.keys()) {
+    if (!wanted.has(key)) farMesh.delete(key);
+  }
   const emit = (rows: FarMass[]) => {
     hideFlatFootprints(map, slices.length + rows.length > 0);
     setCityDeckLayers([
@@ -806,10 +823,21 @@ function publishMasses(map: MapLibreMap, night: number): void {
       }),
     ]);
   };
-  const cachedFar = farCache?.key === farKey ? farCache.rows : null;
-  if (cachedFar) {
-    emit(cachedFar);
-    const bare = roads.fills.length === 0 && slices.length === 0 && cachedFar.length === 0;
+  const visibleFar = () => {
+    const rows: FarMass[] = [];
+    for (const item of farItems) {
+      if (nearKeys.has(item.key)) continue;
+      const mesh = farMesh.get(item.key);
+      if (mesh) rows.push(mesh);
+    }
+    shownFar = rows;
+    return rows;
+  };
+  const pending = farItems.filter((item) => !farMesh.has(item.key));
+  if (!pending.length) {
+    const rows = visibleFar();
+    emit(rows);
+    const bare = roads.fills.length === 0 && slices.length === 0 && rows.length === 0;
     if (bare && emptyTries < 8) {
       emptyTries += 1;
       massStamp = '';
@@ -817,23 +845,28 @@ function publishMasses(map: MapLibreMap, night: number): void {
       if (!bare) emptyTries = 0;
       massStamp = viewKey;
     }
-    perfMark('city-scene', performance.now() - cityStarted, `near=${near.length} far=${cachedFar.length} cached`);
+    perfMark('city-scene', performance.now() - cityStarted, `near=${near.length} far=${rows.length} kept`);
     return;
   }
-  emit([]);
-  const rows: FarMass[] = [];
+  // Meshes already seated stay on screen. A zoom only changes which of them
+  // are in the near set. New footprints are seated once and then kept.
+  farBusy = true;
+  emit(visibleFar());
   const job = ++farJob;
   let index = 0;
   let missed = 0;
   const step = () => {
-    if (job !== farJob) return;
+    if (job !== farJob || !sceneOn) {
+      farBusy = false;
+      return;
+    }
     if (isCameraMoving()) {
       window.setTimeout(step, 140);
       return;
     }
-    const end = Math.min(farItems.length, index + 600);
+    const end = Math.min(pending.length, index + 24);
     for (; index < end; index++) {
-      const item = farItems[index];
+      const item = pending[index];
       const point = seatOnTerrain(item.center[0], item.center[1], terrain);
       if (point == null) {
         missed += 1;
@@ -843,32 +876,33 @@ function publishMasses(map: MapLibreMap, night: number): void {
       const open = item.ring.length > 1 && item.ring[0][0] === item.ring[item.ring.length - 1][0] && item.ring[0][1] === item.ring[item.ring.length - 1][1]
         ? item.ring.slice(0, -1)
         : item.ring;
-      const budget = item.dist > 5000 ? 16 : item.dist > 1800 ? 24 : 32;
+      const budget = item.dist > 5000 ? 12 : item.dist > 1800 ? 16 : 24;
       const verts = simplifyFootprint(open, budget);
       if (verts.length < 3) continue;
-      rows.push({
+      farMesh.set(item.key, {
+        key: item.key,
         ring: verts.map(([lng, lat]) => [lng, lat, point + lift + BUILDING_CLEAR_M]),
         height,
       });
     }
+    if (index < pending.length) {
+      if (index % 240 === 0) emit(visibleFar());
+      window.setTimeout(step, 16);
+      return;
+    }
+    const rows = visibleFar();
+    const unsettled = missed > 30 && pending.length > 0 && missed > pending.length * 0.25;
+    if (!unsettled) tileTries = 0;
     emit(rows);
-    if (index < farItems.length) {
-      window.setTimeout(step, 0);
+    farBusy = false;
+    if (farAgain || (unsettled && tileTries < 8)) {
+      farAgain = false;
+      if (unsettled) tileTries += 1;
+      massStamp = '';
+      schedule(map, unsettled ? 400 : 40);
+      perfMark('city-scene', performance.now() - cityStarted, `near=${near.length} far=${rows.length} held`);
       return;
     }
-    const unsettled = missed > 30 && missed > farItems.length * 0.25;
-    const waitingTiles = buildingTilesPending(map);
-    if (unsettled || waitingTiles) {
-      if (tileTries < 8) {
-        tileTries += 1;
-        massStamp = '';
-        schedule(map, 500);
-      }
-      perfMark('city-scene', performance.now() - cityStarted, `near=${near.length} far=${rows.length} waiting`);
-      return;
-    }
-    tileTries = 0;
-    farCache = { key: farKey, rows: rows.slice() };
     const bare = roads.fills.length === 0 && slices.length === 0 && rows.length === 0;
     if (bare && emptyTries < 8) {
       emptyTries += 1;
@@ -879,7 +913,7 @@ function publishMasses(map: MapLibreMap, night: number): void {
     }
     perfMark('city-scene', performance.now() - cityStarted, `near=${near.length} far=${rows.length}`);
   };
-  if (farItems.length) window.setTimeout(step, 0);
+  if (pending.length) window.setTimeout(step, 0);
   else step();
 }
 
@@ -980,6 +1014,11 @@ export function clearCityScene(map: MapLibreMap): void {
   sceneOn = false;
   roadNamesHeld = false;
   nearHold = new Set();
+  shownFar = [];
+  farBusy = false;
+  farAgain = false;
+  farMesh = new Map();
+  farEpoch = '';
   if (timer) window.clearTimeout(timer);
   timer = 0;
   massStamp = '';

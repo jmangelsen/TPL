@@ -10,7 +10,7 @@ import type { Layer } from '@deck.gl/core';
 import { PathLayer, PolygonLayer } from '@deck.gl/layers';
 import { ribbonWidthScale } from '../terrain/cityStyle';
 import { sampleSeatingTerrain } from '../terrain/drawnElevation';
-import { drapeElevations, median } from '../terrain/surfaceHeights';
+import { drapeElevations, median, solidPolygonRings } from '../terrain/surfaceHeights';
 
 export const PAVEMENT_DAY: [number, number, number, number] = [118, 126, 134, 255];
 export const PAVEMENT_NIGHT: [number, number, number, number] = [46, 50, 56, 255];
@@ -126,9 +126,9 @@ function demReady(map: TerrainMap): boolean {
   return hits >= 3;
 }
 
-function seatFlat(flat: number[], map: TerrainMap, deck: boolean): Ring | null {
+function seatFlat(flat: number[], map: TerrainMap, deck: boolean, minCount = 3): Ring[] {
   const n = flat.length / 2;
-  if (n < 2) return null;
+  if (n < 2) return [];
   const points: { lng: number; lat: number }[] = [];
   const samples: (number | null)[] = [];
   let known = 0;
@@ -141,10 +141,10 @@ function seatFlat(flat: number[], map: TerrainMap, deck: boolean): Ring | null {
     samples.push(sample);
     if (sample != null) known += 1;
   }
-  if (known < Math.max(2, Math.ceil(n * 0.34))) return null;
+  if (known < Math.max(2, Math.ceil(n * 0.34))) return [];
   const draped = drapeElevations(points, samples);
   const present = draped.filter((z): z is number => z != null);
-  if (present.length < 3 && n >= 3) return null;
+  if (present.length < 3 && n >= 3 && minCount >= 3) return [];
   let height = draped;
   if (deck && present.length) {
     const lo = Math.min(...present);
@@ -154,13 +154,11 @@ function seatFlat(flat: number[], map: TerrainMap, deck: boolean): Ring | null {
       if (flatZ != null) height = draped.map(() => flatZ);
     }
   }
-  const ring: Ring = [];
-  for (let i = 0; i < n; i++) {
-    const z = height[i];
-    if (z == null) continue;
-    ring.push([points[i].lng, points[i].lat, z + SURFACE_LIFT_M]);
-  }
-  return ring.length >= 3 ? ring : null;
+  return solidPolygonRings(points.map((point, index) => ({
+    lng: point.lng,
+    lat: point.lat,
+    z: height[index],
+  })), minCount).map((run) => run.map((point) => [point.lng, point.lat, point.z + SURFACE_LIFT_M]));
 }
 
 function seatAll(map: TerrainMap): Seated | null {
@@ -168,32 +166,27 @@ function seatAll(map: TerrainMap): Seated | null {
   const pavement: Ring[] = [];
   const curb: Ring[] = [];
   for (const flat of pack.ground) {
-    const ring = seatFlat(flat, map, false);
-    if (!ring) continue;
-    pavement.push(ring);
-    curb.push(ring);
+    for (const ring of seatFlat(flat, map, false)) {
+      pavement.push(ring);
+      curb.push(ring);
+    }
   }
   if (pavement.length < pack.ground.length * 0.4) return null;
   for (const flat of pack.deck) {
-    const ring = seatFlat(flat, map, true);
-    if (!ring) continue;
-    pavement.push(ring);
-    curb.push(ring);
+    for (const ring of seatFlat(flat, map, true)) {
+      pavement.push(ring);
+      curb.push(ring);
+    }
   }
   const walk: Ring[] = [];
-  for (const flat of pack.walk) {
-    const ring = seatFlat(flat, map, false);
-    if (ring) walk.push(ring);
-  }
+  for (const flat of pack.walk) walk.push(...seatFlat(flat, map, false));
   const lot: Ring[] = [];
-  for (const flat of pack.lot) {
-    const ring = seatFlat(flat, map, false);
-    if (ring) lot.push(ring);
-  }
+  for (const flat of pack.lot) lot.push(...seatFlat(flat, map, false));
   const paint: Ring[] = [];
   for (const flat of pack.paint) {
-    const ring = seatFlat(flat, map, false);
-    if (ring) paint.push(ring.map((p) => [p[0], p[1], p[2] + PAINT_LIFT_M]));
+    for (const ring of seatFlat(flat, map, false, 2)) {
+      paint.push(ring.map((p) => [p[0], p[1], p[2] + PAINT_LIFT_M]));
+    }
   }
   return { pavement, curb, walk, lot, paint };
 }

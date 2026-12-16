@@ -44,7 +44,7 @@ const LIFT_CAP_M = 28;
 const CELL = 0.0012;
 const LABEL_PX = 13;
 const SAME_NAME_PX = 340;
-const DENSITY_PX = 150;
+const CHAR_PX = 0.62;
 const MINOR_RANGE_M = 620;
 const MAJOR_RANGE_M = 2600;
 const FOV = 0.6435011087932844;
@@ -234,14 +234,25 @@ export function streetLabelPoints(
   candidates.sort((a, b) => a.dist - b.dist);
   const placed: Candidate[] = [];
   const named = new Set<string>();
+  const boxOf = (row: Candidate) => {
+    const width = Math.max(36, row.text.length * LABEL_PX * CHAR_PX) + 14;
+    const height = LABEL_PX + 12;
+    return {
+      left: row.screen.x - width / 2,
+      right: row.screen.x + width / 2,
+      top: row.screen.y - height / 2,
+      bottom: row.screen.y + height / 2,
+    };
+  };
+  const overlaps = (a: ReturnType<typeof boxOf>, b: ReturnType<typeof boxOf>) => a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
   for (const row of candidates) {
     if (!row.major && named.has(row.text.toLowerCase())) continue;
+    const box = boxOf(row);
     const crowded = placed.some((other) => {
       const dx = other.screen.x - row.screen.x;
       const dy = other.screen.y - row.screen.y;
-      const gap = Math.hypot(dx, dy);
-      if (other.text.toLowerCase() === row.text.toLowerCase() && gap < SAME_NAME_PX) return true;
-      return gap < DENSITY_PX;
+      if (other.text.toLowerCase() === row.text.toLowerCase() && Math.hypot(dx, dy) < SAME_NAME_PX) return true;
+      return overlaps(box, boxOf(other));
     });
     if (crowded) continue;
     placed.push(row);
