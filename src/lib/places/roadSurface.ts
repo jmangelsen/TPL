@@ -12,10 +12,15 @@ import { ribbonWidthScale } from '../terrain/cityStyle';
 import { sampleSeatingTerrain } from '../terrain/drawnElevation';
 import { drapeElevations, median, solidPolygonRings } from '../terrain/surfaceHeights';
 
-export const PAVEMENT_DAY: [number, number, number, number] = [118, 126, 134, 255];
+/**
+ * Day fill is the asphalt gray (#7a8490) pulled toward the night asphalt so it
+ * stays cool gray and separates from the pale draped ground. The casing is the
+ * same polygon's stroke, darker than the fill. Yellow and orange stay off roads.
+ */
+export const PAVEMENT_DAY: [number, number, number, number] = [78, 86, 96, 255];
 export const PAVEMENT_NIGHT: [number, number, number, number] = [46, 50, 56, 255];
-export const CURB_DAY: [number, number, number, number] = [98, 106, 114, 255];
-export const CURB_NIGHT: [number, number, number, number] = [40, 44, 50, 255];
+export const CURB_DAY: [number, number, number, number] = [42, 48, 56, 255];
+export const CURB_NIGHT: [number, number, number, number] = [24, 28, 34, 255];
 export const WALK_DAY: [number, number, number, number] = [186, 180, 170, 235];
 export const WALK_NIGHT: [number, number, number, number] = [92, 88, 82, 210];
 export const LOT_DAY: [number, number, number, number] = [132, 138, 144, 230];
@@ -77,7 +82,6 @@ type Ring = [number, number, number][];
 
 interface Seated {
   pavement: Ring[];
-  curb: Ring[];
   walk: Ring[];
   lot: Ring[];
   paint: Ring[];
@@ -126,7 +130,10 @@ function demReady(map: TerrainMap): boolean {
   return hits >= 3;
 }
 
-function seatFlat(flat: number[], map: TerrainMap, deck: boolean, minCount = 3): Ring[] {
+/** How far a known sample may hold the pavement so a short nodata hole does not open a gap. */
+const PAVEMENT_HOLD_M = 160;
+
+function seatFlat(flat: number[], map: TerrainMap, deck: boolean, minCount = 3, holdM = 40): Ring[] {
   const n = flat.length / 2;
   if (n < 2) return [];
   const points: { lng: number; lat: number }[] = [];
@@ -142,7 +149,7 @@ function seatFlat(flat: number[], map: TerrainMap, deck: boolean, minCount = 3):
     if (sample != null) known += 1;
   }
   if (known < Math.max(2, Math.ceil(n * 0.34))) return [];
-  const draped = drapeElevations(points, samples);
+  const draped = drapeElevations(points, samples, { maxHoldM: holdM });
   const present = draped.filter((z): z is number => z != null);
   if (present.length < 3 && n >= 3 && minCount >= 3) return [];
   let height = draped;
@@ -164,19 +171,12 @@ function seatFlat(flat: number[], map: TerrainMap, deck: boolean, minCount = 3):
 function seatAll(map: TerrainMap): Seated | null {
   if (!pack) return null;
   const pavement: Ring[] = [];
-  const curb: Ring[] = [];
   for (const flat of pack.ground) {
-    for (const ring of seatFlat(flat, map, false)) {
-      pavement.push(ring);
-      curb.push(ring);
-    }
+    pavement.push(...seatFlat(flat, map, false, 3, PAVEMENT_HOLD_M));
   }
   if (pavement.length < pack.ground.length * 0.4) return null;
   for (const flat of pack.deck) {
-    for (const ring of seatFlat(flat, map, true)) {
-      pavement.push(ring);
-      curb.push(ring);
-    }
+    pavement.push(...seatFlat(flat, map, true, 3, PAVEMENT_HOLD_M));
   }
   const walk: Ring[] = [];
   for (const flat of pack.walk) walk.push(...seatFlat(flat, map, false));
@@ -188,7 +188,7 @@ function seatAll(map: TerrainMap): Seated | null {
       paint.push(ring.map((p) => [p[0], p[1], p[2] + PAINT_LIFT_M]));
     }
   }
-  return { pavement, curb, walk, lot, paint };
+  return { pavement, walk, lot, paint };
 }
 
 function polygonLayer(
@@ -211,28 +211,38 @@ function polygonLayer(
   });
 }
 
+function pavementLayer(
+  data: Ring[],
+  fill: [number, number, number, number],
+  casing: [number, number, number, number],
+): PolygonLayer<Ring> {
+  return new PolygonLayer<Ring>({
+    id: 'tpl-lm-pavement',
+    data,
+    filled: true,
+    stroked: true,
+    extruded: false,
+    pickable: false,
+    material: false,
+    lineWidthUnits: 'pixels',
+    lineWidthMinPixels: 1,
+    getLineWidth: 1.5,
+    getPolygonOffset: () => [-2, -4],
+    getPolygon: (ring) => ring,
+    getFillColor: fill,
+    getLineColor: casing,
+  });
+}
+
 function buildLayers(seated: Seated, night: boolean): Layer[] {
-  const lat = 40.17;
   const walk = night ? WALK_NIGHT : WALK_DAY;
   const lot = night ? LOT_NIGHT : LOT_DAY;
-  const curb = night ? CURB_NIGHT : CURB_DAY;
+  const casing = night ? CURB_NIGHT : CURB_DAY;
   const pave = night ? PAVEMENT_NIGHT : PAVEMENT_DAY;
   return [
     polygonLayer('tpl-lm-lot', seated.lot, lot, [-1, -1]),
     polygonLayer('tpl-lm-walk', seated.walk, walk, [-1, -2]),
-    new PathLayer<Ring>({
-      id: 'tpl-lm-curb',
-      data: seated.curb,
-      pickable: false,
-      widthUnits: 'meters',
-      widthScale: ribbonWidthScale(lat),
-      widthMinPixels: 0,
-      getPolygonOffset: () => [-2, -2],
-      getPath: (ring) => ring,
-      getWidth: 0.35,
-      getColor: curb,
-    }),
-    polygonLayer('tpl-lm-pavement', seated.pavement, pave, [-2, -3]),
+    pavementLayer(seated.pavement, pave, casing),
   ];
 }
 

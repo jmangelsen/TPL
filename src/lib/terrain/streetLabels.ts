@@ -1,7 +1,7 @@
 /**
- * Street names drawn with the building masses. One label per name inside a
- * screen radius, minor roads only near the camera, and a fixed pixel size
- * so a pitched view cannot stack or balloon them.
+ * Street names drawn with the building masses. One label per road name in the
+ * whole view, major roads first, minor roads only near the camera. A pitched
+ * view drops the far third and never draws a glyph below a readable size.
  */
 
 import { fullyInside, type ScreenBox } from '../map/labelCollision';
@@ -44,14 +44,25 @@ const CLEAR_M = 2;
 const LIFT_CAP_M = 28;
 const CELL = 0.0012;
 const LABEL_PX = 13;
-const SAME_NAME_PX = 250;
+/** Below this, a pitched label is unreadably small and is dropped. */
+export const MIN_LABEL_PX = 12;
+/** Secondary and minor names. One label, and nothing else of that name inside this radius. */
+export const SAME_NAME_SECONDARY_PX = 250;
+/** Primary, trunk, and motorway. Wider, so an arterial does not repeat across the view. */
+export const SAME_NAME_ARTERIAL_PX = 400;
 const CHAR_PX = 0.62;
 const MINOR_RANGE_M = 620;
 const MAJOR_RANGE_M = 2600;
+/**
+ * Pitched views: the top fraction of the screen is the far third, toward the
+ * horizon. Street names stop there. Place, town, and substation chips do not
+ * use this cutoff.
+ */
+export const FAR_SCREEN_FRACTION = 0.34;
 const FOV = 0.6435011087932844;
 
-/** Secondary is a neighborhood road here (Pace Street). It does not repeat. */
-const MAJOR = new Set(['motorway', 'trunk', 'primary']);
+/** Arterials. Secondary is a neighborhood road here (Pace Street). */
+const ARTERIAL = new Set(['motorway', 'trunk', 'primary']);
 
 export type ScreenProjector = (lng: number, lat: number) => { x: number; y: number } | null;
 
@@ -245,8 +256,31 @@ interface Candidate {
   text: string;
   liftM: number;
   dist: number;
-  major: boolean;
+  rank: number;
+  kind: string;
   screen: ScreenPoint;
+}
+
+function rankOf(kind: string): number {
+  switch (kind) {
+    case 'motorway': return 6;
+    case 'trunk': return 5;
+    case 'primary': return 4;
+    case 'secondary': return 3;
+    case 'tertiary': return 2;
+    case 'service': return 0;
+    default: return 1;
+  }
+}
+
+function sameNameGap(kind: string): number {
+  return ARTERIAL.has(kind) ? SAME_NAME_ARTERIAL_PX : SAME_NAME_SECONDARY_PX;
+}
+
+/** Far third of a pitched frame. A flat map keeps the ground-distance limits only. */
+function inFarThird(screen: ScreenPoint, camera: StreetView): boolean {
+  if (camera.pitch < 40 || camera.height < 64) return false;
+  return screen.y < camera.height * FAR_SCREEN_FRACTION;
 }
 
 /** One readable label per stretch of open street. Nothing is placed on a footprint. */
@@ -267,8 +301,9 @@ export function streetLabelPoints(
     const key = roadKey(road);
     if (seenRoads.has(key)) continue;
     seenRoads.add(key);
-    const major = MAJOR.has(String(road.kind ?? '').toLowerCase());
-    const limit = major ? MAJOR_RANGE_M : MINOR_RANGE_M;
+    const kind = String(road.kind ?? '').toLowerCase();
+    const arterial = ARTERIAL.has(kind);
+    const limit = arterial ? MAJOR_RANGE_M : MINOR_RANGE_M;
     for (const point of samples(road.line, STEP_M)) {
       const dist = meters(camera.centerLng, camera.centerLat, point[0], point[1]);
       if (dist > limit) continue;
@@ -283,23 +318,25 @@ export function streetLabelPoints(
       } else {
         screen = groundToScreen(point[0], point[1], camera);
       }
-      if (!screen || screen.persp < (major ? 0.2 : 0.38)) continue;
+      if (!screen || screen.persp < (arterial ? 0.2 : 0.38)) continue;
+      if (inFarThird(screen, camera)) continue;
+      if (LABEL_PX * Math.min(1, screen.persp) < MIN_LABEL_PX) continue;
       let lift = OPEN_LIFT_M;
       for (const block of around) {
         if (!beside(point, block)) continue;
         lift = Math.max(lift, Math.min(LIFT_CAP_M, block.heightM + CLEAR_M));
       }
-      candidates.push({ lng: point[0], lat: point[1], text: name, liftM: lift, dist, major, screen });
+      candidates.push({ lng: point[0], lat: point[1], text: name, liftM: lift, dist, rank: rankOf(kind), kind, screen });
     }
   }
-  candidates.sort((a, b) => a.dist - b.dist);
+  candidates.sort((a, b) => b.rank - a.rank || a.dist - b.dist);
   const placed: Candidate[] = [];
   const named = new Set<string>();
   const boxOf = (row: Candidate) => {
-    // The halo is 4px on every side. Without it, two names 2px apart both
-    // stay and read as one stacked band once the outline is drawn.
-    const width = Math.max(36, row.text.length * LABEL_PX * CHAR_PX) + 22;
-    const height = LABEL_PX + 20;
+    // Extra padding so a pitched row of avenues cannot sit edge to edge.
+    // The halo is inside this box.
+    const width = Math.max(48, row.text.length * LABEL_PX * CHAR_PX) + 56;
+    const height = LABEL_PX + 36;
     return {
       left: row.screen.x - width / 2,
       right: row.screen.x + width / 2,
@@ -309,30 +346,33 @@ export function streetLabelPoints(
   };
   const overlaps = (a: ReturnType<typeof boxOf>, b: ReturnType<typeof boxOf>) => a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
   for (const row of candidates) {
-    if (!row.major && named.has(row.text.toLowerCase())) continue;
+    const key = row.text.toLowerCase();
+    // One label per name in the whole view, whichever tile the way came from.
+    if (named.has(key)) continue;
     const box = boxOf(row);
-    if (!fullyInside(box, camera.width, camera.height, 4)) continue;
+    if (!fullyInside(box, camera.width, camera.height, 8)) continue;
     if (blocked.some((other) => overlaps(box, other))) continue;
     const crowded = placed.some((other) => {
       const dx = other.screen.x - row.screen.x;
       const dy = other.screen.y - row.screen.y;
-      if (other.text.toLowerCase() === row.text.toLowerCase() && Math.hypot(dx, dy) < SAME_NAME_PX) return true;
+      if (other.text.toLowerCase() === key && Math.hypot(dx, dy) < Math.max(sameNameGap(row.kind), sameNameGap(other.kind))) return true;
       return overlaps(box, boxOf(other));
     });
     if (crowded) continue;
     placed.push(row);
-    if (!row.major) named.add(row.text.toLowerCase());
+    named.add(key);
   }
   return placed.map((row) => {
-    const limit = row.major ? MAJOR_RANGE_M : MINOR_RANGE_M;
-    const fade = 1 - Math.max(0, row.dist - limit * 0.55) / (limit * 0.45);
+    const span = camera.pitch >= 40 ? camera.height * (1 - FAR_SCREEN_FRACTION) : 1;
+    const into = camera.pitch >= 40 ? (row.screen.y - camera.height * FAR_SCREEN_FRACTION) / span : 1;
+    const fade = Math.max(0.8, Math.min(1, into));
     return {
       lng: row.lng,
       lat: row.lat,
       text: row.text,
       liftM: row.liftM,
       sizePx: LABEL_PX,
-      opacity: Math.round(255 * Math.max(0.35, Math.min(1, fade))),
+      opacity: Math.round(255 * fade),
     };
   });
 }
