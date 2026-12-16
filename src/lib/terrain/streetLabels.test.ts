@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { streetLabelPoints, type StreetBlock, type StreetRoad, type StreetView } from './streetLabels.ts';
+import { cssLabelSize, groundToScreen, streetLabelPoints, type StreetBlock, type StreetRoad, type StreetView } from './streetLabels.ts';
 
 const LAT = 40.1672;
 const LNG = -105.1015;
@@ -112,6 +112,65 @@ test('an arterial can keep a label farther out than a minor road', () => {
   assert.ok(avenue.length >= 1 && avenue.length <= 2);
   assert.equal(labels.filter((label) => label.text === 'Pace Street').length, 0);
   assert.ok(labels.every((label) => label.sizePx <= 13));
+});
+
+test('a buffer-sized iPhone canvas is measured in CSS pixels', () => {
+  const styled = cssLabelSize(390, 844, 1170, 2532);
+  assert.equal(styled.width, 390);
+  assert.equal(styled.height, 844);
+  const unstyled = cssLabelSize(1170, 2532, 1170, 2532);
+  assert.ok(Math.abs(unstyled.width - 390) < 1, `width ${unstyled.width}`);
+  assert.ok(Math.abs(unstyled.height - 844) < 1, `height ${unstyled.height}`);
+  const desktop = cssLabelSize(1440, 900, 1440, 900);
+  assert.equal(desktop.width, 1440);
+  assert.equal(desktop.height, 900);
+});
+
+test('parallel downtown names do not share a row on a phone', () => {
+  const phone: StreetView = {
+    centerLng: LNG,
+    centerLat: LAT,
+    zoom: 15.6,
+    pitch: 68,
+    bearing: 270,
+    width: 390,
+    height: 640,
+  };
+  const names = ['Pratt Street', 'South Pratt Parkway', 'Terry Street', '2nd Avenue', 'Main Street'];
+  const roads: StreetRoad[] = names.map((name, i) => ({
+    name,
+    kind: 'residential',
+    line: [at(-250, 20 + i * 42), at(250, 20 + i * 42)],
+  }));
+  const boxAt = (text: string, lng: number, lat: number) => {
+    const screen = groundToScreen(lng, lat, phone);
+    assert.ok(screen);
+    const width = Math.max(36, text.length * 13 * 0.62) + 22;
+    const height = 13 + 20;
+    return {
+      x: screen.x,
+      y: screen.y,
+      left: screen.x - width / 2,
+      right: screen.x + width / 2,
+      top: screen.y - height / 2,
+      bottom: screen.y + height / 2,
+    };
+  };
+  const hits = (a: { left: number; right: number; top: number; bottom: number }, b: typeof a) =>
+    a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+  const anchors = names.map((name, i) => boxAt(name, at(0, 20 + i * 42)[0], at(0, 20 + i * 42)[1]));
+  const anchorYs = anchors.map((box) => box.y);
+  assert.ok(Math.max(...anchorYs) - Math.min(...anchorYs) < 8, 'these streets project into one screen row');
+  assert.equal(hits(anchors[0], anchors[1]), true, 'the raw band overlaps before collision');
+  const labels = streetLabelPoints(roads, [], phone);
+  const placed = labels.map((label) => boxAt(label.text, label.lng, label.lat));
+  for (let i = 0; i < placed.length; i++) {
+    for (let j = i + 1; j < placed.length; j++) {
+      assert.equal(hits(placed[i], placed[j]), false, `${labels[i].text} overlaps ${labels[j].text}`);
+    }
+  }
+  const placedYs = placed.map((box) => box.y);
+  assert.ok(Math.max(...placedYs) - Math.min(...placedYs) > 40, 'collision moved names out of the one row');
 });
 
 test('a road buried in a footprint gets no label', () => {

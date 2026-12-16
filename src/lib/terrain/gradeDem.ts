@@ -188,23 +188,121 @@ async function patchTerrariumPng(
   pads: TerrainPad[],
   corridors: TerrainCorridor[],
 ): Promise<ArrayBuffer | null> {
-  if (typeof createImageBitmap !== 'function' || typeof OffscreenCanvas === 'undefined') return null;
-  const bitmap = await createImageBitmap(new Blob([original], { type: 'image/png' }), {
-    colorSpaceConversion: 'none',
-    premultiplyAlpha: 'none',
-  });
-  const size = bitmap.width;
-  const height = bitmap.height;
-  const canvas = new OffscreenCanvas(size, height);
-  const ctx = canvas.getContext('2d', { willReadFrequently: true });
-  if (!ctx) return null;
-  ctx.drawImage(bitmap, 0, 0);
-  const image = ctx.getImageData(0, 0, size, height);
-  const changed = repairDemSpikes(image.data, size) + patchTerrariumRgba(image.data, size, z, x, y, pads, corridors);
-  bitmap.close();
+  // Terrarium stores elevation in the raw PNG bytes: one level of red is 256 m.
+  // Drawing the tile to a canvas and reading it back (the old path) does not
+  // return those bytes on iPhone. Safari color-converts into Display P3 and
+  // also noised the read to stop fingerprinting, so a one-level red change
+  // became a 256 m needle. Repair then rewrote the converted buffer, and the
+  // mesh grew tents, worst on coarse far-field tiles where one pixel is large.
+  // Decode the file bytes. A failed decode returns the original PNG so MapLibre
+  // can read it with its own VideoFrame path, never a canvas.
+  const image = await decodeTerrariumPng(original);
+  if (!image || image.width !== image.height || image.width < 2) return null;
+  const changed = repairDemSpikes(image.rgba, image.width) + patchTerrariumRgba(image.rgba, image.width, z, x, y, pads, corridors);
   if (!changed) return null;
-  ctx.putImageData(image, 0, 0);
-  return encodePng(image.data, size, height);
+  return encodePng(image.rgba, image.width, image.height);
+}
+
+/** File bytes of an 8-bit RGB or RGBA PNG, expanded to RGBA. Null if the bytes are not that PNG. */
+export async function decodeTerrariumPng(
+  bytes: ArrayBuffer | Uint8Array,
+): Promise<{ width: number; height: number; rgba: Uint8ClampedArray } | null> {
+  try {
+    if (typeof DecompressionStream === 'undefined') return null;
+    const src = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+    if (src.length < 8 || src[0] !== 137 || src[1] !== 80 || src[2] !== 78 || src[3] !== 71) return null;
+    let offset = 8;
+    let width = 0;
+    let height = 0;
+    let bitDepth = 8;
+    let colorType = 2;
+    const idat: Uint8Array[] = [];
+    while (offset + 8 <= src.length) {
+      const length = readU32(src, offset);
+      const type = String.fromCharCode(src[offset + 4], src[offset + 5], src[offset + 6], src[offset + 7]);
+      const data = src.subarray(offset + 8, offset + 8 + length);
+      if (type === 'IHDR') {
+        width = readU32(data, 0);
+        height = readU32(data, 4);
+        bitDepth = data[8];
+        colorType = data[9];
+      } else if (type === 'IDAT') idat.push(data);
+      else if (type === 'IEND') break;
+      if (!Number.isFinite(length) || length < 0) return null;
+      offset += 12 + length;
+    }
+    if (bitDepth !== 8 || width < 1 || height < 1 || width > 4096 || height > 4096) return null;
+    const channels = colorType === 6 ? 4 : colorType === 2 ? 3 : 0;
+    if (!channels) return null;
+    const packed = concatBytes(idat);
+    const raw = new Uint8Array(
+      await new Response(new Blob([packed]).stream().pipeThrough(new DecompressionStream('deflate'))).arrayBuffer(),
+    );
+    const stride = width * channels;
+    const rgba = new Uint8ClampedArray(width * height * 4);
+    let prev = new Uint8Array(stride);
+    let srcAt = 0;
+    for (let y = 0; y < height; y++) {
+      if (srcAt >= raw.length) return null;
+      const filter = raw[srcAt];
+      srcAt += 1;
+      if (srcAt + stride > raw.length) return null;
+      const row = raw.subarray(srcAt, srcAt + stride);
+      srcAt += stride;
+      const out = new Uint8Array(stride);
+      for (let i = 0; i < stride; i++) {
+        const left = i >= channels ? out[i - channels] : 0;
+        const up = prev[i];
+        const ul = i >= channels ? prev[i - channels] : 0;
+        const v = row[i];
+        if (filter === 0) out[i] = v;
+        else if (filter === 1) out[i] = (v + left) & 255;
+        else if (filter === 2) out[i] = (v + up) & 255;
+        else if (filter === 3) out[i] = (v + Math.floor((left + up) / 2)) & 255;
+        else if (filter === 4) out[i] = (v + paeth(left, up, ul)) & 255;
+        else return null;
+      }
+      const at = y * width * 4;
+      if (channels === 4) rgba.set(out, at);
+      else {
+        for (let x = 0; x < width; x++) {
+          rgba[at + x * 4] = out[x * 3];
+          rgba[at + x * 4 + 1] = out[x * 3 + 1];
+          rgba[at + x * 4 + 2] = out[x * 3 + 2];
+          rgba[at + x * 4 + 3] = 255;
+        }
+      }
+      prev = out;
+    }
+    return { width, height, rgba };
+  } catch {
+    return null;
+  }
+}
+
+function readU32(bytes: Uint8Array, offset: number): number {
+  return ((bytes[offset] << 24) | (bytes[offset + 1] << 16) | (bytes[offset + 2] << 8) | bytes[offset + 3]) >>> 0;
+}
+
+function concatBytes(parts: Uint8Array[]): Uint8Array {
+  const size = parts.reduce((sum, part) => sum + part.length, 0);
+  const out = new Uint8Array(size);
+  let at = 0;
+  for (const part of parts) {
+    out.set(part, at);
+    at += part.length;
+  }
+  return out;
+}
+
+function paeth(a: number, b: number, c: number): number {
+  const p = a + b - c;
+  const pa = Math.abs(p - a);
+  const pb = Math.abs(p - b);
+  const pc = Math.abs(p - c);
+  if (pa <= pb && pa <= pc) return a;
+  if (pb <= pc) return b;
+  return c;
 }
 
 function parseTile(url: string): { z: number; x: number; y: number } | null {

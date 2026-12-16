@@ -304,7 +304,11 @@ export function liftRoadNames(map: any): void {
     if (sourceLayer !== 'transportation_name' && !id.startsWith('highway_name') && !id.startsWith('road_name') && id !== 'tpl-highway-shield') continue;
     try { map.moveLayer(id); } catch { /* style settling */ }
   }
-  try { map.moveLayer('tpl-place-notes'); } catch { /* notes sit above road names and yield to them */ }
+  // moveLayer fires a map error even when the caller catches the throw. The
+  // notes layer is created later, so only move it once it is in the style.
+  if (map.getLayer?.('tpl-place-notes')) {
+    try { map.moveLayer('tpl-place-notes'); } catch { /* notes sit above road names and yield to them */ }
+  }
 }
 
 function tunePlace(map: any, id: string, set: (id: string, prop: string, val: any) => void): void {

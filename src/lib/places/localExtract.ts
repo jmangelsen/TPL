@@ -331,7 +331,9 @@ function syncPlaceNoteLayer(map: object, rows: NoteRow[]): void {
       for (const [name, value] of Object.entries(paint)) live.setPaintProperty?.('tpl-place-notes', name, value);
     }
     try { live.setLayoutProperty?.('tpl-place-notes', 'symbol-height-offset', PLACE_NOTE_LIFT_M); } catch { /* point symbols only */ }
-    live.moveLayer?.('tpl-place-notes');
+    if (live.getLayer?.('tpl-place-notes')) {
+      try { live.moveLayer?.('tpl-place-notes'); } catch { /* already above the road names */ }
+    }
   } catch { /* the style is still settling */ }
 }
 

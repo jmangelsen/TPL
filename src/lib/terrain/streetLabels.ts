@@ -70,6 +70,36 @@ export interface ScreenPoint {
   persp: number;
 }
 
+/**
+ * CSS pixel size of the map canvas for label collision.
+ * Glyphs are ~13 CSS pixels. If the canvas has no CSS size, `clientWidth` is
+ * the drawing buffer (CSS × pixel ratio, 2 on this map, 3 on an iPhone). Boxes
+ * left in that space are 2–3× too small and parallel names share a screen row.
+ */
+export function cssLabelSize(
+  clientWidth: number,
+  clientHeight: number,
+  bufferWidth: number,
+  bufferHeight: number,
+): { width: number; height: number } {
+  if (clientWidth >= 64 && bufferWidth > clientWidth * 1.25) {
+    return { width: clientWidth, height: Math.max(64, clientHeight) };
+  }
+  if (clientWidth >= 64 && bufferWidth > 0 && Math.abs(bufferWidth - clientWidth) <= clientWidth * 0.05) {
+    for (const ratio of [2, 3]) {
+      const width = clientWidth / ratio;
+      const height = clientHeight / ratio;
+      if (width >= 280 && width <= 520 && height >= 500 && bufferHeight >= clientHeight * 0.95) {
+        return { width, height };
+      }
+    }
+  }
+  return {
+    width: clientWidth >= 64 ? clientWidth : 1280,
+    height: clientHeight >= 64 ? clientHeight : 800,
+  };
+}
+
 /** Ground point to screen pixels. Pitch compresses the far field toward the horizon. */
 export function groundToScreen(lng: number, lat: number, view: StreetView): ScreenPoint | null {
   const scale = 512 * 2 ** view.zoom;
@@ -235,8 +265,10 @@ export function streetLabelPoints(
   const placed: Candidate[] = [];
   const named = new Set<string>();
   const boxOf = (row: Candidate) => {
-    const width = Math.max(36, row.text.length * LABEL_PX * CHAR_PX) + 14;
-    const height = LABEL_PX + 12;
+    // The halo is 4px on every side. Without it, two names 2px apart both
+    // stay and read as one stacked band once the outline is drawn.
+    const width = Math.max(36, row.text.length * LABEL_PX * CHAR_PX) + 22;
+    const height = LABEL_PX + 20;
     return {
       left: row.screen.x - width / 2,
       right: row.screen.x + width / 2,
