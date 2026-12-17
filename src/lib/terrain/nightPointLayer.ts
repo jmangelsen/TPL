@@ -573,18 +573,30 @@ function publish(map: Map, data: Seated[], note: string): void {
   }
   const chunks = chunkPairs(data, lampChunkSize(elementLimit(map)));
   try {
-    setNightDeckLayers(chunks.map((rows, index) => new ScatterplotLayer<Seated>({
-      id: `tpl-night-points-${index}`,
-      data: rows,
-      pickable: false,
-      stroked: false,
-      radiusUnits: 'pixels',
-      radiusMinPixels: 0.8,
-      getPosition: (d) => d.position,
-      getFillColor: (d) => premultiplyLamp(d.color),
-      getRadius: (d) => d.radius,
-      parameters: LAMP_BLEND,
-    })));
+    setNightDeckLayers(chunks.map((rows, index) => {
+      const layer = new ScatterplotLayer<Seated>({
+        id: `tpl-night-points-${index}`,
+        data: rows,
+        pickable: false,
+        stroked: false,
+        radiusUnits: 'pixels',
+        radiusMinPixels: 1.2,
+        getPosition: (d) => d.position,
+        getFillColor: (d) => premultiplyLamp(d.color),
+        getRadius: (d) => d.radius,
+        parameters: LAMP_BLEND,
+      });
+      // The night sun shader would crush a premultiplied sprite. Scatterplot's
+      // prop type omits material; the phong module still reads it.
+      (layer.props as { material?: { unlit: boolean; ambient: number; diffuse: number; shininess: number; specularColor: number[] } }).material = {
+        unlit: true,
+        ambient: 1,
+        diffuse: 0,
+        shininess: 1,
+        specularColor: [0, 0, 0],
+      };
+      return layer;
+    }));
   } catch (err) {
     console.warn('[night] lamp layer failed', err);
     setNightDeckLayers([]);

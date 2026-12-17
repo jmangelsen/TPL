@@ -280,7 +280,7 @@ export function buildSkyline(
     if (z == null || !Number.isFinite(z)) continue;
     const alpha = Math.round(skylineOpacity(dist) * 255);
     const color: [number, number, number, number] = night >= 0.35
-      ? [118, 126, 136, alpha]
+      ? [176, 184, 194, alpha]
       : [166, 160, 148, alpha];
     draws.push({
       ring: building.ring.map(([lng, lat]) => [lng, lat, z as number]),

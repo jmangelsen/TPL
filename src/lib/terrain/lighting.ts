@@ -125,7 +125,7 @@ export function applySceneLighting(map: Map): void {
     console.warn('[lighting] night layers', err);
   }
   if (map.getTerrain()) {
-    try { syncCityScene(map, nightFactor(pose.altitudeDeg)); } catch (err) {
+    try { syncCityScene(map, nightFactor(pose.altitudeDeg), true); } catch (err) {
       console.warn('[lighting] city scene', err);
     }
   }

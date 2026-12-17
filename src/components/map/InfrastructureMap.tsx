@@ -23,6 +23,8 @@ import { openOutageLinePopup, OUTAGE_LINE_LAYER_IDS, registerOutageLineLayers } 
 import { BasemapToggle } from './basemap/BasemapToggle';
 import { readBasemap, syncImagery, USGS_IMAGERY_SOURCE, writeBasemap, type BasemapMode } from './basemap/imagery';
 import { syncLongmontGround } from './basemap/groundCover';
+import { cameraSun, subscribeLighting, getLighting } from '../../lib/terrain/lighting';
+import { nightFactor } from '../../lib/terrain/sun';
 import { TerrainReadout, TerrainToggle } from './terrain/TerrainControl';
 import { NorthReset, View3dToggle } from './terrain/View3dControl';
 import { usePlantColumns, useTerrainCamera, useVoltageLift } from './terrain/useRelief';
@@ -1149,11 +1151,19 @@ const txColorExpr = (): ExpressionSpecification => [
     if (!map || !layersAdded) return;
     writeBasemap(basemap);
     syncImagery(map, basemap === 'satellite');
-    syncLongmontGround(map, {
-      rich: gridView === 'realistic',
-      close: viewZoom >= 15,
-      satellite: basemap === 'satellite',
-    });
+    const paintGround = () => {
+      const pose = cameraSun(map).pose;
+      const preset = getLighting().preset;
+      const night = preset === 'night' ? 1 : preset === 'day' ? 0 : nightFactor(pose.altitudeDeg);
+      syncLongmontGround(map, {
+        rich: gridView === 'realistic',
+        close: viewZoom >= 15,
+        satellite: basemap === 'satellite',
+        night,
+      });
+    };
+    paintGround();
+    return subscribeLighting(paintGround);
   }, [basemap, layersAdded, gridView, viewZoom]);
 
   useEffect(() => {

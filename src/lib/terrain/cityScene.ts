@@ -25,7 +25,9 @@ import {
   edgeColor,
   ribbonWidthM,
   ribbonWidthScale,
+  roadMinPixels,
   roofColor,
+  settledRoadNight,
   streetColor,
   visibleMassRadiusM,
   wallBands,
@@ -109,6 +111,8 @@ const stockVisibility = new Map<string, 'visible' | 'none'>();
 let sceneOn = false;
 let buildingsOn = true;
 let nightT = 0;
+/** Full night has settled. A later pass with the day factor must not repaint the ribbons. */
+let fullNight = false;
 let timer = 0;
 let fillOpacity: unknown;
 let massStamp = '';
@@ -222,7 +226,7 @@ function stockRoadNames(map: MapLibreMap, visible: boolean): void {
 
 function hexRgba(hex: string): [number, number, number, number] {
   const n = Number.parseInt(hex.slice(1), 16);
-  return [(n >> 16) & 255, (n >> 8) & 255, n & 255, 238];
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255, 255];
 }
 
 interface RoadStroke {
@@ -366,7 +370,12 @@ function pushRoad(
   out.seats.push(...edgeSeats(profile, half, exaggeration));
 }
 
-function roadLayers(roads: RoadGeometry, lat: number, night: number): PathLayer<RoadStroke>[] {
+function floorMinPx(floor: number, zoom: number): { fill: number; casing: number } {
+  const cls = floor >= 3.2 ? 'motorway' : floor >= 2.4 ? 'primary' : 'residential';
+  return roadMinPixels(cls, zoom);
+}
+
+function roadLayers(roads: RoadGeometry, lat: number, night: number, zoom: number): PathLayer<RoadStroke>[] {
   const common = {
     widthUnits: 'meters' as const,
     widthScale: ribbonWidthScale(lat),
@@ -375,8 +384,8 @@ function roadLayers(roads: RoadGeometry, lat: number, night: number): PathLayer<
     pickable: false,
     // A boolean `material: false` still runs the sun shader, which repaints a
     // night fill with the day light. Unlit keeps the authored color.
-    material: { unlit: true } as const,
-    updateTriggers: { getColor: night.toFixed(2) },
+    material: { unlit: true, ambient: 1, diffuse: 0, shininess: 1, specularColor: [0, 0, 0] } as const,
+    updateTriggers: { getColor: `${night.toFixed(2)}:${zoom.toFixed(1)}` },
   };
   const layers: PathLayer<RoadStroke>[] = [];
   const byFloor = new Map<number, RoadStroke[]>();
@@ -388,11 +397,12 @@ function roadLayers(roads: RoadGeometry, lat: number, night: number): PathLayer<
   const floors = [...byFloor.keys()].sort((a, b) => a - b);
   for (const floor of floors) {
     const data = byFloor.get(floor) ?? [];
+    const px = floorMinPx(floor, zoom);
     layers.push(new PathLayer<RoadStroke>({
       ...common,
       id: `tpl-road-casing-${floor}`,
       data,
-      widthMinPixels: 0,
+      widthMinPixels: px.casing,
       parameters: ROAD_PASS,
       getPolygonOffset: () => [-1, -1],
       getPath: (row) => row.path,
@@ -402,8 +412,8 @@ function roadLayers(roads: RoadGeometry, lat: number, night: number): PathLayer<
     layers.push(new PathLayer<RoadStroke>({
       ...common,
       id: `tpl-road-fill-${floor}`,
-      data,
-      widthMinPixels: 0.4,
+      data: data.map((row) => ({ ...row })),
+      widthMinPixels: px.fill,
       parameters: ROAD_PASS,
       getPolygonOffset: () => [-1, -1],
       getPath: (row) => row.path,
@@ -600,6 +610,7 @@ function skylineDeck(map: MapLibreMap, night: number) {
     stroked: false,
     wireframe: false,
     pickable: false,
+    material: { unlit: true, ambient: 1, diffuse: 0, shininess: 1, specularColor: [0, 0, 0] } as const,
     getPolygon: (row: { ring: [number, number, number][] }) => row.ring,
     getElevation: (row: { heightM: number }) => row.heightM,
     getFillColor: (row: { color: [number, number, number, number] }) => xrayBuildingColor(row.color),
@@ -637,6 +648,8 @@ function renderedSymbolBoxes(map: MapLibreMap, view: StreetView): ScreenBox[] {
   }
 }
 
+let heldRoads: { night: boolean; roads: RoadGeometry } | null = null;
+
 function publishMasses(map: MapLibreMap, night: number): void {
   if (!sceneOn) {
     if (massStamp !== 'off') setCityDeckLayers([]);
@@ -646,17 +659,24 @@ function publishMasses(map: MapLibreMap, night: number): void {
   const center = map.getCenter();
   const zoom = map.getZoom();
   const ex = meshExaggeration(map);
+  night = settledRoadNight(night, fullNight);
   const viewKey = `${center.lng.toFixed(3)}|${center.lat.toFixed(3)}|${zoom.toFixed(1)}|${night.toFixed(2)}|${ex.toFixed(2)}|${buildingsOn ? 1 : 0}|${horizonRevision()}|${terrainRevision()}`;
   if (viewKey === massStamp) return;
   massStamp = viewKey;
   const cityStarted = performance.now();
+  const painted = night;
   const local = centerInLongmont(center.lng, center.lat);
-  const surface = local && zoom >= STREET_MIN_ZOOM ? longmontPavementLayers(map, night, zoom) : null;
-  const roads = zoom >= STREET_MIN_ZOOM ? buildRoads(map, night, ex, center.lng, center.lat) : emptyRoads();
+  const surface = local && zoom >= STREET_MIN_ZOOM ? longmontPavementLayers(map, painted, zoom) : null;
+  let roads = zoom >= STREET_MIN_ZOOM ? buildRoads(map, painted, ex, center.lng, center.lat) : emptyRoads();
+  const nightPaint = painted >= 0.35;
+  if (roads.fills.length) heldRoads = { night: nightPaint, roads };
+  else if (heldRoads && heldRoads.night === nightPaint && zoom >= STREET_MIN_ZOOM) roads = heldRoads.roads;
   const roadsDrawing = roads.fills.length > 0 && !roads.missedDem;
   if (surface?.pending || (zoom >= STREET_MIN_ZOOM && !roadsDrawing)) waitingForDem = true;
   else waitingForDem = false;
-  suppressStock(map, zoom, zoom >= STREET_MIN_ZOOM && !roadsDrawing);
+  // Stock lines are the cool gray that covers the ribbons when a settle republishes
+  // before the DEM is back. At street zoom they stay hidden.
+  suppressStock(map, zoom, false);
   const surfaceLayers = surface?.layers ?? [];
   if (zoom < STREET_MIN_ZOOM) {
     syncCorridors(map, zoom, [], center.lng, center.lat);
@@ -672,7 +692,7 @@ function publishMasses(map: MapLibreMap, night: number): void {
   if (!showMasses) {
     stockRoadNames(map, true);
     hideFlatFootprints(map, false);
-    const layers = [...surfaceLayers, ...roadLayers(roads, center.lat, night), ...skylineDeck(map, night)];
+    const layers = [...surfaceLayers, ...roadLayers(roads, center.lat, night, zoom), ...skylineDeck(map, night)];
     if (!layers.length && emptyTries < 8) {
       emptyTries += 1;
       massStamp = '';
@@ -871,7 +891,7 @@ function publishMasses(map: MapLibreMap, night: number): void {
     hideFlatFootprints(map, slices.length + rows.length > 0);
     setCityDeckLayers([
       ...surfaceLayers,
-      ...roadLayers(roads, center.lat, night),
+      ...roadLayers(roads, center.lat, night, zoom),
       ...skylineDeck(map, night),
       new TextLayer<StreetGlyph>({
         id: 'tpl-street-names',
@@ -986,6 +1006,15 @@ function publishMasses(map: MapLibreMap, night: number): void {
   const step = () => {
     if (job !== farJob || !sceneOn) {
       farBusy = false;
+      return;
+    }
+    // The seating job captured the day factor. Night has since settled, so
+    // another emit would paint the cool gray over the warm ribbons.
+    if (Math.abs(nightT - night) > 0.2) {
+      farBusy = false;
+      farAgain = false;
+      massStamp = '';
+      schedule(map, 30);
       return;
     }
     if (isCameraMoving()) {
@@ -1134,9 +1163,16 @@ function hook(map: MapLibreMap): void {
 }
 
 /** Drape streets, sidewalks, and seated building masses. Safe to call on every lighting update. */
-export function syncCityScene(map: MapLibreMap, night = nightT): void {
+export function syncCityScene(map: MapLibreMap, night = nightT, fromLighting = false): void {
   sceneOn = true;
-  nightT = Math.max(0, Math.min(1, night));
+  const next = Math.max(0, Math.min(1, night));
+  if (fromLighting) {
+    if (next >= 0.85) fullNight = true;
+    else if (next <= 0.2) fullNight = false;
+  } else if (next >= 0.85) {
+    fullNight = true;
+  }
+  nightT = fullNight ? 1 : next;
   if (!map.getStyle()) return;
   hook(map);
   try {
@@ -1157,6 +1193,8 @@ export function setCityBuildings(map: MapLibreMap, on: boolean): void {
 /** Remove the draped city and give the basemap roads back. */
 export function clearCityScene(map: MapLibreMap): void {
   sceneOn = false;
+  fullNight = false;
+  heldRoads = null;
   roadNamesHeld = false;
   nearHold = new Set();
   shownFar = [];
