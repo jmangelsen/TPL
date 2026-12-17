@@ -1,5 +1,10 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import test from 'node:test';
+import * as Cesium from 'cesium';
+import PrimitivePipeline from '@cesium/engine/Source/Scene/PrimitivePipeline.js';
+import ApproximateTerrainHeights from '@cesium/engine/Source/Core/ApproximateTerrainHeights.js';
 import { cesiumDegreesToMapPitch, cesiumPitchRadians, horizonSkyFraction, mapPitchToCesiumDegrees, poseToView, viewToPose } from './camera';
 import { glowBucket, planRoads, USES_BILLBOARD_LAMPS, jointsFor, clipRoadLine, ROAD_DRAPE_M, roadPixelScale, type GlowRun } from './glow';
 import {
@@ -41,7 +46,8 @@ import {
   waterHex,
 } from './style';
 import { BUILDING_TILE_LIMIT, buildingTiles, lngLatToTile, padBoxTowardHeading, roadTileZoom, tileBounds } from './tiles';
-import { buildingFade, triangulateRing } from './masses';
+import { appendFootprint, buildingFade, emptyMesh, triangulateRing, usableRing } from './masses';
+import { createMassGeometry } from './massGeometry';
 import { haversineM } from '../grid3d/geo';
 import PNG from 'png-js';
 import { cropHeights, decodeTerrarium, parentSample, terrariumHeight } from './terrarium';
@@ -307,6 +313,94 @@ test('building footprints cover the view, and far ones dim instead of disappeari
   assert.ok(buildingFade(20000) > 0.3 && buildingFade(20000) < buildingFade(400));
   const tris = triangulateRing([0, 1, 1, 0], [0, 0, 1, 1]);
   assert.equal(tris.length, 6);
+});
+
+function combineGeometries(geometries: Cesium.Geometry[]) {
+  assert.ok(geometries.length > 0);
+  for (const geometry of geometries) {
+    assert.ok(geometry.attributes.position?.values?.length);
+  }
+  return PrimitivePipeline.combineGeometry({
+    instances: geometries.map((geometry) => new Cesium.GeometryInstance({ geometry })),
+    ellipsoid: Cesium.Ellipsoid.WGS84,
+    projection: new Cesium.GeographicProjection(),
+    elementIndexUintSupported: true,
+    scene3DOnly: false,
+    vertexCacheOptimize: false,
+    compressVertices: false,
+    modelMatrix: Cesium.Matrix4.clone(Cesium.Matrix4.IDENTITY, new Cesium.Matrix4()),
+    createPickOffsets: false,
+  });
+}
+
+test('building, road, and sky geometry survive combineGeometry', () => {
+  assert.equal(usableRing([-105.1, 40.16, -105.1, 40.16, -105.09, 40.16]), null);
+  assert.equal(usableRing([-105.1, 40.16, -105.09, 40.16, -105.08, 40.16]), null);
+  assert.equal(usableRing([-105.1, 40.16, -105.1, 40.16000001, -105.0999, 40.16000001]), null);
+  const block = [-105.101, 40.167, -105.1006, 40.167, -105.1006, 40.1673, -105.101, 40.1673, -105.101, 40.167];
+  assert.ok(usableRing(block));
+  const project = (lng: number, lat: number, height: number): [number, number, number] => {
+    const c = Cesium.Cartesian3.fromDegrees(lng, lat, height);
+    return [c.x, c.y, c.z];
+  };
+  const walls = emptyMesh();
+  const roofs = emptyMesh();
+  appendFootprint(walls, roofs, [-105.1, 40.16, -105.1, 40.16, -105.09, 40.17], 1500, 1512, project);
+  appendFootprint(walls, roofs, [-105.1, 40.16, -105.09, 40.16, -105.08, 40.16, -105.1, 40.16], 1500, 1512, project);
+  assert.equal(walls.indices.length, 0);
+  assert.equal(roofs.indices.length, 0);
+  appendFootprint(walls, roofs, block, 1500, 1512, project);
+  const other = [-105.11, 40.15, -105.1096, 40.15, -105.1096, 40.1504, -105.11, 40.1504];
+  appendFootprint(walls, roofs, other, 1520, 1530, project);
+  const wallGeometry = createMassGeometry(walls, { red: 0.08, green: 0.12, blue: 0.18, alpha: 1 });
+  const roofGeometry = createMassGeometry(roofs, { red: 0.12, green: 0.16, blue: 0.24, alpha: 0.84 });
+  assert.ok(wallGeometry?.attributes.position?.values?.length);
+  assert.ok(roofGeometry?.attributes.position?.values?.length);
+  assert.equal(createMassGeometry(emptyMesh(), { red: 1, green: 1, blue: 1, alpha: 1 }), undefined);
+  const combined = combineGeometries([wallGeometry, roofGeometry]);
+  assert.ok(combined.geometries[0].attributes.position3DHigh.values.length > 0);
+  assert.ok(combined.geometries[0].attributes.position3DLow.values.length > 0);
+  assert.ok(combined.geometries[0].attributes.color.values.length > 0);
+
+  const stripped = createMassGeometry(walls, { red: 1, green: 1, blue: 1, alpha: 1 });
+  assert.ok(stripped);
+  Cesium.GeometryPipeline.encodeAttribute(stripped, 'position', 'position3DHigh', 'position3DLow');
+  assert.equal(stripped.attributes.position, undefined);
+  assert.throws(() => PrimitivePipeline.combineGeometry({
+    instances: [new Cesium.GeometryInstance({ geometry: stripped })],
+    ellipsoid: Cesium.Ellipsoid.WGS84,
+    projection: new Cesium.GeographicProjection(),
+    elementIndexUintSupported: true,
+    scene3DOnly: false,
+    vertexCacheOptimize: false,
+    compressVertices: false,
+    modelMatrix: Cesium.Matrix4.clone(Cesium.Matrix4.IDENTITY, new Cesium.Matrix4()),
+    createPickOffsets: false,
+  }), (err: unknown) => err instanceof TypeError && /values/.test((err as Error).message));
+
+  const sky = Cesium.EllipsoidGeometry.createGeometry(new Cesium.EllipsoidGeometry({
+    radii: new Cesium.Cartesian3(12000000, 12000000, 12000000),
+    vertexFormat: Cesium.MaterialAppearance.MaterialSupport.TEXTURED.vertexFormat,
+    stackPartitions: 8,
+    slicePartitions: 8,
+  }));
+  assert.ok(sky?.attributes.position?.values?.length);
+  assert.doesNotThrow(() => combineGeometries([sky]));
+
+  const heightsPath = createRequire(import.meta.url).resolve('@cesium/engine/Source/Assets/approximateTerrainHeights.json');
+  ApproximateTerrainHeights._terrainHeights = JSON.parse(readFileSync(heightsPath, 'utf8'));
+  const createRoad = (Cesium.GroundPolylineGeometry as unknown as {
+    createGeometry: (geometry: Cesium.GroundPolylineGeometry) => Cesium.Geometry | undefined;
+  }).createGeometry;
+  const road = createRoad(new Cesium.GroundPolylineGeometry({
+    positions: Cesium.Cartesian3.fromDegreesArray([-105.11, 40.16, -105.1, 40.165, -105.09, 40.17]),
+    width: 4,
+    granularity: 80,
+  }));
+  assert.ok(road?.attributes.position?.values?.length);
+  assert.doesNotThrow(() => combineGeometries([road]));
+  const duplicates = clipRoadLine([[-105.1, 40.16], [-105.1, 40.16]], -105.1, 40.16);
+  assert.equal(duplicates.length, 0);
 });
 
 test('road drapes stay off the near plane and short of the horizon', () => {

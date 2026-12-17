@@ -106,12 +106,50 @@ export function emptyMesh(): MeshDraft {
   return { positions: [], indices: [] };
 }
 
-function openRing(flat: number[]): number[] {
+function ringAreaM2(flat: number[]): number {
   const n = flat.length / 2;
-  if (n >= 2 && flat[0] === flat[flat.length - 2] && flat[1] === flat[flat.length - 1]) {
-    return flat.slice(0, -2);
+  const lat0 = (flat[1] * Math.PI) / 180;
+  const cos = Math.max(0.2, Math.cos(lat0));
+  let area = 0;
+  for (let i = 0; i < n; i++) {
+    const j = (i + 1) % n;
+    const ax = flat[i * 2] * 111320 * cos;
+    const ay = flat[i * 2 + 1] * 110540;
+    const bx = flat[j * 2] * 111320 * cos;
+    const by = flat[j * 2 + 1] * 110540;
+    area += ax * by - bx * ay;
   }
-  return flat;
+  return Math.abs(area) * 0.5;
+}
+
+/**
+ * A ring Cesium can extrude. Consecutive duplicates and a repeated closing
+ * point are removed. Collinear, empty, and sub-meter slivers are rejected
+ * so they never become a geometry with a missing attribute.
+ */
+export function usableRing(flat: number[]): number[] | null {
+  if (flat.length < 6 || flat.length % 2 !== 0) return null;
+  const cleaned: number[] = [];
+  const n = flat.length / 2;
+  for (let i = 0; i < n; i++) {
+    const x = flat[i * 2];
+    const y = flat[i * 2 + 1];
+    if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
+    if (cleaned.length >= 2) {
+      const px = cleaned[cleaned.length - 2];
+      const py = cleaned[cleaned.length - 1];
+      if (Math.abs(px - x) < 1e-7 && Math.abs(py - y) < 1e-7) continue;
+    }
+    cleaned.push(x, y);
+  }
+  if (cleaned.length >= 6) {
+    const dx = Math.abs(cleaned[0] - cleaned[cleaned.length - 2]);
+    const dy = Math.abs(cleaned[1] - cleaned[cleaned.length - 1]);
+    if (dx < 1e-7 && dy < 1e-7) cleaned.splice(cleaned.length - 2, 2);
+  }
+  if (cleaned.length < 6) return null;
+  if (ringAreaM2(cleaned) < 0.5) return null;
+  return cleaned;
 }
 
 /**
@@ -126,9 +164,9 @@ export function appendFootprint(
   top: number,
   project: (lng: number, lat: number, height: number) => [number, number, number],
 ): void {
-  const ring = openRing(flat);
+  const ring = usableRing(flat);
+  if (!ring || !(top > ground)) return;
   const n = ring.length / 2;
-  if (n < 3 || !(top > ground)) return;
   const xs: number[] = [];
   const ys: number[] = [];
   const bottom: [number, number, number][] = [];
@@ -136,10 +174,13 @@ export function appendFootprint(
   for (let i = 0; i < n; i++) {
     const lng = ring[i * 2];
     const lat = ring[i * 2 + 1];
+    const b = project(lng, lat, ground);
+    const u = project(lng, lat, top);
+    if (!b.every(Number.isFinite) || !u.every(Number.isFinite)) return;
     xs.push(lng);
     ys.push(lat);
-    bottom.push(project(lng, lat, ground));
-    upper.push(project(lng, lat, top));
+    bottom.push(b);
+    upper.push(u);
   }
   const wallBase = walls.positions.length / 3;
   for (let i = 0; i < n; i++) {
@@ -153,6 +194,10 @@ export function appendFootprint(
     walls.indices.push(v, v + 1, v + 2, v, v + 2, v + 3);
   }
   const tris = triangulateRing(xs, ys);
+  if (tris.length < 3 || tris.length % 3 !== 0) return;
+  for (const index of tris) {
+    if (index < 0 || index >= n) return;
+  }
   const roofBase = roof.positions.length / 3;
   for (const p of upper) roof.positions.push(p[0], p[1], p[2]);
   for (const index of tris) roof.indices.push(roofBase + index);

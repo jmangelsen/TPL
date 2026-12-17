@@ -81,6 +81,7 @@ import {
   waterHex,
 } from './style';
 import { buildingTiles, coveringTiles, headingAim, padBoxTowardHeading, roadTileZoom } from './tiles';
+import { createMassGeometry } from './massGeometry';
 import { appendFootprint, buildingFade, emptyMesh, footprintDistance, massBucket, type MeshDraft } from './masses';
 import { createTerrariumTerrain } from './terrain';
 import { readVectorTile, type VectorItem } from './vector';
@@ -762,27 +763,8 @@ export function mountCesium(
     }
   }
   function addMass(mesh: MeshDraft, color: Cesium.Color) {
-    if (mesh.indices.length < 3 || mesh.positions.length < 9) return;
-    const positions = new Float64Array(mesh.positions);
-    const vertexCount = positions.length / 3;
-    const geometry = Cesium.GeometryPipeline.encodeAttribute(new Cesium.Geometry({
-      attributes: {
-        position: new Cesium.GeometryAttribute({
-          componentDatatype: Cesium.ComponentDatatype.DOUBLE,
-          componentsPerAttribute: 3,
-          values: positions,
-        }),
-        color: new Cesium.GeometryAttribute({
-          componentDatatype: Cesium.ComponentDatatype.UNSIGNED_BYTE,
-          componentsPerAttribute: 4,
-          normalize: true,
-          values: massColor(vertexCount, color),
-        }),
-      } as Cesium.GeometryAttributes,
-      indices: vertexCount > 65535 ? new Uint32Array(mesh.indices) : new Uint16Array(mesh.indices),
-      primitiveType: Cesium.PrimitiveType.TRIANGLES,
-      boundingSphere: Cesium.BoundingSphere.fromVertices(positions),
-    }), 'position', 'position3DHigh', 'position3DLow');
+    const geometry = createMassGeometry(mesh, color);
+    if (!geometry) return;
     const translucent = color.alpha < 0.999;
     const prim = new Cesium.Primitive({
       geometryInstances: new Cesium.GeometryInstance({ geometry }),
@@ -1455,22 +1437,6 @@ void main() {
   out_FragColor = czm_gammaCorrect(v_color);
 }
 `;
-
-function massColor(count: number, color: Cesium.Color): Uint8Array {
-  const bytes = new Uint8Array(count * 4);
-  const r = Math.round(Cesium.Math.clamp(color.red, 0, 1) * 255);
-  const g = Math.round(Cesium.Math.clamp(color.green, 0, 1) * 255);
-  const b = Math.round(Cesium.Math.clamp(color.blue, 0, 1) * 255);
-  const a = Math.round(Cesium.Math.clamp(color.alpha, 0, 1) * 255);
-  for (let i = 0; i < count; i++) {
-    const o = i * 4;
-    bytes[o] = r;
-    bytes[o + 1] = g;
-    bytes[o + 2] = b;
-    bytes[o + 3] = a;
-  }
-  return bytes;
-}
 
 function buildNightSky(): Cesium.Primitive {
   const radius = 12000000;
