@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   BUILDING_TILE_ZOOM,
+  boundsContain,
   buildingTilesForView,
   childrenAtZoom,
   tileBounds,
@@ -42,4 +43,9 @@ test('a coarse horizon tile keeps only the zoom-14 children that intersect the v
   assert.equal(wanted[0].z, 14);
   assert.equal(wanted[0].x, one.x);
   assert.equal(wanted[0].y, one.y);
+});
+
+test('a bounds box that misses the camera is not the town', () => {
+  assert.equal(boundsContain(-105.2, 40.12, -105.0, 40.22, -105.1, 40.16), true);
+  assert.equal(boundsContain(-92.2, 33.0, -91.8, 33.4, -105.05, 40.55), false);
 });

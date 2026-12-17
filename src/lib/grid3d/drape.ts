@@ -91,8 +91,8 @@ export function syncDrapedLayers(map: Map, solar: DrapePolygon[], footprints: Dr
       type: 'fill',
       source: SOLAR_SOURCE_ID,
       paint: {
-        'fill-color': '#121820',
-        'fill-opacity': 0.22,
+        'fill-color': '#0c1218',
+        'fill-opacity': 0.08,
       },
     });
   }

@@ -10,6 +10,7 @@ import { clearRangeRelief, syncRangeRelief } from './rangeRelief';
 import { clearPeakLayer } from './horizon';
 import { watchTerrainLoads } from './drawnElevation';
 import { sharpenDistantTerrain } from './terrainLod';
+import { sharpenTerrainDrape } from './groundStyle';
 import { attachSceneLighting, skyFor } from './lighting';
 import { clearNightLayers } from './night';
 
@@ -151,6 +152,7 @@ export function syncMeshExaggeration(map: Map, reapply = false): number {
   host.__tplExaggeration = next;
   const current = map.getTerrain()?.exaggeration;
   if (!map.getTerrain()) return next;
+  try { sharpenTerrainDrape(map); } catch { /* drape optional */ }
   try { sharpenDistantTerrain(map); watchTerrainLoads(map); } catch { /* terrain not up yet */ }
   if (current == null) {
     applyExaggeration(map, next);
@@ -208,7 +210,10 @@ export function syncDrapedSheets(map: Map, on: boolean): void {
   }
   for (const id of ids) {
     if (!map.getLayer(id)) continue;
-    const waterFill = id === 'water' || id.startsWith('water');
+    // Vector ground and water stay painted. The fade is only for the stress sheets
+    // and the old hatched landcover, which the vector layers replace.
+    if (id === 'water' || id === 'tpl-landcover' || id === 'tpl-landuse' || id === 'water-lakes-fill') continue;
+    const waterFill = id.startsWith('water');
     const sheet = SHEET_IDS.has(id) || id.startsWith('landcover') || id.startsWith('landuse') || id.startsWith('live-') || waterFill;
     if (!sheet) continue;
     if (on) {
@@ -340,6 +345,7 @@ export function applyCamera3d(map: Map, on: boolean, animate: boolean): () => vo
       const exaggeration = clampTerrainExaggeration(exaggerationForZoom(map.getZoom(), host.__tplCloseExaggeration));
       host.__tplExaggeration = exaggeration;
       map.setTerrain({ source: TERRAIN_SOURCE_ID, exaggeration });
+      sharpenTerrainDrape(map);
       sharpenDistantTerrain(map);
       watchTerrainLoads(map);
       host.__tplTerrainError = '';

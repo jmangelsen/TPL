@@ -5,6 +5,7 @@ import type { ExpressionSpecification, GeoJSONFeature, LayerSpecification, Sourc
 import { BASEMAP_STYLE, DC_DIAMOND_ID, ensureDiamondImage, installMissingStyleImages } from '../../lib/basemap';
 import { loadMapData, type MapData } from '../../lib/mapData';
 import { FilterPanel } from './FilterPanel';
+import { MapContextMenu } from './MapContextMenu';
 import { InfoCard, type InspectedFeature, type InspectedKind } from './InfoCard';
 import { loadNationalSearchIndex } from '../../lib/searchIndex';
 import { isAddressSuggestion } from '../../lib/geocode/types';
@@ -23,6 +24,8 @@ import { openOutageLinePopup, OUTAGE_LINE_LAYER_IDS, registerOutageLineLayers } 
 import { BasemapToggle } from './basemap/BasemapToggle';
 import { readBasemap, syncImagery, USGS_IMAGERY_SOURCE, writeBasemap, type BasemapMode } from './basemap/imagery';
 import { syncLongmontGround } from './basemap/groundCover';
+import { cameraSun, subscribeLighting, getLighting } from '../../lib/terrain/lighting';
+import { nightFactor } from '../../lib/terrain/sun';
 import { TerrainReadout, TerrainToggle } from './terrain/TerrainControl';
 import { NorthReset, View3dToggle } from './terrain/View3dControl';
 import { usePlantColumns, useTerrainCamera, useVoltageLift } from './terrain/useRelief';
@@ -266,6 +269,8 @@ const txColorExpr = (): ExpressionSpecification => [
       touchPitch: false,
       canvasContextAttributes: { antialias: true },
       fadeDuration: 0,
+      // A skirt is the vertical cliff between a near tile and a coarser far tile.
+      terrainSkirtLength: 'none',
       pixelRatio: Math.min(2, window.devicePixelRatio || 1),
       maxTileCacheSize: 480,
     });
@@ -1150,11 +1155,19 @@ const txColorExpr = (): ExpressionSpecification => [
     if (!map || !layersAdded) return;
     writeBasemap(basemap);
     syncImagery(map, basemap === 'satellite');
-    syncLongmontGround(map, {
-      rich: gridView === 'realistic',
-      close: viewZoom >= 15,
-      satellite: basemap === 'satellite',
-    });
+    const paintGround = () => {
+      const pose = cameraSun(map).pose;
+      const preset = getLighting().preset;
+      const night = preset === 'night' ? 1 : preset === 'day' ? 0 : nightFactor(pose.altitudeDeg);
+      syncLongmontGround(map, {
+        rich: gridView === 'realistic',
+        close: viewZoom >= 15,
+        satellite: basemap === 'satellite',
+        night,
+      });
+    };
+    paintGround();
+    return subscribeLighting(paintGround);
   }, [basemap, layersAdded, gridView, viewZoom]);
 
   useEffect(() => {
@@ -1349,6 +1362,25 @@ const txColorExpr = (): ExpressionSpecification => [
       <TerrainReadout mapRef={mapRef} enabled={hillshade && mapLoaded && !mode3d} />
       <MapShortcuts mapRef={mapRef} mode3d={mode3d} setMode3d={setMode3d} />
       <ClashMarkers mapRef={mapRef} ready={mapLoaded} />
+      <MapContextMenu
+        mapRef={mapRef}
+        layerVis={{
+          plants: plantsVisible,
+          transmission: transmissionVisible,
+          substations: substationsVisible,
+          dataCenters: dcsVisible,
+          water: waterVisible,
+        }}
+        onToggleLayer={(key) => {
+          if (key === 'plants') setPlantsVisible(!plantsVisible);
+          if (key === 'substations') setSubstationsVisible(!substationsVisible);
+          if (key === 'dataCenters') setDcsVisible(!dcsVisible);
+          if (key === 'transmission') setTransmissionVisible(!transmissionVisible);
+          if (key === 'water') setWaterVisible(!waterVisible);
+        }}
+        txBands={txBands}
+        onToggleTxBand={(band: string) => setTxBands(prev => ({ ...prev, [band]: !prev[band] }))}
+      />
       <FilterPanel
         onSearchSelect={(result) => {
           const map = mapRef.current;

@@ -54,7 +54,12 @@ export function farBuildingMaterial(night: number): {
 }
 
 export function farBuildingColor(night: number): [number, number, number, number] {
-  return night >= 0.35 ? [108, 116, 126, 255] : [164, 156, 144, 255];
+  // Dim warm mass. A cool light grey reads as an untextured placeholder slab.
+  return night >= 0.35 ? [92, 78, 68, 255] : [164, 156, 144, 255];
+}
+
+export function farRoofColor(night: number): [number, number, number, number] {
+  return night >= 0.35 ? [118, 98, 82, 255] : [148, 140, 128, 255];
 }
 
 /**
@@ -204,6 +209,32 @@ export function ribbonPixels(widthM: number, lat: number, zoom: number): number 
 }
 
 /**
+ * Pixel floor for z12–14, where an 8 m street is under a pixel and disappears
+ * into the ground. The floor holds through zoom 14 and gives way to the meter
+ * width by zoom 15.2. The casing is wider than the fill so the edge reads.
+ */
+export function roadMinPixels(cls: string, zoom: number): { fill: number; casing: number } {
+  const z = Number.isFinite(zoom) ? zoom : 13;
+  const span = Math.min(1, Math.max(0, (z - 14) / 1.25));
+  const wide = cls === 'motorway' || cls === 'trunk' ? 3.6
+    : cls === 'primary' || cls === 'secondary' ? 3.0
+    : cls === 'tertiary' ? 2.6
+    : 2.2;
+  const fill = wide + (0.55 - wide) * span;
+  const casing = fill + 1.35 + (0.25 - 1.35) * span;
+  return { fill, casing };
+}
+
+/**
+ * Night factor used to paint roads. Once the preset has settled on full night,
+ * a follow-up pass that still carries the day factor must not repaint the cool gray.
+ */
+export function settledRoadNight(followUp: number, fullNight: boolean): number {
+  if (fullNight) return 1;
+  return Math.max(0, Math.min(1, followUp));
+}
+
+/**
  * Night asphalt under streetlights. Warm-neutral, and lighter than the day
  * analysis gray, so the network still reads as a lit city. Arterials are a
  * step lighter than residential. Yellow and orange stay with the voltage bands.
@@ -227,14 +258,15 @@ export function nightRoadRgb(cls: string): [number, number, number] {
  * classes shift onto the lit asphalt, which is what has to reach the screen.
  */
 export function streetColor(cls: string, night: number): string {
+  // Cool and light against the near-black land. Blue stays above red, clear of voltage yellow and orange.
   const day: Record<string, string> = {
-    motorway: '#9eb0c4',
-    trunk: '#8ea0b4',
-    primary: '#b7c3d0',
-    secondary: '#9aa6b4',
-    tertiary: '#8894a2',
+    motorway: '#d5e0ec',
+    trunk: '#c9d6e4',
+    primary: '#d0dbe8',
+    secondary: '#c3d0de',
+    tertiary: '#b6c5d4',
   };
-  const hex = day[cls] ?? '#8d97a3';
+  const hex = day[cls] ?? '#a9b9c9';
   if (night < 0.35) return hex;
   const n = Number.parseInt(hex.slice(1), 16);
   const toward = nightRoadRgb(cls);
@@ -261,7 +293,8 @@ export function asphaltEdgeColor(night: number): string {
 
 /** One casing, darker than the fill. Night is a warm curb, not a black gap and not a voltage hue. */
 export function roadCasingColor(night: number): string {
-  return night >= 0.35 ? '#3a342e' : '#3a424c';
+  // A near-black night casing draws a second road beside the asphalt. The edge stays warm and darker than the fill.
+  return night >= 0.35 ? '#5c5248' : '#121820';
 }
 
 export function concreteColor(night: number): string {

@@ -3,6 +3,7 @@
 import { FUEL_PALETTE, PLANT_CAPACITY_FILTER as PLANT_MW_FILTER, VOLTAGE_TIERS } from './gridStyle';
 import { primaryNameField } from './map/labels';
 import { BASEMAP_WATER, BASEMAP_WATERWAY, basemapWaterwayWidth } from './terrain/cityStyle';
+import { ensureVectorGround } from './terrain/groundStyle';
 
 export const TX_BAND_DEFS = VOLTAGE_TIERS.map((tier) => ({
   id: tier.id,
@@ -206,10 +207,14 @@ export function restyleBasemap(map: any) {
       set(id, 'line-width', basemapWaterwayWidth());
       set(id, 'line-opacity', 0.72);
     }
-    else if (l.type === 'fill' && (l.paint?.['fill-pattern'] || /pattern|hatch/i.test(id))) hide(id);
-    else if (l.type === 'fill' && id.startsWith('landcover')) set(id, 'fill-color', T.land);
-    else if (id === 'landuse_park' || id === 'landcover_wood') set(id, 'fill-color', '#070a0e');
-    else if (id === 'landuse_residential') set(id, 'fill-color', '#06080c');
+    else if (l.type === 'fill' && /pattern|hatch/i.test(id) && !id.startsWith('landcover') && !id.startsWith('landuse')) hide(id);
+    else if (id === 'landcover_wood' || id === 'landcover_grass' || id === 'landcover_ice_shelf' || id === 'landcover_glacier') {
+      try { map.setPaintProperty(id, 'fill-pattern', undefined); } catch { /* solid color instead of a hatch */ }
+      try { map.setLayoutProperty(id, 'visibility', 'none'); } catch { /* tpl-landcover replaces it */ }
+    }
+    else if (id === 'landuse_park' || id === 'landuse_residential') {
+      try { map.setLayoutProperty(id, 'visibility', 'none'); } catch { /* tpl-landuse replaces it */ }
+    }
     else if (id === 'building' || id.startsWith('aeroway') || id.startsWith('road_area')) hide(id);
     else if (id.startsWith('railway') || id.startsWith('road_pier')) hide(id);
     else if (id.startsWith('highway') && l.type === 'line') {
@@ -243,6 +248,7 @@ export function restyleBasemap(map: any) {
   ensureHighwayShields(map);
   liftRoadNames(map);
   keepLabelsInFrame(map);
+  try { ensureVectorGround(map, 0); } catch { /* ground fills are optional until the vector source exists */ }
 }
 
 /** Drop glyphs that would paint past the screen edge, and keep type a constant pixel size when pitched. */

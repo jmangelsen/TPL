@@ -34,6 +34,31 @@ const WORLD_VEIL = {
   },
 };
 
+export const GROUND_SHEET_IDS = [
+  'tpl-usgs-imagery',
+  'tpl-night-veil',
+  'tpl-hillshade',
+  'tpl-viirs',
+  'tpl-viirs-horizon',
+] as const;
+
+/**
+ * Park the veil, hillshade, and city-light drape immediately under the deck
+ * (or under the stock highway lines when the deck is not up yet). A sheet
+ * that lands after the ribbons is what repaints a warm road cool once the
+ * sky has settled.
+ */
+export function placeGroundSheets(layerIds: readonly string[]): string[] {
+  const sheets = new Set<string>(GROUND_SHEET_IDS);
+  const moving = layerIds.filter((id) => sheets.has(id));
+  const rest = layerIds.filter((id) => !sheets.has(id));
+  const deckAt = rest.findIndex((id) => id.startsWith('deck-layer-group'));
+  const highwayAt = rest.findIndex((id) => id.startsWith('highway_') && !id.startsWith('highway_name'));
+  const at = deckAt >= 0 ? deckAt : highwayAt;
+  if (at < 0) return [...moving, ...rest];
+  return [...rest.slice(0, at), ...moving, ...rest.slice(at)];
+}
+
 /** First place label, so the drape sits under names, grid lines, plants, and substations. */
 function drapeAnchor(map: Map): string | undefined {
   const layers = map.getStyle()?.layers ?? [];
@@ -52,7 +77,12 @@ function drapeAnchor(map: Map): string | undefined {
  * Later moveLayer calls sit closer to the labels, so the lights stay on top of the veil.
  */
 function stackDrape(map: Map): void {
-  const anchor = drapeAnchor(map);
+  const ids = map.getStyle()?.layers?.map((layer) => layer.id) ?? [];
+  const ordered = placeGroundSheets(ids);
+  const anchor = ordered.find((id, index) => {
+    const prev = ordered[index - 1];
+    return prev != null && (GROUND_SHEET_IDS as readonly string[]).includes(prev) && !(GROUND_SHEET_IDS as readonly string[]).includes(id);
+  }) ?? drapeAnchor(map);
   if (!anchor) return;
   for (const id of [IMAGERY_LAYER, VEIL_LAYER, HILLSHADE_LAYER, VIIRS_LAYER, HORIZON_LAYER]) {
     if (!map.getLayer(id) || id === anchor) continue;

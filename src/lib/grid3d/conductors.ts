@@ -28,9 +28,18 @@ export function seatConductor(span: SpanDraft, terrain: TerrainFn, sampleM = 24)
   if (samples.length < 2 || span.path.length < 2) return null;
   const start = span.path[0];
   const end = span.path[span.path.length - 1];
-  const z0 = terrain(start[0], start[1]);
-  const z1 = terrain(end[0], end[1]);
-  if (z0 == null || z1 == null) return null;
+  let z0 = terrain(start[0], start[1]);
+  let z1 = terrain(end[0], end[1]);
+  // One missing sample used to drop the whole span, which drew the 230 kV line as dashes.
+  if (z0 == null) z0 = z1;
+  if (z1 == null) z1 = z0;
+  if (z0 == null || z1 == null) {
+    const mid = samples[Math.floor(samples.length / 2)];
+    const held = mid ? terrain(mid[0], mid[1]) : null;
+    if (held == null) return null;
+    z0 = held;
+    z1 = held;
+  }
   const sag = sagMeters(span.lengthM, span.voltageKv);
   const tSamples = samples.map((_, index) => {
     const t = index / (samples.length - 1);

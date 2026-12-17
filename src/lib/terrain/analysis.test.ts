@@ -28,6 +28,8 @@ import {
   distanceOpacity,
   horizonSeam,
   keepLamp,
+  lampPoolScale,
+  midZoomDim,
   lampGain,
   lampReach,
   lodScale,
@@ -40,9 +42,12 @@ import {
   styleLamp,
   type NightPoint,
 } from './nightPoints.ts';
+import { settledRoadNight, streetColor } from './cityStyle.ts';
+import { placeGroundSheets } from './night.ts';
 import { duskFactor, effectiveDate, nightFactor, sunPose } from './sun.ts';
 import { skyFor } from './lighting.ts';
 import './cityStyle.test.ts';
+import '../../components/map/basemap/groundCover.test.ts';
 import './roadGrade.test.ts';
 
 function assert(cond: boolean, msg: string): void {
@@ -320,6 +325,23 @@ function near(actual: number, expected: number, tol: number, msg: string): void 
   });
   assert(ranged.length > 0 && ranged.length < arterial.length, 'lamps stop past the outer range');
   assert(ranged[ranged.length - 1].core[3] < arterial[0].core[3], 'distance dims the outer lamps');
+  assert(midZoomDim(13.4) >= 0.75 && midZoomDim(15.2) === 1, 'z13 keeps most of the lamp and z15 is full');
+  assert(lampPoolScale(15.2) > lampPoolScale(13.4) && lampPoolScale(13.4) > 1, 'closer zoom widens the pool instead of culling it');
+  const close = roadLights('residential', line, 15.2, 39.74, () => 0.6);
+  const mid = roadLights('residential', line, 13.4, 39.74, () => 0.6);
+  assert(close.length >= mid.length && mid.length > 0, 'zooming from z13 to z15 does not drop lamps');
+  assert(styleLamp(-104.99, 39.74, 'arterial', 1).haloPx * lampPoolScale(15.2) >= 8, 'a z15 pool covers enough ground to read');
+  assert(streetColor('primary', settledRoadNight(0, true)) === streetColor('primary', 1), 'night color survives a day-factor follow-up');
+  const covered = [
+    'highway_minor',
+    'deck-layer-group-before:highway_name_other',
+    'tpl-night-veil',
+    'tpl-hillshade',
+    'highway_name_other',
+  ];
+  const seated = placeGroundSheets(covered);
+  const deckAt = seated.findIndex((id) => id.startsWith('deck-layer-group'));
+  assert(seated.indexOf('tpl-night-veil') < deckAt && seated.indexOf('tpl-hillshade') < deckAt, 'the veil and hillshade stay under the ribbons');
 }
 
 console.log('terrain analysis tests passed');

@@ -7,6 +7,7 @@ import { toneFromUnit } from './blackMarble';
 import { insideMappedLamps } from '../places/localExtract';
 import { sampleSeatingTerrain } from './drawnElevation';
 import { snapRoadEdge } from './roadSeat';
+import { bumpCityRefresh } from './cityRefresh';
 import { syncHorizonMarble } from './night';
 import { setNightDeckLayers } from './nightBridge';
 import {
@@ -286,6 +287,20 @@ function lampView(map: Map): { field: LampField; box: LineBounds } {
     box = view;
   }
   return { field, box };
+}
+
+/** Horizon roads past the loaded vector tiles, so ribbons don't stop on a tile edge. */
+export function horizonRoadLines(map: Map): { cls: string; line: [number, number][] }[] {
+  const loaded = loadedRoadTiles(map);
+  const out: { cls: string; line: [number, number][] }[] = [];
+  for (const item of featurePoints.values()) {
+    if (item.kind !== 'road' || !item.horizon) continue;
+    const mid = item.line[Math.floor(item.line.length / 2)];
+    if (!mid) continue;
+    if (loaded.size && roadTileCovered(mid[0], mid[1], loaded)) continue;
+    out.push({ cls: item.cls, line: item.line });
+  }
+  return out;
 }
 
 function tilesCovering(box: LineBounds, z: number): { x: number; y: number }[] {
@@ -604,18 +619,29 @@ function publish(map: Map, data: Seated[], note: string): void {
   }
   const chunks = chunkPairs(data, lampChunkSize(elementLimit(map)));
   try {
-    setNightDeckLayers(chunks.map((rows, index) => new ScatterplotLayer<Seated>({
-      id: `tpl-night-points-${index}`,
-      data: rows,
-      pickable: false,
-      stroked: false,
-      radiusUnits: 'pixels',
-      radiusMinPixels: 0.8,
-      getPosition: (d) => d.position,
-      getFillColor: (d) => premultiplyLamp(d.color),
-      getRadius: (d) => d.radius,
-      parameters: LAMP_BLEND,
-    })));
+    setNightDeckLayers(chunks.map((rows, index) => {
+      // Scatterplot's prop type omits material. Pass it in the constructor so the
+      // frozen props object already carries unlit. Assigning it afterwards throws.
+      return new ScatterplotLayer<Seated>({
+        id: `tpl-night-points-${index}`,
+        data: rows,
+        pickable: false,
+        stroked: false,
+        radiusUnits: 'pixels',
+        radiusMinPixels: 1.8,
+        getPosition: (d) => d.position,
+        getFillColor: (d) => premultiplyLamp(d.color),
+        getRadius: (d) => d.radius,
+        parameters: LAMP_BLEND,
+        material: {
+          unlit: true,
+          ambient: 1,
+          diffuse: 0,
+          shininess: 1,
+          specularColor: [0, 0, 0],
+        },
+      } as ConstructorParameters<typeof ScatterplotLayer<Seated>>[0]);
+    }));
   } catch (err) {
     console.warn('[night] lamp layer failed', err);
     setNightDeckLayers([]);
@@ -715,6 +741,7 @@ async function rebuild(map: Map): Promise<void> {
       if (quick.lamps === 0 && seatTries < 12) scheduleRebuild(map, 280);
     }
     await loadHorizonRoads(map, box, zoom, loaded);
+    bumpCityRefresh();
     if (token !== generation || !wasOn) return;
     const ready = `${digest}|${featurePoints.size}|${loaded.size}`;
     const radiance = await radianceFor(box);

@@ -8,6 +8,7 @@ import {
   maxGradeForClass,
   ribbonQuads,
   bridgeDeck,
+  coveredRoadRuns,
   overlapEnds,
   smoothRoadProfile,
 } from './roadGrade.ts';
@@ -218,6 +219,15 @@ function eastLine(lng: number, lat: number, count: number, stepM: number): [numb
   };
   near(span(flat), half * 2, 0.4, 'a quad is the meter width');
   near(span(wide), span(flat), 0.05, 'relief does not change the meter width');
+}
+
+{
+  const line = eastLine(-105.05, 40.55, 12, 20);
+  const hole = (lng: number): number | null => (lng > line[4][0] && lng < line[7][0] ? null : 1520);
+  const runs = coveredRoadRuns(line, hole, 20);
+  assert(runs.length === 2, 'a DEM hole splits the road instead of dropping it');
+  const across = runs.some((run) => run[0].lng < line[4][0] && run[run.length - 1].lng > line[7][0]);
+  assert(!across, 'the hole is not bridged');
 }
 
 console.log('road grade tests passed');

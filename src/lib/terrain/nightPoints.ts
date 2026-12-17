@@ -310,11 +310,22 @@ export function lampGain(unit: number, zoom: number): number {
 /** Pale warm white. Kept off the orange used for 230 kV lines. */
 const WARM_WHITE: [number, number, number] = [255, 236, 210];
 
-/** Mid zoom stays dim. The lamps are not removed. */
+/**
+ * Mid zoom stays a step under full so a lamp does not outshine a transmission line.
+ * z13 is close to full: the old 0.58 left the city at about three quarters of the
+ * earlier glow. Far lamps are dimmed by distance, not removed.
+ */
 export function midZoomDim(zoom: number): number {
-  if (zoom >= 15) return 1;
-  if (zoom <= 11) return 0.16;
-  return 0.16 + ((zoom - 11) / 4) * 0.84;
+  if (zoom >= 13.2) return 1;
+  if (zoom <= 10.5) return 0.34;
+  return 0.34 + ((zoom - 10.5) / 2.7) * 0.66;
+}
+
+/** Wider pools up close, where a 4 px halo lights only a handful of ground pixels. */
+export function lampPoolScale(zoom: number): number {
+  if (zoom >= 14.5) return 1.85;
+  if (zoom <= 11.5) return 1.2;
+  return 1.2 + ((zoom - 11.5) / 3) * 0.65;
 }
 
 /** Tiny warm core plus a wide soft pool. Town light stays below the line color. */
@@ -327,9 +338,9 @@ export function styleLamp(
   const jitter = 0.9 + hash01(lng * 8.1, lat * 3.7) * 0.2;
   const roleGain = role === 'residential' ? 0.62 : role === 'downtown' || role === 'industrial' ? 0.9 : 0.75;
   const g = Math.max(0.2, Math.min(1, gain * jitter * roleGain));
-  const coreA = Math.round(Math.min(136, 80 * g));
-  const haloA = Math.round(Math.min(30, 22 * g));
-  const haloPx = (role === 'downtown' || role === 'industrial' ? 5.4 : role === 'arterial' ? 4.6 : 3.9) * jitter;
+  const coreA = Math.round(Math.min(150, 88 * g));
+  const haloA = Math.round(Math.min(140, 96 * g));
+  const haloPx = (role === 'downtown' || role === 'industrial' ? 14 : role === 'arterial' ? 12 : 10) * jitter;
   return {
     core: [WARM_WHITE[0], WARM_WHITE[1], WARM_WHITE[2], coreA],
     halo: [255, 214, 176, haloA],
@@ -367,12 +378,13 @@ export function roadLights(
     const dist = field ? groundMeters(field.lng, field.lat, lng, lat) : 0;
     if (field && dist >= field.outerM) continue;
     const lod = field ? distanceLod(dist, field.nearM, field.outerM) : 1;
-    if (lod > 1.05 && hash01(lng, lat) > 1 / lod) continue;
     const unit = radiance(lng, lat);
     if (!keepLamp(lng, lat, unit, zoom, style.priority)) continue;
     const look = styleLamp(lng, lat, style.role, lampGain(unit, zoom));
-    const opacity = (field ? distanceOpacity(dist, field.fullM, field.outerM) : 1) * midZoomDim(zoom);
-    if (opacity < 0.04) continue;
+    look.haloPx *= lampPoolScale(zoom);
+    const farDim = lod > 1.05 ? 1 / lod : 1;
+    const opacity = (field ? distanceOpacity(dist, field.fullM, field.outerM) : 1) * midZoomDim(zoom) * farDim;
+    if (opacity < 0.02) continue;
     out.push(fadeLamp({
       lng,
       lat,
@@ -409,10 +421,12 @@ export function siteLight(
   const minZoom = kind === 'building' || kind === 'commercial' ? 12 : 10;
   if (zoom < minZoom) return null;
   const gain = Math.max(kind === 'building' ? 0 : 0.85, lampGain(unit, zoom));
+  const look = styleLamp(lng, lat, role, gain);
+  look.haloPx *= lampPoolScale(zoom);
   return fadeLamp({
     lng,
     lat,
-    ...styleLamp(lng, lat, role, gain),
+    ...look,
     priority,
     minZoom,
   }, midZoomDim(zoom));

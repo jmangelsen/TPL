@@ -228,10 +228,18 @@ async function fetchTile(template: string, tile: TileId): Promise<Footprint[]> {
   return rows;
 }
 
+/** True when the camera sits inside a bounds box. A ray that misses the mesh can report a box in another state. */
+export function boundsContain(west: number, south: number, east: number, north: number, lng: number, lat: number): boolean {
+  return west <= lng && east >= lng && south <= lat && north >= lat;
+}
+
 /**
  * The pitched camera's geographic bounds run out to the horizon, which is a
  * much bigger box than the ground the masses actually draw. Tiles are limited
  * to that ground disk so the town arrives before empty land past the view.
+ * A bounds box that does not contain the camera (the unproject hit a flat
+ * plane far from the view) is ignored, or the intersection is empty and the
+ * town never requests a building tile.
  */
 function massView(map: MapLibreMap): ViewBounds {
   const bounds = map.getBounds();
@@ -246,12 +254,23 @@ function massView(map: MapLibreMap): ViewBounds {
   );
   const dLat = radius / 111320;
   const dLng = radius / (111320 * Math.max(0.2, Math.cos((center.lat * Math.PI) / 180)));
-  return {
-    west: Math.max(bounds.getWest(), center.lng - dLng),
-    east: Math.min(bounds.getEast(), center.lng + dLng),
-    south: Math.max(bounds.getSouth(), center.lat - dLat),
-    north: Math.min(bounds.getNorth(), center.lat + dLat),
+  const disk = {
+    west: center.lng - dLng,
+    east: center.lng + dLng,
+    south: center.lat - dLat,
+    north: center.lat + dLat,
   };
+  if (!boundsContain(bounds.getWest(), bounds.getSouth(), bounds.getEast(), bounds.getNorth(), center.lng, center.lat)) {
+    return disk;
+  }
+  const view = {
+    west: Math.max(bounds.getWest(), disk.west),
+    east: Math.min(bounds.getEast(), disk.east),
+    south: Math.max(bounds.getSouth(), disk.south),
+    north: Math.min(bounds.getNorth(), disk.north),
+  };
+  if (view.west >= view.east || view.south >= view.north) return disk;
+  return view;
 }
 
 function tileDistance(tile: TileId, lng: number, lat: number): number {
