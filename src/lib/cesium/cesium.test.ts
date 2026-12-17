@@ -1,0 +1,160 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { poseToView, viewToPose } from './camera';
+import { planRoads, USES_BILLBOARD_LAMPS, jointsFor, type GlowRun } from './glow';
+import {
+  AMBER_CORE,
+  CESIUM_ION_TOKEN,
+  EXAGGERATION_DEFAULT,
+  NIGHT_ROOF,
+  NIGHT_ROOF_DARK,
+  NIGHT_ROOF_LIGHT,
+  cleanVoltage,
+  farLineOpacity,
+  fogDensity,
+  globeLighting,
+  lineColor,
+  marbleContinuity,
+  transmissionWidthM,
+  waterHex,
+} from './style';
+import { cropHeights, decodeTerrarium, parentSample, terrariumHeight } from './terrarium';
+import { paintSpill, valleySpill } from './valley';
+import { acceptedWaterMains, buildXrayGeometry } from './xrayGeom';
+import { PLANNING_NOTE } from '../map/labels';
+
+const LONGMONT = { lon: -105.1015, lat: 40.1672, zoom: 13.4, pitch: 68, bearing: 270 };
+
+test('camera links become a Cesium look-at and round-trip', () => {
+  const pose = viewToPose(LONGMONT, 800);
+  assert.equal(pose.targetLon, LONGMONT.lon);
+  assert.equal(pose.targetLat, LONGMONT.lat);
+  assert.equal(pose.pitchDeg, -22);
+  assert.equal(pose.headingDeg, 270);
+  assert.ok(pose.range > 1000);
+  assert.ok(pose.cameraLon > LONGMONT.lon);
+  const back = poseToView(pose, 800);
+  assert.ok(Math.abs(back.zoom - LONGMONT.zoom) < 0.02);
+  assert.ok(Math.abs(back.pitch - LONGMONT.pitch) < 0.01);
+  assert.equal(Math.round(back.bearing), 270);
+});
+
+test('terrarium decode and parent crop stay north-up', () => {
+  assert.equal(terrariumHeight(128, 2, 128), 128 * 256 + 2 + 0.5 - 32768);
+  const rgba = new Uint8ClampedArray([
+    128, 0, 0, 255,
+    128, 10, 0, 255,
+    129, 0, 0, 255,
+    129, 10, 0, 255,
+  ]);
+  const grid = decodeTerrarium(rgba, 2, 2);
+  assert.equal(grid[0], terrariumHeight(128, 0, 0));
+  assert.equal(grid.length, 4);
+  const parent = parentSample(16, 3, 5);
+  assert.equal(parent?.z, 15);
+  assert.ok(parent && parent.u1 - parent.u0 === 0.5);
+  const cropped = cropHeights(grid, 2, 0, 0, 1, 1, 3);
+  assert.equal(cropped.length, 9);
+  assert.ok(Number.isFinite(cropped[0]));
+});
+
+test('road light is draped amber, never a billboard, and rural stays dim', () => {
+  assert.equal(USES_BILLBOARD_LAMPS, false);
+  const line = [[-105.1, 40.16], [-105.09, 40.17]] as [number, number][];
+  const night = planRoads([
+    { cls: 'primary', name: 'Main', line, distM: 10 },
+    { cls: 'track', name: 'County', line, distM: 12 },
+  ], 13, 1);
+  assert.equal(night.runs.length, 1);
+  assert.equal(night.runs[0].bucket, 'arterial');
+  assert.equal(night.runs[0].core, AMBER_CORE);
+  assert.ok(night.runs[0].hdr > 1);
+  assert.ok(night.runs[0].haloAlpha > 0 && night.runs[0].haloAlpha < night.runs[0].coreAlpha);
+  const day = planRoads([{ cls: 'primary', name: 'Main', line, distM: 10 }], 13, 0);
+  assert.equal(day.runs[0].coreAlpha, 0);
+  assert.equal(day.joints.length, 0);
+  const shared: GlowRun[] = ['a', 'b', 'c'].map((name, index) => ({
+    bucket: 'arterial' as const,
+    line: [[-105.1, 40.16], [-105.1 + index * 0.01, 40.17]],
+    haloPx: 18,
+    corePx: 4,
+    haloAlpha: 0.2,
+    coreAlpha: 0.8,
+    hdr: 2,
+    asphalt: '#14171c',
+    asphaltAlpha: 0.8,
+    core: AMBER_CORE,
+    halo: '#ff8c1a',
+  }));
+  assert.ok(jointsFor(shared).length >= 1);
+});
+
+test('valley spill stays off the ridge and off empty land', () => {
+  const cells = [
+    { lng: -105.2, lat: 40.2, elevation: 1500, radiance: 0.4 },
+    { lng: -105.2, lat: 40.18, elevation: 1490, radiance: 0.01 },
+    { lng: -105.22, lat: 40.2, elevation: 1750, radiance: 0 },
+    { lng: -104.5, lat: 40.2, elevation: 1500, radiance: 0 },
+  ];
+  const alphas = valleySpill(cells, 2, 2);
+  assert.equal(alphas[0], 0);
+  assert.ok(alphas[1] > 0.02);
+  assert.equal(alphas[2], 0);
+  assert.equal(alphas[3], 0);
+  const rgba = new Uint8ClampedArray(8);
+  paintSpill([0, 0.2], rgba);
+  assert.equal(rgba[3], 0);
+  assert.equal(rgba[4], 255);
+  assert.equal(rgba[5], 148);
+  assert.equal(rgba[6], 48);
+  assert.ok(rgba[7] > 0 && rgba[7] < 80);
+});
+
+test('night water, marble continuity, and voltage stay distinct', () => {
+  assert.equal(CESIUM_ION_TOKEN, '');
+  assert.equal(EXAGGERATION_DEFAULT, 1);
+  assert.equal(globeLighting(0.9), false);
+  assert.equal(globeLighting(0.2), true);
+  assert.equal(waterHex(1), '#0c2230');
+  assert.equal(waterHex(0.4), '#1e4254');
+  assert.notEqual(waterHex(0).toLowerCase(), '#0c2230');
+  assert.notEqual(waterHex(1).toLowerCase(), AMBER_CORE);
+  assert.equal(marbleContinuity(10, 1, true), 1);
+  assert.ok(marbleContinuity(12.5, 1, true) > 0.2 && marbleContinuity(12.5, 1, true) < 1);
+  assert.equal(marbleContinuity(14, 1, true), 0.2);
+  assert.equal(marbleContinuity(16, 1, true), 0.1);
+  assert.equal(marbleContinuity(10, 1, false), 0);
+  assert.equal(cleanVoltage(-999999), null);
+  assert.ok(farLineOpacity(3, 9, 1) >= 0.14);
+  assert.ok(transmissionWidthM(345) > transmissionWidthM(69));
+  assert.notEqual(lineColor(345, false).toLowerCase(), AMBER_CORE);
+  assert.ok(fogDensity(1, ['dense fog']) > fogDensity(1, []));
+  const roof = parseInt(NIGHT_ROOF.slice(1), 16);
+  assert.ok(roof >= parseInt(NIGHT_ROOF_DARK.slice(1), 16));
+  assert.ok(roof <= parseInt(NIGHT_ROOF_LIGHT.slice(1), 16));
+});
+
+test('x-ray keeps buried planning notes and drops mains without a source and date', () => {
+  const drawn = buildXrayGeometry({
+    powerWays: [
+      { power: 'cable', location: 'underground', voltage: '13', geom: [[-105.1, 40.16], [-105.09, 40.16]] },
+      { power: 'line', location: 'overhead', voltage: '230', geom: [[-105.1, 40.16], [-105.09, 40.17]] },
+    ],
+    gas: [
+      { typepipe: 'Interstate', geom: [[-104.9, 40.09], [-104.88, 40.09]] },
+      { typepipe: 'Gathering', geom: [[-104.9, 40.1], [-104.88, 40.1]] },
+    ],
+    utilities: [{ man_made: 'water_works', name: 'Plant', geom: [[0, 0], [0.01, 0], [0.01, 0.01]] }],
+    waterMains: [
+      { source: '', date: '2020-01-01', geom: [[0, 0], [1, 1]] },
+      { source: 'City of Longmont', date: '', geom: [[0, 0], [1, 1]] },
+    ],
+  });
+  assert.ok(drawn.power.length > 0);
+  assert.ok(drawn.gas.length > 0);
+  assert.equal(drawn.plants.length, 1);
+  assert.equal(drawn.water.length, 0);
+  assert.ok(drawn.notes.length >= 2);
+  assert.ok(drawn.notes.every((note) => note.text === PLANNING_NOTE));
+  assert.equal(acceptedWaterMains([{ source: 'City of Longmont', date: '2024-06-01', geom: [[0, 0], [1, 0]] }]).length, 1);
+});

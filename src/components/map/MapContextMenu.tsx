@@ -10,6 +10,15 @@ import './mapContextMenu.css';
 
 type Point = { x: number; y: number };
 
+export type CityControls = {
+  roads: boolean;
+  buildings: boolean;
+  labels: boolean;
+  setRoads: (on: boolean) => void;
+  setBuildings: (on: boolean) => void;
+  setLabels: (on: boolean) => void;
+};
+
 interface MapContextMenuProps {
   mapRef: React.RefObject<MaplibreMap | null>;
   /** False until the map has loaded. The effect must re-run when this flips. */
@@ -18,9 +27,11 @@ interface MapContextMenuProps {
   onToggleLayer: (key: keyof LayerVisibility) => void;
   txBands: TxBandFilter;
   onToggleTxBand: (band: string) => void;
+  /** Cesium owns these toggles. The MapLibre city scene is left alone when this is set. */
+  cityControls?: CityControls;
 }
 
-export function MapContextMenu({ mapRef, mapReady, layerVis, onToggleLayer, txBands, onToggleTxBand }: MapContextMenuProps) {
+export function MapContextMenu({ mapRef, mapReady, layerVis, onToggleLayer, txBands, onToggleTxBand, cityControls }: MapContextMenuProps) {
   const [at, setAt] = useState<Point | null>(null);
   const xray = useSyncExternalStore(subscribeXray, xrayOn, () => false);
   const light = useSyncExternalStore(subscribeLighting, getLighting, getLighting);
@@ -56,8 +67,9 @@ export function MapContextMenu({ mapRef, mapReady, layerVis, onToggleLayer, txBa
   }, [at]);
 
   if (!at) return null;
-  const left = Math.min(at.x, window.innerWidth - 240);
-  const top = Math.min(at.y, window.innerHeight - 280);
+  const menuMax = Math.min(window.innerHeight * 0.7, 520);
+  const left = Math.max(8, Math.min(at.x, window.innerWidth - 248));
+  const top = Math.max(8, Math.min(at.y, window.innerHeight - menuMax - 8));
   const row = (on: boolean, label: string, swatch: string, click: () => void) => (
     <button type="button" className={on ? '' : 'is-off'} onClick={click} aria-pressed={on}>
       <span className="swatch" style={{ background: swatch }} />
@@ -75,7 +87,11 @@ export function MapContextMenu({ mapRef, mapReady, layerVis, onToggleLayer, txBa
     }
     if (xray) setXray(false);
     if (!light.cityLights) setLighting({ cityLights: true });
-    if (map) {
+    if (cityControls) {
+      cityControls.setRoads(true);
+      cityControls.setLabels(true);
+      cityControls.setBuildings(true);
+    } else if (map && typeof (map as { getStyle?: () => unknown }).getStyle === 'function') {
       setCityRoads(map, true);
       setCityLabels(map, true);
       setCityBuildings(map, true);
@@ -83,6 +99,21 @@ export function MapContextMenu({ mapRef, mapReady, layerVis, onToggleLayer, txBa
     setAt(null);
   };
   const map = mapRef.current;
+  const roadsOn = cityControls ? cityControls.roads : city.roads;
+  const buildingsOn = cityControls ? cityControls.buildings : city.buildings;
+  const labelsOn = cityControls ? cityControls.labels : city.labels;
+  const toggleRoads = () => {
+    if (cityControls) cityControls.setRoads(!cityControls.roads);
+    else if (map && typeof (map as { getStyle?: () => unknown }).getStyle === 'function') setCityRoads(map, !city.roads);
+  };
+  const toggleBuildings = () => {
+    if (cityControls) cityControls.setBuildings(!cityControls.buildings);
+    else if (map && typeof (map as { getStyle?: () => unknown }).getStyle === 'function') setCityBuildings(map, !city.buildings);
+  };
+  const toggleLabels = () => {
+    if (cityControls) cityControls.setLabels(!cityControls.labels);
+    else if (map && typeof (map as { getStyle?: () => unknown }).getStyle === 'function') setCityLabels(map, !city.labels);
+  };
 
   return (
     <div className="tpl-context-menu" style={{ left, top }} role="menu" aria-label="Map filters">
@@ -93,9 +124,9 @@ export function MapContextMenu({ mapRef, mapReady, layerVis, onToggleLayer, txBa
       {row(layerVis.substations, 'Substations', '#F4F7FA', () => onToggleLayer('substations'))}
       {row(layerVis.dataCenters, 'Data centers', '#7DF3FF', () => onToggleLayer('dataCenters'))}
       {row(layerVis.water, 'Rivers and lakes', '#3A8DB8', () => onToggleLayer('water'))}
-      {row(city.roads, 'Roads', '#8a7e72', () => map && setCityRoads(map, !city.roads))}
-      {row(city.buildings, 'Buildings', '#5c534c', () => map && setCityBuildings(map, !city.buildings))}
-      {row(city.labels, 'Labels', '#d5dde6', () => map && setCityLabels(map, !city.labels))}
+      {row(roadsOn, 'Roads', '#8a7e72', toggleRoads)}
+      {row(buildingsOn, 'Buildings', '#5c534c', toggleBuildings)}
+      {row(labelsOn, 'Labels', '#d5dde6', toggleLabels)}
       {row(xray, XRAY_MODE_LABEL, '#2456F0', () => setXray(!xray))}
       {row(light.cityLights, 'City lights', '#f0c36a', () => setLighting({ cityLights: !light.cityLights }))}
       <hr />

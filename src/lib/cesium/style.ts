@@ -1,0 +1,179 @@
+/**
+ * Cesium scene constants. No ion token, no paid tiles.
+ * Road amber and night roofs live here so the renderer and the tests share them.
+ */
+
+import { VOLTAGE_TIERS } from '../gridStyle';
+import { voltageHex } from '../grid3d/styleAdapter';
+import { mixHex } from '../terrain/blackMarble';
+import { waterBodyColor } from '../terrain/cityStyle';
+import { metersPerPixel } from './camera';
+
+export const CESIUM_ION_TOKEN = '';
+
+export const TERRARIUM_CREDIT = 'Terrain: AWS Terrarium / Mapzen';
+export const VIIRS_URL = 'https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/VIIRS_Black_Marble/default/2016-01-01/GoogleMapsCompatible_Level8/{z}/{y}/{x}.png';
+export const VIIRS_MAX_LEVEL = 8;
+export const VIIRS_CREDIT = 'Night lights: NASA VIIRS Black Marble';
+
+/** Analysis basemap. Public ESRI canvas, no key. Carto dark now watermarks without a key. */
+export const ANALYSIS_IMAGERY = 'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}';
+/** Realistic drape. ESRI World Imagery, then USGS if a tile fails to draw. */
+export const REALISTIC_IMAGERY = [
+  'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+  'https://basemap.nationalmap.gov/arcgis/rest/services/USGSImageryOnly/MapServer/tile/{z}/{y}/{x}',
+];
+
+export const OSM_VECTOR_TILES = 'https://tiles.openfreemap.org/planet/{z}/{x}/{y}.pbf';
+export const OSM_TILEJSON = 'https://tiles.openfreemap.org/planet';
+
+export const EXAGGERATION_DEFAULT = 1;
+export const EXAGGERATION_MIN = 1;
+export const EXAGGERATION_MAX = 3;
+
+export const AMBER_CORE = '#ffae42';
+export const AMBER_HALO = '#ff8c1a';
+export const NIGHT_ROOF = '#1e2938';
+export const NIGHT_ROOF_DARK = '#1a2433';
+export const NIGHT_ROOF_LIGHT = '#243144';
+export const DAY_ROOF = '#8d8578';
+export const NIGHT_WATER = '#0c2230';
+export const DUSK_WATER = '#1e4254';
+
+/** Bloom catches HDR road cores. Labels and voltage lines stay at or below 1. */
+export const BLOOM = {
+  contrast: 128,
+  brightness: 0.12,
+  delta: 1.05,
+  sigma: 2.8,
+  stepSize: 1,
+};
+
+export function hexRgb(hex: string): [number, number, number] {
+  const n = parseInt(hex.replace('#', ''), 16);
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+}
+
+/**
+ * Black Marble stays on through the regional view, then yields to draped
+ * road glow. It never snaps off at zoom 10 the way the old flat drape did.
+ */
+export function marbleContinuity(zoom: number, night: number, on: boolean): number {
+  if (!on || night <= 0.04) return 0;
+  let presence = 1;
+  if (zoom > 11 && zoom < 14) presence = 1 - ((zoom - 11) / 3) * 0.78;
+  else if (zoom >= 16) presence = 0.1;
+  else if (zoom >= 14) presence = 0.2;
+  return Math.max(0, Math.min(1, presence * Math.min(1, night)));
+}
+
+export function imageryTone(night: number, realistic: boolean): {
+  brightness: number;
+  saturation: number;
+  gamma: number;
+  alpha: number;
+} {
+  if (realistic) {
+    return {
+      brightness: 1.05 + (0.26 - 1.05) * night,
+      saturation: 1 + (0.42 - 1) * night,
+      gamma: 1 + (1.28 - 1) * night,
+      alpha: 1,
+    };
+  }
+  return {
+    brightness: 0.92 + (0.55 - 0.92) * night,
+    saturation: 0.85,
+    gamma: 1.05,
+    alpha: 1 - night * 0.45,
+  };
+}
+
+/** Sun shading on the globe. Off once the scene is night, so authored light is not crushed. */
+export function globeLighting(night: number): boolean {
+  return night < 0.62;
+}
+
+export function fogDensity(night: number, headlines: string[]): number {
+  const text = headlines.join(' ').toLowerCase();
+  const thick = /fog|mist|haze|smoke|blizzard|snow|freezing fog|low visibility|drizzle/.test(text);
+  const base = 0.000018 + Math.max(0, Math.min(1, night)) * 0.00004;
+  return thick ? base + 0.00042 : base;
+}
+
+export function waterHex(night: number): string {
+  const [r, g, b] = waterBodyColor(night).fill;
+  return `#${[r, g, b].map((v) => v.toString(16).padStart(2, '0')).join('')}`;
+}
+
+export function buildingRoof(night: number): string {
+  if (night >= 0.55) return NIGHT_ROOF;
+  if (night <= 0.05) return DAY_ROOF;
+  return mixHex(DAY_ROOF, NIGHT_ROOF, night);
+}
+
+export function tierMinZoom(kv: number | null): number {
+  if (kv == null || !Number.isFinite(kv) || kv <= 0 || kv > 1200) return 9;
+  const tier = VOLTAGE_TIERS.find((item) => kv >= item.minKv && kv < item.maxKv);
+  return tier?.minZoom ?? 9;
+}
+
+/** True meters of corridor. Zoom does not change the width. */
+export function transmissionWidthM(kv: number | null): number {
+  const v = kv == null || kv <= 0 || kv > 1200 ? 69 : kv;
+  if (v >= 735) return 26;
+  if (v >= 500) return 20;
+  if (v >= 345) return 15;
+  if (v >= 230) return 11;
+  if (v >= 100) return 7.5;
+  if (v >= 69) return 5;
+  return 3.2;
+}
+
+/** Pixel width of a draped line, from the meter width, clamped so a line stays visible. */
+export function transmissionPixels(kv: number | null, zoom: number, lat: number): number {
+  const px = transmissionWidthM(kv) / Math.max(0.05, metersPerPixel(zoom, lat));
+  return Math.max(1.15, Math.min(14, px));
+}
+
+/**
+ * Far lines lose opacity. The floor stays above zero so a line dims
+ * instead of disappearing.
+ */
+export function farLineOpacity(zoom: number, minZoom: number, distanceT: number): number {
+  const tier = zoom + 0.35 < minZoom ? 0.28 : 0.94;
+  const far = 1 - 0.62 * Math.min(1, Math.max(0, distanceT));
+  return Math.max(0.14, Math.min(0.96, tier * far));
+}
+
+export function lineColor(kv: number | null, realistic: boolean): string {
+  const safe = kv == null || kv <= 0 || kv > 1200 ? null : kv;
+  const hex = voltageHex(safe);
+  if (!realistic) return hex;
+  return mixHex('#5c656e', hex, 0.28);
+}
+
+export function cleanVoltage(value: unknown): number | null {
+  const n = typeof value === 'number' ? value : Number(value);
+  if (!Number.isFinite(n) || n <= 0 || n > 1200) return null;
+  return n;
+}
+
+export function substationSizeM(kv: number | null): number {
+  const v = kv ?? 69;
+  if (v >= 500) return 150;
+  if (v >= 345) return 110;
+  if (v >= 230) return 80;
+  if (v >= 100) return 55;
+  return 36;
+}
+
+export function plantColumnM(mw: number): number {
+  return Math.min(220, 16 + Math.sqrt(Math.max(0, mw)) * 1.35);
+}
+
+export function towerFootprintM(kind: string): { width: number; depth: number } {
+  if (kind === 'monopole') return { width: 2.4, depth: 2.4 };
+  if (kind === 'h-frame') return { width: 14, depth: 2.6 };
+  return { width: 7.5, depth: 7.5 };
+}

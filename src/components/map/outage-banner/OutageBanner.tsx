@@ -12,6 +12,8 @@ interface OutageBannerProps {
   mapReady: boolean;
   /** Realistic starts with live weather. Analysis stays clear until this is on. */
   showWeather?: boolean;
+  /** The events actually on screen, after the viewport filter and the flicker hold. */
+  onShown?: (events: BannerEvent[]) => void;
 }
 
 function tone(event: BannerEvent): string {
@@ -56,7 +58,7 @@ function localEvents(map: MapLibreMap, events: BannerEvent[]): BannerEvent[] {
   return events.filter((event) => nwsHitsView(event, view, center));
 }
 
-export function OutageBanner({ mapRef, mapReady, showWeather = true }: OutageBannerProps) {
+export function OutageBanner({ mapRef, mapReady, showWeather = true, onShown }: OutageBannerProps) {
   const { events, dismiss, fixtureOn, setFixtureOn, dev } = useOutageEvents();
   const [menuOpen, setMenuOpen] = useState(false);
   const [shown, setShown] = useState<BannerEvent[]>([]);
@@ -78,6 +80,7 @@ export function OutageBanner({ mapRef, mapReady, showWeather = true }: OutageBan
     const apply = () => {
       setZoom(map.getZoom());
       const local = localEvents(map, events).filter((event) => showWeather || event.kind !== 'nws');
+      onShown?.(local);
       setShown((prev) => {
         if (sameBanner(prev, local)) return prev;
         if (!local.length && prev.length && Date.now() < holdUntil.current) return prev;
@@ -96,11 +99,12 @@ export function OutageBanner({ mapRef, mapReady, showWeather = true }: OutageBan
       map.off('idle', onIdle);
       window.clearTimeout(timer);
     };
-  }, [events, mapReady, mapRef, showWeather]);
+  }, [events, mapReady, mapRef, showWeather, onShown]);
 
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !mapReady) return;
+    if (typeof (map as { getSource?: unknown }).getSource !== 'function') return;
     const controller = new AbortController();
     highlightLinesForEvents(shown, controller.signal)
       .then((collection) => {

@@ -1,0 +1,146 @@
+/**
+ * Draped road light. Lamps are corridors on the ground, never billboards.
+ * Arterials (Longmont) are the strong amber. Neighborhood streets wait until
+ * a town zoom. Rural tracks stay thin and dim.
+ */
+
+import { haversineM, type LngLat } from '../grid3d/geo';
+import { AMBER_CORE, AMBER_HALO } from './style';
+
+export const USES_BILLBOARD_LAMPS = false;
+
+export type GlowBucket = 'arterial' | 'collector' | 'neighborhood' | 'rural';
+
+export type RoadLine = {
+  cls: string;
+  name: string;
+  line: LngLat[];
+  distM: number;
+};
+
+export type GlowRun = {
+  bucket: GlowBucket;
+  line: LngLat[];
+  haloPx: number;
+  corePx: number;
+  haloAlpha: number;
+  coreAlpha: number;
+  /** Multiplier above 1 so bloom sees the core and not the labels. */
+  hdr: number;
+  asphalt: string;
+  asphaltAlpha: number;
+  core: string;
+  halo: string;
+};
+
+export type GlowJoint = {
+  lng: number;
+  lat: number;
+  radiusM: number;
+  alpha: number;
+};
+
+const RANK: Record<GlowBucket, number> = { arterial: 0, collector: 1, neighborhood: 2, rural: 3 };
+
+export function glowBucket(cls: string): GlowBucket {
+  if (cls === 'motorway' || cls === 'trunk' || cls === 'primary') return 'arterial';
+  if (cls === 'secondary') return 'collector';
+  if (cls === 'residential' || cls === 'living_street' || cls === 'minor') return 'neighborhood';
+  return 'rural';
+}
+
+export function glowVisible(bucket: GlowBucket, zoom: number): boolean {
+  if (zoom < 11) return false;
+  if (bucket === 'arterial') return true;
+  if (bucket === 'collector') return zoom >= 12.2;
+  if (bucket === 'neighborhood') return zoom >= 14;
+  return zoom >= 15.2;
+}
+
+function styleFor(bucket: GlowBucket, night: number): Omit<GlowRun, 'bucket' | 'line'> {
+  const n = Math.max(0, Math.min(1, night));
+  const table = {
+    arterial: { haloPx: 18, corePx: 4.6, haloAlpha: 0.3, coreAlpha: 0.92, hdr: 2.7 },
+    collector: { haloPx: 11, corePx: 3.1, haloAlpha: 0.16, coreAlpha: 0.72, hdr: 2.15 },
+    neighborhood: { haloPx: 7, corePx: 2.2, haloAlpha: 0.13, coreAlpha: 0.62, hdr: 1.9 },
+    rural: { haloPx: 4.5, corePx: 1.5, haloAlpha: 0.055, coreAlpha: 0.32, hdr: 1.35 },
+  }[bucket];
+  const asphalt = n > 0.45 ? '#14171c' : '#3c4148';
+  return {
+    ...table,
+    haloAlpha: table.haloAlpha * n,
+    coreAlpha: table.coreAlpha * n,
+    hdr: n > 0.35 ? table.hdr : 1,
+    asphalt,
+    asphaltAlpha: n > 0.45 ? 0.88 : 0.72,
+    core: AMBER_CORE,
+    halo: AMBER_HALO,
+  };
+}
+
+export function simplifyLine(line: LngLat[], step: number): LngLat[] {
+  if (line.length <= 2 || step <= 1) return line;
+  const out: LngLat[] = [line[0]];
+  for (let i = step; i < line.length - 1; i += step) out.push(line[i]);
+  out.push(line[line.length - 1]);
+  return out;
+}
+
+export function planRoads(roads: RoadLine[], zoom: number, night: number, cap = 700): { runs: GlowRun[]; joints: GlowJoint[] } {
+  const ranked = roads
+    .filter((road) => road.line.length >= 2 && glowVisible(glowBucket(road.cls), zoom))
+    .sort((a, b) => RANK[glowBucket(a.cls)] - RANK[glowBucket(b.cls)] || a.distM - b.distM)
+    .slice(0, cap);
+  const step = zoom >= 15 ? 1 : zoom >= 13.5 ? 2 : 3;
+  const runs: GlowRun[] = ranked.map((road) => {
+    const bucket = glowBucket(road.cls);
+    return { bucket, line: simplifyLine(road.line, step), ...styleFor(bucket, night) };
+  });
+  return { runs, joints: night > 0.35 ? jointsFor(runs) : [] };
+}
+
+/** A point where three or more kept roads meet. The pool is clamped to the ground. */
+export function jointsFor(runs: GlowRun[]): GlowJoint[] {
+  const buckets = new Map<string, { lng: number; lat: number; n: number; rank: number }>();
+  const cell = 0.00012;
+  for (const run of runs) {
+    if (run.bucket === 'rural' || run.bucket === 'neighborhood') continue;
+    const ends = [run.line[0], run.line[run.line.length - 1]];
+    for (const [lng, lat] of ends) {
+      const key = `${Math.round(lng / cell)}:${Math.round(lat / cell)}`;
+      const have = buckets.get(key);
+      const rank = run.bucket === 'arterial' ? 2 : 1;
+      if (!have) buckets.set(key, { lng, lat, n: 1, rank });
+      else {
+        have.n += 1;
+        have.rank = Math.max(have.rank, rank);
+      }
+    }
+  }
+  const joints: GlowJoint[] = [];
+  for (const row of buckets.values()) {
+    if (row.n < 3) continue;
+    const arterial = row.rank >= 2;
+    joints.push({
+      lng: row.lng,
+      lat: row.lat,
+      radiusM: arterial ? 22 : 13,
+      alpha: arterial ? 0.34 : 0.18,
+    });
+  }
+  return joints.slice(0, 240);
+}
+
+export function roadDistance(line: LngLat[], lng: number, lat: number): number {
+  const mid = line[Math.floor(line.length / 2)];
+  const end = line[line.length - 1];
+  return Math.min(
+    haversineM([lng, lat], mid),
+    haversineM([lng, lat], line[0]),
+    haversineM([lng, lat], end),
+  );
+}
+
+export function isRailClass(cls: string): boolean {
+  return cls === 'rail' || cls === 'light_rail' || cls === 'subway' || cls === 'tram';
+}
