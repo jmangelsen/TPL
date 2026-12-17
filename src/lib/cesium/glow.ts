@@ -6,6 +6,7 @@
 
 import { haversineM, type LngLat } from '../grid3d/geo';
 import { AMBER_CORE, AMBER_HALO, DAY_ASPHALT } from './style';
+import { CITY_ROAD_ZOOM } from './tiles';
 
 export const USES_BILLBOARD_LAMPS = false;
 /** Intersection light is the road corridor. Never a disc, ellipse, or puddle. */
@@ -68,14 +69,14 @@ export function glowBucket(cls: string): GlowBucket {
 
 export function glowVisible(bucket: GlowBucket, zoom: number): boolean {
   if (zoom < 8.5) return false;
-  if (bucket === 'arterial' || bucket === 'collector') return true;
-  if (bucket === 'neighborhood') return zoom >= 13;
+  if (zoom < CITY_ROAD_ZOOM) return bucket === 'arterial' || bucket === 'collector';
+  if (bucket === 'arterial' || bucket === 'collector' || bucket === 'neighborhood') return true;
   return zoom >= 15.2;
 }
 
 function styleFor(bucket: GlowBucket, night: number, zoom: number): Omit<GlowRun, 'bucket' | 'line'> {
   const n = Math.max(0, Math.min(1, night));
-  const regional = zoom < 12;
+  const regional = zoom < CITY_ROAD_ZOOM;
   const table = {
     arterial: regional
       ? { haloPx: 6.2, corePx: 2.2, haloAlpha: 0.42, coreAlpha: 0.9, hdr: 2.5 }
@@ -106,12 +107,30 @@ export function simplifyLine(line: LngLat[], step: number): LngLat[] {
   return out;
 }
 
+/**
+ * City zoom keeps the nearest of each class. A rank-only cap fills up with
+ * chopped trunk segments and the tertiary/minor grid never gets drawn.
+ */
+function selectRoads(roads: RoadLine[], zoom: number, cap?: number): RoadLine[] {
+  const visible = roads.filter((road) => road.line.length >= 2 && glowVisible(glowBucket(road.cls), zoom));
+  if (zoom < CITY_ROAD_ZOOM) {
+    return visible
+      .sort((a, b) => RANK[glowBucket(a.cls)] - RANK[glowBucket(b.cls)] || a.distM - b.distM)
+      .slice(0, cap ?? 6000);
+  }
+  const quotas: Record<GlowBucket, number> = { neighborhood: 2200, collector: 700, arterial: 700, rural: 400 };
+  const buckets: Record<GlowBucket, RoadLine[]> = { arterial: [], collector: [], neighborhood: [], rural: [] };
+  for (const road of visible) buckets[glowBucket(road.cls)].push(road);
+  const picked: RoadLine[] = [];
+  for (const bucket of ['neighborhood', 'collector', 'arterial', 'rural'] as const) {
+    buckets[bucket].sort((a, b) => a.distM - b.distM);
+    picked.push(...buckets[bucket].slice(0, quotas[bucket]));
+  }
+  return cap == null ? picked : picked.slice(0, cap);
+}
+
 export function planRoads(roads: RoadLine[], zoom: number, night: number, cap?: number): { runs: GlowRun[]; joints: GlowJoint[] } {
-  const limit = cap ?? (zoom < 12 ? 6000 : 1600);
-  const ranked = roads
-    .filter((road) => road.line.length >= 2 && glowVisible(glowBucket(road.cls), zoom))
-    .sort((a, b) => RANK[glowBucket(a.cls)] - RANK[glowBucket(b.cls)] || a.distM - b.distM)
-    .slice(0, limit);
+  const ranked = selectRoads(roads, zoom, cap);
   const step = zoom >= 15 ? 1 : zoom >= 13 ? 2 : 3;
   const runs: GlowRun[] = ranked.map((road) => {
     const bucket = glowBucket(road.cls);

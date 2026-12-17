@@ -225,33 +225,6 @@ export function marbleContinuity(zoom: number, night: number, on: boolean): numb
 }
 
 /**
- * Mean luma of a high-zoom ESRI World Dark Gray tile over the Front Range.
- * Lower-zoom canvas tiles that drift off this are scaled back so the night
- * ground does not jump brighter at a tile boundary.
- */
-export const NIGHT_BASEMAP_LUMA = 74;
-
-export function toneNightBasemap(rgba: Uint8ClampedArray): void {
-  let sum = 0;
-  let n = 0;
-  for (let i = 0; i < rgba.length; i += 4) {
-    if (rgba[i + 3] < 8) continue;
-    sum += 0.2126 * rgba[i] + 0.7152 * rgba[i + 1] + 0.0722 * rgba[i + 2];
-    n += 1;
-  }
-  if (n < 1) return;
-  const mean = sum / n;
-  if (mean < 8) return;
-  const scale = NIGHT_BASEMAP_LUMA / mean;
-  if (Math.abs(scale - 1) < 0.08) return;
-  for (let i = 0; i < rgba.length; i += 4) {
-    rgba[i] = Math.max(0, Math.min(255, Math.round(rgba[i] * scale)));
-    rgba[i + 1] = Math.max(0, Math.min(255, Math.round(rgba[i + 1] * scale)));
-    rgba[i + 2] = Math.max(0, Math.min(255, Math.round(rgba[i + 2] * scale)));
-  }
-}
-
-/**
  * Clear night leaves fog and the ground atmosphere off. Both are evaluated
  * per terrain tile, and the far/low-zoom tiles pick up a lighter blue that
  * draws a rectangle against the darker center. Weather can still fog.

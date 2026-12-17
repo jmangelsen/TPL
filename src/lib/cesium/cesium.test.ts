@@ -43,7 +43,6 @@ import {
   lineColor,
   marbleContinuity,
   nightGroundHaze,
-  toneNightBasemap,
   towerCrossarmM,
   towerFootprintM,
   transmissionWidthM,
@@ -127,7 +126,18 @@ test('road light is draped amber, never a billboard, and rural stays dim', () =>
   if (!tertiary) throw new Error('neighborhood glow missing');
   assert.ok(tertiary.coreAlpha >= 0.35 && tertiary.coreAlpha <= 0.5);
   assert.ok(tertiary.corePx < night.runs[0].corePx);
-  assert.equal(planRoads([{ cls: 'residential', name: 'Oak', line, distM: 1 }], 12.9, 1).runs.length, 0);
+  assert.equal(planRoads([{ cls: 'residential', name: 'Oak', line, distM: 1 }], 12.9, 1).runs.length, 1);
+  assert.equal(planRoads([{ cls: 'tertiary', name: 'Hover', line, distM: 1 }], 11.7, 1).runs.length, 0);
+  const crowded = [
+    ...Array.from({ length: 2000 }, (_, i) => ({ cls: 'trunk', name: 'US-287', line, distM: i })),
+    { cls: 'tertiary', name: 'Hover', line, distM: 40 },
+    { cls: 'minor', name: '3rd', line, distM: 50 },
+    { cls: 'secondary', name: '17th', line, distM: 60 },
+  ];
+  const grid = planRoads(crowded, 13.4, 1);
+  assert.equal(grid.runs.filter((run) => run.bucket === 'neighborhood').length, 2);
+  assert.equal(grid.runs.filter((run) => run.bucket === 'collector').length, 1);
+  assert.ok(grid.runs.some((run) => run.bucket === 'arterial'));
   assert.ok(night.runs[0].hdr > 1);
   assert.ok(night.runs[0].haloAlpha > 0 && night.runs[0].haloAlpha < night.runs[0].coreAlpha);
   const day = planRoads([{ cls: 'primary', name: 'Main', line, distM: 10 }], 13, 0);
@@ -251,14 +261,6 @@ test('night water, marble continuity, and voltage stay distinct', () => {
   assert.equal(clearNight.density, 0);
   assert.equal(clearNight.groundAtmosphere, false);
   assert.equal(nightGroundHaze(false, false).groundAtmosphere, true);
-  const lightTile = new Uint8ClampedArray([120, 140, 170, 255, 120, 140, 170, 255]);
-  toneNightBasemap(lightTile);
-  const lightLuma = 0.2126 * lightTile[0] + 0.7152 * lightTile[1] + 0.0722 * lightTile[2];
-  assert.ok(Math.abs(lightLuma - 74) < 2);
-  const matched = new Uint8ClampedArray([74, 74, 76, 255]);
-  const before = matched[0];
-  toneNightBasemap(matched);
-  assert.equal(matched[0], before);
   assert.ok(NIGHT_SKY_FABRIC.includes('czm_gammaCorrect'));
   const zenith = hexRgb(NIGHT_SKY);
   const horizon = hexRgb(NIGHT_HORIZON);
@@ -314,11 +316,12 @@ test('VIIRS level 8 meets across Denver and the Longmont row', () => {
   assert.equal(roadTileZoom(8.4), 0);
   assert.equal(roadTileZoom(9.5), 10);
   assert.equal(roadTileZoom(10.5), 10);
-  assert.equal(roadTileZoom(11.5), 12);
+  assert.equal(roadTileZoom(11.5), 10);
+  assert.equal(roadTileZoom(11.8), 12);
   assert.equal(roadTileZoom(13.4), 13);
   assert.equal(roadTileZoom(15.8), 14);
   assert.ok(roadTileLimit(10) >= 80);
-  assert.ok(roadTileLimit(14) >= 64);
+  assert.equal(roadTileLimit(13.4), 64);
   const southUp = new Uint8ClampedArray([
     1, 1, 1, 255, 1, 1, 1, 255,
     9, 9, 9, 255, 9, 9, 9, 255,

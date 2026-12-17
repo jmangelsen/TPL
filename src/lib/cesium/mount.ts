@@ -74,7 +74,6 @@ import {
   nightGroundHaze,
   paintViirsAmber,
   sealViirsEdges,
-  toneNightBasemap,
   plantColumnM,
   substationSizeM,
   tierMinZoom,
@@ -309,14 +308,12 @@ export function mountCesium(
   control.enableCollisionDetection = false;
   const mercator = new Cesium.WebMercatorTilingScheme();
 
-  const nightProvider = new Cesium.UrlTemplateImageryProvider({
+  const analysisNight = viewer.imageryLayers.addImageryProvider(new Cesium.UrlTemplateImageryProvider({
     url: ANALYSIS_IMAGERY,
     credit: 'Basemap: Esri, HERE, Garmin, USGS, EPA',
     maximumLevel: 16,
     tilingScheme: mercator,
-  });
-  retoneProvider(nightProvider, toneBasemapTile);
-  const analysisNight = viewer.imageryLayers.addImageryProvider(nightProvider);
+  }));
   const analysisDay = viewer.imageryLayers.addImageryProvider(new Cesium.UrlTemplateImageryProvider({
     url: ANALYSIS_DAY,
     credit: 'Basemap: Esri, HERE, Garmin, USGS, EPA',
@@ -1397,37 +1394,6 @@ function cleanKv(value: unknown): number | null {
   const n = typeof value === 'number' ? value : Number(value);
   if (!Number.isFinite(n) || n <= 0 || n > 1200) return null;
   return n;
-}
-
-function retoneProvider(
-  provider: Cesium.ImageryProvider,
-  paint: (source: CanvasImageSource) => HTMLCanvasElement,
-): void {
-  const inner = provider.requestImage.bind(provider);
-  const patched = provider as unknown as { requestImage: typeof provider.requestImage };
-  patched.requestImage = (x, y, level, request) => {
-    const pending = inner(x, y, level, request);
-    if (!pending) return undefined;
-    return Promise.resolve(pending).then((image) => {
-      if (!image) return undefined;
-      if (request && request.state === Cesium.RequestState.CANCELLED) return undefined;
-      return paint(image as CanvasImageSource);
-    });
-  };
-}
-
-function toneBasemapTile(source: CanvasImageSource): HTMLCanvasElement {
-  const canvas = imageCanvas(source);
-  const ctx = canvas.getContext('2d', { willReadFrequently: true });
-  if (!ctx) throw new Error('basemap canvas unavailable');
-  ctx.drawImage(source, 0, 0, canvas.width, canvas.height);
-  const image = ctx.getImageData(0, 0, canvas.width, canvas.height);
-  if (typeof ImageBitmap !== 'undefined' && source instanceof ImageBitmap) {
-    flipImageRows(image.data, canvas.width, canvas.height);
-  }
-  toneNightBasemap(image.data);
-  ctx.putImageData(image, 0, 0);
-  return canvas;
 }
 
 function imageCanvas(source: CanvasImageSource): HTMLCanvasElement {
