@@ -8,6 +8,16 @@ import { haversineM, type LngLat } from '../grid3d/geo';
 import { AMBER_CORE, AMBER_HALO, DAY_ASPHALT } from './style';
 
 export const USES_BILLBOARD_LAMPS = false;
+/**
+ * Ground polylines sample the terrain this often. The default of 9999 m
+ * leaves one chord, which clips into a horizontal band at the screen edge
+ * and a floating dash at the horizon.
+ */
+export const ROAD_DRAPE_M = 80;
+/** Drop the stub under the camera. It stretches along the bottom edge. */
+export const ROAD_NEAR_M = 160;
+/** Stop before the horizon clip, which draws a stray dash in the sky. */
+export const ROAD_FAR_M = 22000;
 
 export type GlowBucket = 'arterial' | 'collector' | 'neighborhood' | 'rural';
 
@@ -130,6 +140,57 @@ export function jointsFor(runs: GlowRun[]): GlowJoint[] {
     });
   }
   return joints.slice(0, 240);
+}
+
+/** Distant halos stay thin. A constant 18 px halo reads as a band across the view. */
+export function roadPixelScale(distM: number): number {
+  if (distM < 400) return 0.7;
+  if (distM < 2800) return 1;
+  if (distM < 8000) return 0.55;
+  return 0.32;
+}
+
+/**
+ * Break a road into pieces that sit on the visible ground. Points under the
+ * camera and past the horizon are what become the edge band and the floating dash.
+ */
+export function clipRoadLine(
+  line: LngLat[],
+  camLng: number,
+  camLat: number,
+  minM = ROAD_NEAR_M,
+  maxM = ROAD_FAR_M,
+  stepM = ROAD_DRAPE_M,
+): LngLat[][] {
+  if (line.length < 2) return [];
+  const runs: LngLat[][] = [];
+  let run: LngLat[] = [];
+  const take = (pt: LngLat) => {
+    const d = haversineM([camLng, camLat], pt);
+    if (d < minM || d > maxM) {
+      if (run.length >= 2) runs.push(run);
+      run = [];
+      return;
+    }
+    const prev = run[run.length - 1];
+    if (!prev || Math.abs(prev[0] - pt[0]) > 1e-8 || Math.abs(prev[1] - pt[1]) > 1e-8) run.push(pt);
+  };
+  for (let i = 0; i < line.length; i++) {
+    if (i === line.length - 1) {
+      take(line[i]);
+      break;
+    }
+    const a = line[i];
+    const b = line[i + 1];
+    const span = haversineM(a, b);
+    const steps = Math.max(1, Math.ceil(span / Math.max(20, stepM)));
+    for (let s = 0; s < steps; s++) {
+      const t = s / steps;
+      take([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]);
+    }
+  }
+  if (run.length >= 2) runs.push(run);
+  return runs;
 }
 
 export function roadDistance(line: LngLat[], lng: number, lat: number): number {

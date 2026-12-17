@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { cesiumDegreesToMapPitch, cesiumPitchRadians, horizonSkyFraction, mapPitchToCesiumDegrees, poseToView, viewToPose } from './camera';
-import { glowBucket, planRoads, USES_BILLBOARD_LAMPS, jointsFor, type GlowRun } from './glow';
+import { glowBucket, planRoads, USES_BILLBOARD_LAMPS, jointsFor, clipRoadLine, ROAD_DRAPE_M, roadPixelScale, type GlowRun } from './glow';
 import {
   AMBER_CORE,
   BLOOM,
@@ -28,6 +28,7 @@ import {
   cleanVoltage,
   clearUnlitMarble,
   farLineOpacity,
+  flipImageRows,
   sealViirsEdges,
   fogDensity,
   globeLighting,
@@ -39,7 +40,10 @@ import {
   viirsAmberRgba,
   waterHex,
 } from './style';
-import { lngLatToTile, padBoxTowardHeading, roadTileZoom, tileBounds } from './tiles';
+import { BUILDING_TILE_LIMIT, buildingTiles, lngLatToTile, padBoxTowardHeading, roadTileZoom, tileBounds } from './tiles';
+import { buildingFade, triangulateRing } from './masses';
+import { haversineM } from '../grid3d/geo';
+import PNG from 'png-js';
 import { cropHeights, decodeTerrarium, parentSample, terrariumHeight } from './terrarium';
 import { paintSpill, valleySpill } from './valley';
 import { acceptedWaterMains, buildXrayGeometry } from './xrayGeom';
@@ -169,7 +173,7 @@ test('night water, marble continuity, and voltage stay distinct', () => {
   assert.equal(DAY_IMAGERY.contrast, 1.05);
   assert.equal(NIGHT_EXPOSURE, 1);
   assert.equal(NIGHT_SKY.toLowerCase(), '#08101d');
-  assert.equal(NIGHT_HORIZON.toLowerCase(), '#0f192b');
+  assert.equal(NIGHT_HORIZON.toLowerCase(), '#16243a');
   assert.equal(NIGHT_GROUND.toLowerCase(), '#1a202a');
   assert.equal(MOON_LIGHT.color.toLowerCase(), '#708ab5');
   assert.equal(NIGHT_ATMOSPHERE.skySaturation, 0);
@@ -257,6 +261,68 @@ test('VIIRS level 8 meets across Denver and the Longmont row', () => {
   assert.equal(parentNorth.x, 26);
   assert.equal(roadTileZoom(13.4), 13);
   assert.equal(roadTileZoom(15.8), 14);
+  const southUp = new Uint8ClampedArray([
+    1, 1, 1, 255, 1, 1, 1, 255,
+    9, 9, 9, 255, 9, 9, 9, 255,
+  ]);
+  flipImageRows(southUp, 2, 2);
+  assert.equal(southUp[0], 9);
+  assert.equal(southUp[12], 1);
+});
+
+test('the VIIRS tile over Longmont is lit on its southern rows', async () => {
+  const tile = lngLatToTile(-105.1, 40.17, 8);
+  const url = VIIRS_URL.replace('{z}', '8').replace('{x}', String(tile.x)).replace('{y}', String(tile.y));
+  assert.ok(url.includes('/GoogleMapsCompatible_Level8/8/'));
+  const res = await fetch(url);
+  assert.equal(res.status, 200);
+  const png = new PNG(Buffer.from(await res.arrayBuffer()));
+  const pixels = await new Promise<Uint8Array>((resolve) => png.decode((decoded: Uint8Array) => resolve(decoded)));
+  assert.equal(png.width, 256);
+  assert.equal(png.height, 256);
+  const bounds = tileBounds(8, tile.x, tile.y);
+  const frac = (bounds.north - 40.17) / (bounds.north - bounds.south);
+  const row = Math.min(255, Math.max(0, Math.floor(frac * 256)));
+  let lit = 0;
+  for (let y = Math.max(0, row - 8); y <= Math.min(255, row + 8); y++) {
+    for (let x = 0; x < 256; x++) {
+      const i = (y * 256 + x) * 4;
+      const L = 0.2126 * pixels[i] + 0.7152 * pixels[i + 1] + 0.0722 * pixels[i + 2];
+      if (L > 40) lit += 1;
+    }
+  }
+  assert.ok(lit > 40, `expected lit pixels around Longmont, saw ${lit}`);
+});
+
+test('building footprints cover the view, and far ones dim instead of disappearing', () => {
+  assert.ok(BUILDING_TILE_LIMIT >= 64);
+  const tiles = buildingTiles(
+    { west: -105.22, south: 40.08, east: -105.0, north: 40.24 },
+    -105.1015,
+    40.1672,
+  );
+  assert.ok(tiles.length > 9);
+  assert.ok(tiles.some((item) => item.z === 14 && item.x === 3408 && item.y === 6192));
+  assert.equal(buildingFade(400), 1);
+  assert.ok(buildingFade(20000) > 0.3 && buildingFade(20000) < buildingFade(400));
+  const tris = triangulateRing([0, 1, 1, 0], [0, 0, 1, 1]);
+  assert.equal(tris.length, 6);
+});
+
+test('road drapes stay off the near plane and short of the horizon', () => {
+  assert.ok(ROAD_DRAPE_M < 200);
+  assert.ok(roadPixelScale(12000) < roadPixelScale(1000));
+  const line: [number, number][] = [[-105.1, 40.16], [-105.1, 40.5]];
+  const parts = clipRoadLine(line, -105.1, 40.16);
+  assert.ok(parts.length >= 1);
+  const kept = parts.flat();
+  for (const pt of kept) {
+    const d = haversineM([-105.1, 40.16], pt);
+    assert.ok(d >= 160 && d <= 22000);
+  }
+  for (let i = 1; i < kept.length; i++) {
+    assert.ok(haversineM(kept[i - 1], kept[i]) < 130);
+  }
 });
 
 test('x-ray keeps buried planning notes and drops mains without a source and date', () => {

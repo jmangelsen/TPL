@@ -29,8 +29,11 @@ import {
   viewToPose,
 } from './camera';
 import {
+  ROAD_DRAPE_M,
+  clipRoadLine,
   planRoads,
   roadDistance,
+  roadPixelScale,
 } from './glow';
 import {
   AMBER_CORE,
@@ -48,6 +51,7 @@ import {
   NIGHT_ATMOSPHERE,
   NIGHT_EXPOSURE,
   NIGHT_GROUND,
+  NIGHT_HORIZON,
   NIGHT_IMAGERY,
   NIGHT_SKY,
   NIGHT_STEEL,
@@ -61,6 +65,7 @@ import {
   buildingWall,
   farLineOpacity,
   fogDensity,
+  flipImageRows,
   globeLighting,
   imageryTone,
   lineColor,
@@ -75,7 +80,8 @@ import {
   transmissionPixels,
   waterHex,
 } from './style';
-import { coveringTiles, headingAim, padBoxTowardHeading, roadTileZoom } from './tiles';
+import { buildingTiles, coveringTiles, headingAim, padBoxTowardHeading, roadTileZoom } from './tiles';
+import { appendFootprint, buildingFade, emptyMesh, footprintDistance, massBucket, type MeshDraft } from './masses';
 import { createTerrariumTerrain } from './terrain';
 import { readVectorTile, type VectorItem } from './vector';
 import { buildXrayGeometry, type XrayGas, type XrayMain, type XrayUtility, type XrayWay } from './xrayGeom';
@@ -334,6 +340,9 @@ export function mountCesium(
   void viewer.dataSources.add(buried);
   const labels = scene.primitives.add(new Cesium.LabelCollection()) as Cesium.LabelCollection;
   const ground: Cesium.GroundPolylinePrimitive[] = [];
+  const masses: Cesium.Primitive[] = [];
+  const nightSky = buildNightSky();
+  scene.primitives.add(nightSky);
   const picks = new Map<string, PickHit>();
 
   let flags = options.flags;
@@ -535,6 +544,8 @@ export function mountCesium(
       scene.skyAtmosphere.saturationShift = night ? NIGHT_ATMOSPHERE.skySaturation : 0.06;
       scene.skyAtmosphere.hueShift = night ? NIGHT_ATMOSPHERE.skyHue : 0;
     }
+    if (scene.skyBox) scene.skyBox.show = !night;
+    nightSky.show = night;
     if (scene.moon) scene.moon.show = night;
     const tone = imageryTone(sun, true);
     const dim = xrayOn() ? 0.62 : 1;
@@ -578,6 +589,10 @@ export function mountCesium(
       if (!prim.isDestroyed()) scene.groundPrimitives.remove(prim);
     }
     ground.length = 0;
+    for (const prim of masses) {
+      if (!prim.isDestroyed()) scene.primitives.remove(prim);
+    }
+    masses.length = 0;
   }
   function addPolylines(lines: number[][], widthPx: number, color: Cesium.Color) {
     const instances: Cesium.GeometryInstance[] = [];
@@ -588,7 +603,8 @@ export function mountCesium(
       instances.push(new Cesium.GeometryInstance({
         geometry: new Cesium.GroundPolylineGeometry({
           positions,
-          width: Math.max(1.25, widthPx),
+          width: Math.max(1.15, widthPx),
+          granularity: ROAD_DRAPE_M,
         }),
       }));
     }
@@ -621,27 +637,38 @@ export function mountCesium(
     })));
     const planned = planRoads(roads, view.zoom, lights);
     const asphalt = new Map<string, number[][]>();
-    const halo = new Map<string, { color: Cesium.Color; lines: number[][] }>();
-    const core = new Map<string, { color: Cesium.Color; lines: number[][] }>();
+    const halo = new Map<string, { width: number; color: Cesium.Color; lines: number[][] }>();
+    const core = new Map<string, { width: number; color: Cesium.Color; lines: number[][] }>();
     const nightRoads = lights > 0.45;
+    const carto = viewer.camera.positionCartographic;
+    const camLng = Cesium.Math.toDegrees(carto.longitude);
+    const camLat = Cesium.Math.toDegrees(carto.latitude);
     for (const run of planned.runs) {
-      const flat = flatDegrees(run.line);
-      if (!nightRoads) {
-        const key = `${run.asphalt}:${Math.max(2.4, run.corePx + 1.2)}`;
-        asphalt.set(key, [...(asphalt.get(key) ?? []), flat]);
-        continue;
-      }
-      if (run.haloAlpha > 0.02) {
-        const key = `${run.haloPx}`;
-        const bag = halo.get(key) ?? { color: unitColor(AMBER_HALO, run.haloAlpha), lines: [] };
-        bag.lines.push(flat);
-        halo.set(key, bag);
-      }
-      if (run.coreAlpha > 0.02) {
-        const key = `${run.corePx}`;
-        const bag = core.get(key) ?? { color: unitColor(AMBER_CORE, Math.min(0.95, run.coreAlpha)), lines: [] };
-        bag.lines.push(flat);
-        core.set(key, bag);
+      const pieces = clipRoadLine(run.line, camLng, camLat);
+      for (const piece of pieces) {
+        const flat = flatDegrees(piece);
+        const dist = roadDistance(piece, camLng, camLat);
+        const scale = roadPixelScale(dist);
+        if (!nightRoads) {
+          const width = Math.max(2.2, (run.corePx + 1.2) * scale);
+          const key = `${run.asphalt}:${width.toFixed(2)}`;
+          asphalt.set(key, [...(asphalt.get(key) ?? []), flat]);
+          continue;
+        }
+        if (run.haloAlpha > 0.02) {
+          const width = Math.max(1.4, run.haloPx * scale);
+          const key = `${width.toFixed(2)}:${run.haloAlpha.toFixed(3)}`;
+          const bag = halo.get(key) ?? { width, color: unitColor(AMBER_HALO, run.haloAlpha), lines: [] };
+          bag.lines.push(flat);
+          halo.set(key, bag);
+        }
+        if (run.coreAlpha > 0.02) {
+          const width = Math.max(1.15, run.corePx * scale);
+          const key = `${width.toFixed(2)}:${run.coreAlpha.toFixed(3)}`;
+          const bag = core.get(key) ?? { width, color: unitColor(AMBER_CORE, Math.min(0.95, run.coreAlpha)), lines: [] };
+          bag.lines.push(flat);
+          core.set(key, bag);
+        }
       }
     }
     for (const [key, lines] of asphalt) {
@@ -649,10 +676,12 @@ export function mountCesium(
       const hex = key.split(':')[0] || '#5b626b';
       addPolylines(lines, width, unitColor(hex, 0.94));
     }
-    for (const [key, bag] of halo) addPolylines(bag.lines, Number(key), bag.color);
-    for (const [key, bag] of core) addPolylines(bag.lines, Number(key), bag.color);
+    for (const bag of halo.values()) addPolylines(bag.lines, bag.width, bag.color);
+    for (const bag of core.values()) addPolylines(bag.lines, bag.width, bag.color);
     if (nightRoads) {
       for (const joint of planned.joints) {
+        const jointDist = haversineM([camLng, camLat], [joint.lng, joint.lat]);
+        if (jointDist < 160 || jointDist > 22000) continue;
         city.entities.add({
           position: Cesium.Cartesian3.fromDegrees(joint.lng, joint.lat),
           ellipse: {
@@ -700,82 +729,80 @@ export function mountCesium(
 
   function drawBuildings(items: VectorItem[], view: CameraView, lights: number) {
     if (!flags.buildings || view.zoom < 13) return;
-    const roof = cssColor(buildingRoof(lights), 0.98);
-    const wall = cssColor(buildingWall(lights), 0.98);
-    const ranked = items
-      .filter((item) => item.kind === 'building' && item.lines[0]?.length >= 3)
-      .map((item) => ({ item, d: roadDistance(item.lines[0], view.lon, view.lat) }))
-      .sort((a, b) => a.d - b.d)
-      .slice(0, 420);
-    ranked.forEach(({ item }, index) => {
+    const roofHex = buildingRoof(lights);
+    const wallHex = buildingWall(lights);
+    const walls: MeshDraft[] = [emptyMesh(), emptyMesh(), emptyMesh(), emptyMesh()];
+    const roofs: MeshDraft[] = [emptyMesh(), emptyMesh(), emptyMesh(), emptyMesh()];
+    const project = (lng: number, lat: number, height: number): [number, number, number] => {
+      const c = Cesium.Cartesian3.fromDegrees(lng, lat, height);
+      return [c.x, c.y, c.z];
+    };
+    const carto = viewer.camera.positionCartographic;
+    const camLng = Cesium.Math.toDegrees(carto.longitude);
+    const camLat = Cesium.Math.toDegrees(carto.latitude);
+    const fallback = lastGround > 80 && lastGround < 9000 ? lastGround : groundHeight(view.lon, view.lat);
+    for (const item of items) {
+      if (item.kind !== 'building' || item.lines[0]?.length < 3) continue;
       const ring = item.lines[0];
       const flat = ccwFlat(flatDegrees(ring));
-      if (flat.length < 6) return;
+      if (flat.length < 6) continue;
+      const dist = footprintDistance(ring, camLng, camLat);
+      const bucket = massBucket(dist);
+      const [lng, lat] = [ring.reduce((s, p) => s + p[0], 0) / ring.length, ring.reduce((s, p) => s + p[1], 0) / ring.length];
+      const sampled = groundHeight(lng, lat);
+      const ground = sampled > 80 && sampled < 9000 ? sampled : (fallback > 80 ? fallback : 0);
+      if (!(ground > 80)) continue;
       const height = Math.max(4, item.heightM);
-      let lng = 0;
-      let lat = 0;
-      for (const pair of ring) {
-        lng += pair[0];
-        lat += pair[1];
-      }
-      lng /= ring.length;
-      lat /= ring.length;
-      const ground = groundHeight(lng, lat);
-      const seated = ground > 80 && ground < 9000;
-      // Absolute heights once terrain is sampled. Relative extrusion with the
-      // log depth buffer stays invisible, which is why the town had no masses.
-      const wallPolygon: Cesium.PolygonGraphics.ConstructorOptions = seated
-        ? {
-          hierarchy: new Cesium.PolygonHierarchy(Cesium.Cartesian3.fromDegreesArray(flat)),
-          material: wall,
-          height: ground,
-          extrudedHeight: ground + height,
-          outline: false,
-          closeTop: true,
-          closeBottom: false,
-        }
-        : {
-          hierarchy: new Cesium.PolygonHierarchy(Cesium.Cartesian3.fromDegreesArray(flat)),
-          material: wall,
-          height: 0,
-          extrudedHeight: height,
-          heightReference: Cesium.HeightReference.RELATIVE_TO_GROUND,
-          extrudedHeightReference: Cesium.HeightReference.RELATIVE_TO_GROUND,
-          outline: false,
-          closeTop: true,
-          closeBottom: false,
-        };
-      city.entities.add({ polygon: wallPolygon });
-      city.entities.add({
-        polygon: seated
-          ? {
-            hierarchy: new Cesium.PolygonHierarchy(Cesium.Cartesian3.fromDegreesArray(flat)),
-            material: roof,
-            height: ground + height + 0.35,
-            outline: false,
-          }
-          : {
-            hierarchy: new Cesium.PolygonHierarchy(Cesium.Cartesian3.fromDegreesArray(flat)),
-            material: roof,
-            height: height + 0.35,
-            heightReference: Cesium.HeightReference.RELATIVE_TO_GROUND,
-            outline: false,
-          },
-      });
-      if (lights > 0.5 && view.zoom >= 14.5 && index < 120) {
-        city.entities.add({
-          position: Cesium.Cartesian3.fromDegrees(lng, lat),
-          ellipse: {
-            semiMajorAxis: 16,
-            semiMinorAxis: 16,
-            material: cssColor(AMBER_HALO, 0.1),
-            height: 0,
-            classificationType: Cesium.ClassificationType.TERRAIN,
-            heightReference: Cesium.HeightReference.CLAMP_TO_GROUND,
-          },
-        });
-      }
+      appendFootprint(walls[bucket], roofs[bucket], flat, ground, ground + height, project);
+    }
+    for (let bucket = 0; bucket < 4; bucket++) {
+      const fade = buildingFade([800, 3000, 7000, 14000][bucket]);
+      addMass(walls[bucket], unitColor(wallHex, fade));
+      addMass(roofs[bucket], unitColor(roofHex, fade));
+    }
+  }
+  function addMass(mesh: MeshDraft, color: Cesium.Color) {
+    if (mesh.indices.length < 3 || mesh.positions.length < 9) return;
+    const positions = new Float64Array(mesh.positions);
+    const vertexCount = positions.length / 3;
+    const geometry = Cesium.GeometryPipeline.encodeAttribute(new Cesium.Geometry({
+      attributes: {
+        position: new Cesium.GeometryAttribute({
+          componentDatatype: Cesium.ComponentDatatype.DOUBLE,
+          componentsPerAttribute: 3,
+          values: positions,
+        }),
+        color: new Cesium.GeometryAttribute({
+          componentDatatype: Cesium.ComponentDatatype.UNSIGNED_BYTE,
+          componentsPerAttribute: 4,
+          normalize: true,
+          values: massColor(vertexCount, color),
+        }),
+      } as Cesium.GeometryAttributes,
+      indices: vertexCount > 65535 ? new Uint32Array(mesh.indices) : new Uint16Array(mesh.indices),
+      primitiveType: Cesium.PrimitiveType.TRIANGLES,
+      boundingSphere: Cesium.BoundingSphere.fromVertices(positions),
+    }), 'position', 'position3DHigh', 'position3DLow');
+    const translucent = color.alpha < 0.999;
+    const prim = new Cesium.Primitive({
+      geometryInstances: new Cesium.GeometryInstance({ geometry }),
+      appearance: new Cesium.Appearance({
+        translucent,
+        closed: true,
+        renderState: {
+          depthTest: { enabled: true },
+          depthMask: !translucent,
+          blending: translucent ? Cesium.BlendingState.ALPHA_BLEND : Cesium.BlendingState.DISABLED,
+          cull: { enabled: false },
+        },
+        vertexShaderSource: MASS_VS,
+        fragmentShaderSource: MASS_FS,
+      }),
+      asynchronous: false,
+      releaseGeometryInstances: true,
     });
+    scene.primitives.add(prim);
+    masses.push(prim);
   }
 
   function drawLabels(items: VectorItem[], view: CameraView) {
@@ -1395,14 +1422,105 @@ function toneTile(source: CanvasImageSource): HTMLCanvasElement {
   canvas.height = Math.max(1, height);
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
   if (!ctx) throw new Error('VIIRS canvas unavailable');
-  // The bitmap is already the orientation Cesium uploaded. Flipping it here
-  // would mirror the tile and open a dark band on the Denver side of 40°N.
+  // ImageBitmap from fetchImage is already flipY'd (south in row 0) and the
+  // GPU does not flip a bitmap again. A canvas is flipped on upload, so
+  // flipImageRows puts north back in row 0. Longmont stays in the southern
+  // rows of tile 8/96/53 instead of swapping with the dark ridge.
   ctx.drawImage(source, 0, 0, canvas.width, canvas.height);
   const image = ctx.getImageData(0, 0, canvas.width, canvas.height);
+  const preflipped = typeof ImageBitmap !== 'undefined' && source instanceof ImageBitmap;
+  if (preflipped) flipImageRows(image.data, canvas.width, canvas.height);
   paintViirsAmber(image.data);
   sealViirsEdges(image.data, canvas.width, canvas.height);
   ctx.putImageData(image, 0, 0);
   return canvas;
+}
+
+const MASS_VS = `
+in vec3 position3DHigh;
+in vec3 position3DLow;
+in vec4 color;
+in float batchId;
+out vec4 v_color;
+void main() {
+  vec4 p = czm_computePosition();
+  v_color = color;
+  gl_Position = czm_modelViewProjectionRelativeToEye * p;
+}
+`;
+
+const MASS_FS = `
+in vec4 v_color;
+void main() {
+  out_FragColor = czm_gammaCorrect(v_color);
+}
+`;
+
+function massColor(count: number, color: Cesium.Color): Uint8Array {
+  const bytes = new Uint8Array(count * 4);
+  const r = Math.round(Cesium.Math.clamp(color.red, 0, 1) * 255);
+  const g = Math.round(Cesium.Math.clamp(color.green, 0, 1) * 255);
+  const b = Math.round(Cesium.Math.clamp(color.blue, 0, 1) * 255);
+  const a = Math.round(Cesium.Math.clamp(color.alpha, 0, 1) * 255);
+  for (let i = 0; i < count; i++) {
+    const o = i * 4;
+    bytes[o] = r;
+    bytes[o + 1] = g;
+    bytes[o + 2] = b;
+    bytes[o + 3] = a;
+  }
+  return bytes;
+}
+
+function buildNightSky(): Cesium.Primitive {
+  const radius = 12000000;
+  return new Cesium.Primitive({
+    geometryInstances: new Cesium.GeometryInstance({
+      geometry: new Cesium.EllipsoidGeometry({
+        radii: new Cesium.Cartesian3(radius, radius, radius),
+        vertexFormat: Cesium.MaterialAppearance.MaterialSupport.TEXTURED.vertexFormat,
+        stackPartitions: 24,
+        slicePartitions: 32,
+      }),
+    }),
+    appearance: new Cesium.MaterialAppearance({
+      flat: true,
+      closed: false,
+      faceForward: false,
+      materialSupport: Cesium.MaterialAppearance.MaterialSupport.TEXTURED,
+      material: new Cesium.Material({
+        fabric: {
+          uniforms: {
+            zenithColor: Cesium.Color.fromCssColorString(NIGHT_SKY),
+            horizonColor: Cesium.Color.fromCssColorString(NIGHT_HORIZON),
+          },
+          source: `
+            czm_material czm_getMaterial(czm_materialInput materialInput) {
+              czm_material material = czm_getDefaultMaterial(materialInput);
+              vec3 toEye = (czm_inverseView * vec4(materialInput.positionToEyeEC, 0.0)).xyz;
+              vec3 viewDir = normalize(-toEye);
+              vec3 up = normalize(czm_viewerPositionWC);
+              float elev = clamp(dot(viewDir, up), 0.0, 1.0);
+              float t = smoothstep(0.0, 0.7, elev);
+              vec3 sky = mix(horizonColor.rgb, zenithColor.rgb, t);
+              material.diffuse = sky;
+              material.emission = vec3(0.0);
+              material.alpha = 1.0;
+              return material;
+            }
+          `,
+        },
+      }),
+      renderState: {
+        cull: { enabled: true, face: Cesium.CullFace.FRONT },
+        depthTest: { enabled: true },
+        depthMask: false,
+      },
+    }),
+    asynchronous: false,
+    cull: false,
+    show: false,
+  });
 }
 
 function writeScatter(target: Cesium.Cartesian3 | undefined, rgb: readonly [number, number, number]): void {
@@ -1474,17 +1592,12 @@ async function loadVectors(box: BBox, view: CameraView, signal: AbortSignal): Pr
   const aim = headingAim(view.lon, view.lat, view.bearing, box);
   const tiles = coveringTiles(box.west, box.south, box.east, box.north, useZ, aim.lon, aim.lat, z >= 13 ? 64 : z ? 24 : 8);
   const items = await fetchVectorTiles(template, tiles, signal);
-  // The building layer at zoom 13 is a thin subset. Footprints live at 14,
-  // in a disk around the camera rather than out at the horizon.
-  if (view.zoom >= 13 && useZ < 14) {
-    const radius = 1800;
-    const dLat = radius / 110540;
-    const dLng = radius / (111320 * Math.max(0.2, Math.cos((view.lat * Math.PI) / 180)));
-    const extra = coveringTiles(view.lon - dLng, view.lat - dLat, view.lon + dLng, view.lat + dLat, 14, view.lon, view.lat, 9);
-    const footprints = (await fetchVectorTiles(template, extra, signal)).filter((item) => item.kind === 'building');
-    if (footprints.length) {
-      return items.filter((item) => item.kind !== 'building').concat(footprints);
-    }
+  // Zoom-14 footprints across the same padded frustum the roads use.
+  // A fixed downtown radius left every surrounding neighborhood empty.
+  if (view.zoom >= 13) {
+    const footprints = (await fetchVectorTiles(template, buildingTiles(box, view.lon, view.lat), signal))
+      .filter((item) => item.kind === 'building');
+    if (footprints.length) return items.filter((item) => item.kind !== 'building').concat(footprints);
   }
   return items;
 }

@@ -26,8 +26,8 @@ export const ANALYSIS_DAY = 'https://server.arcgisonline.com/ArcGIS/rest/service
 export const NIGHT_GROUND = '#1a202a';
 /** Zenith of the night sky. The horizon band is {@link NIGHT_HORIZON}. */
 export const NIGHT_SKY = '#08101d';
-/** Horizon fog. Deep indigo, not the cyan Rayleigh sky. */
-export const NIGHT_HORIZON = '#0f192b';
+/** Horizon of the night sky. Deep indigo, not the cyan Rayleigh sky and not black. */
+export const NIGHT_HORIZON = '#16243a';
 export const DAY_GROUND = '#9aa3ab';
 /**
  * Night ESRI World Dark Gray. Brightness stays near 1 so the canvas is not
@@ -138,6 +138,26 @@ export function paintViirsAmber(rgba: Uint8ClampedArray): void {
  * tile is sampled with linear filtering. Copy the lit neighbor into that
  * single edge pixel. A genuinely dark edge stays clear.
  */
+/**
+ * `createImageBitmap({ imageOrientation: 'flipY' })` stores geographic south
+ * in row 0. A canvas is uploaded with UNPACK_FLIP_Y, which an ImageBitmap is
+ * not, so the canvas must be north-up or the whole tile renders upside down
+ * and the bright southern row (Longmont, Boulder, north Denver) lands on the
+ * dark mountain side of the tile.
+ */
+export function flipImageRows(rgba: Uint8ClampedArray, width: number, height: number): void {
+  if (width < 1 || height < 2) return;
+  const row = width * 4;
+  const tmp = new Uint8Array(row);
+  for (let y = 0; y < height >> 1; y++) {
+    const top = y * row;
+    const bottom = (height - 1 - y) * row;
+    tmp.set(rgba.subarray(top, top + row));
+    rgba.copyWithin(top, bottom, bottom + row);
+    rgba.set(tmp, bottom);
+  }
+}
+
 export function sealViirsEdges(rgba: Uint8ClampedArray, width: number, height: number): void {
   if (width < 2 || height < 2) return;
   const at = (x: number, y: number) => (y * width + x) * 4;

@@ -93,6 +93,18 @@ function clamp(n: number, lo: number, hi: number): number {
   return Math.min(hi, Math.max(lo, n));
 }
 
+/** Building footprints live at zoom 14 even when the road tiles are coarser. */
+export const BUILDING_TILE_ZOOM = 14;
+/**
+ * Nearest tiles inside the same padded view box the roads use. High enough
+ * to cover the neighborhoods in an oblique town view, not a downtown disk.
+ */
+export const BUILDING_TILE_LIMIT = 480;
+
+export function buildingTiles(box: LngLatBox, lng: number, lat: number, limit = BUILDING_TILE_LIMIT): TileCoord[] {
+  return coveringTiles(box.west, box.south, box.east, box.north, BUILDING_TILE_ZOOM, lng, lat, limit);
+}
+
 /** Vector-tile zoom for draped roads. 0 means marble only. */
 export function roadTileZoom(zoom: number): number {
   if (zoom < 11) return 0;
