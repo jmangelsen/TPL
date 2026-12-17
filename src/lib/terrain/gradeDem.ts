@@ -10,6 +10,7 @@ import { CORRIDOR_BLEND_MAX_M, CORRIDOR_SHOULDER_M, STREET_MAX_GRADE } from './r
 
 /** Same ids as src/lib/terrain/dem.ts. Kept here so the two modules do not import each other. */
 const TERRAIN_SOURCE_ID = 'tpl-terrarium';
+const RELIEF_SOURCE_ID = 'tpl-terrarium-relief';
 const TERRAIN_TILES = 'https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png';
 
 export type TerrainPad = {
@@ -89,12 +90,12 @@ export function installGradedDemProtocol(): void {
     if (!response.ok) throw new Error(`DEM tile ${response.status}`);
     const original = await response.arrayBuffer();
     const tile = parseTile(httpsUrl);
-    const pads = tile ? padsOnTile(tile.z, tile.x, tile.y) : [];
-    const corridors = tile ? corridorsOnTile(tile.z, tile.x, tile.y) : [];
-    if (!tile || (!pads.length && !corridors.length)) {
+    if (!tile) {
       patchStats.unchanged += 1;
       return { data: original };
     }
+    const pads = padsOnTile(tile.z, tile.x, tile.y);
+    const corridors = corridorsOnTile(tile.z, tile.x, tile.y);
     try {
       const patched = await patchTerrariumPng(original, tile.z, tile.x, tile.y, pads, corridors);
       if (patched) patchStats.patched += 1;
@@ -118,11 +119,15 @@ export function reloadGradedTerrain(map: MapLibreMap): void {
     reloadTimer = null;
     const live = reloadMap;
     if (!live) return;
-    const source = live.getSource(TERRAIN_SOURCE_ID) as { setTiles?: (tiles: string[]) => void } | undefined;
-    if (source?.setTiles) {
-      source.setTiles([`${gradedTerrainTiles()}?r=${revision}`]);
-      return;
+    const tiles = [`${gradedTerrainTiles()}?r=${revision}`];
+    let refreshed = false;
+    for (const id of [TERRAIN_SOURCE_ID, RELIEF_SOURCE_ID]) {
+      const source = live.getSource(id) as { setTiles?: (tiles: string[]) => void } | undefined;
+      if (!source?.setTiles) continue;
+      source.setTiles(tiles);
+      refreshed = true;
     }
+    if (refreshed) return;
     const style = live.style as unknown as { sourceCaches?: Record<string, { clearTiles?: () => void }> };
     style?.sourceCaches?.[TERRAIN_SOURCE_ID]?.clearTiles?.();
     live.triggerRepaint();
@@ -188,23 +193,121 @@ async function patchTerrariumPng(
   pads: TerrainPad[],
   corridors: TerrainCorridor[],
 ): Promise<ArrayBuffer | null> {
-  if (typeof createImageBitmap !== 'function' || typeof OffscreenCanvas === 'undefined') return null;
-  const bitmap = await createImageBitmap(new Blob([original], { type: 'image/png' }), {
-    colorSpaceConversion: 'none',
-    premultiplyAlpha: 'none',
-  });
-  const size = bitmap.width;
-  const height = bitmap.height;
-  const canvas = new OffscreenCanvas(size, height);
-  const ctx = canvas.getContext('2d', { willReadFrequently: true });
-  if (!ctx) return null;
-  ctx.drawImage(bitmap, 0, 0);
-  const image = ctx.getImageData(0, 0, size, height);
-  const changed = patchTerrariumRgba(image.data, size, z, x, y, pads, corridors);
-  bitmap.close();
+  // Terrarium stores elevation in the raw PNG bytes: one level of red is 256 m.
+  // Drawing the tile to a canvas and reading it back (the old path) does not
+  // return those bytes on iPhone. Safari color-converts into Display P3 and
+  // also noised the read to stop fingerprinting, so a one-level red change
+  // became a 256 m needle. Repair then rewrote the converted buffer, and the
+  // mesh grew tents, worst on coarse far-field tiles where one pixel is large.
+  // Decode the file bytes. A failed decode returns the original PNG so MapLibre
+  // can read it with its own VideoFrame path, never a canvas.
+  const image = await decodeTerrariumPng(original);
+  if (!image || image.width !== image.height || image.width < 2) return null;
+  const changed = repairDemSpikes(image.rgba, image.width) + patchTerrariumRgba(image.rgba, image.width, z, x, y, pads, corridors);
   if (!changed) return null;
-  ctx.putImageData(image, 0, 0);
-  return encodePng(image.data, size, height);
+  return encodePng(image.rgba, image.width, image.height);
+}
+
+/** File bytes of an 8-bit RGB or RGBA PNG, expanded to RGBA. Null if the bytes are not that PNG. */
+export async function decodeTerrariumPng(
+  bytes: ArrayBuffer | Uint8Array,
+): Promise<{ width: number; height: number; rgba: Uint8ClampedArray } | null> {
+  try {
+    if (typeof DecompressionStream === 'undefined') return null;
+    const src = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+    if (src.length < 8 || src[0] !== 137 || src[1] !== 80 || src[2] !== 78 || src[3] !== 71) return null;
+    let offset = 8;
+    let width = 0;
+    let height = 0;
+    let bitDepth = 8;
+    let colorType = 2;
+    const idat: Uint8Array[] = [];
+    while (offset + 8 <= src.length) {
+      const length = readU32(src, offset);
+      const type = String.fromCharCode(src[offset + 4], src[offset + 5], src[offset + 6], src[offset + 7]);
+      const data = src.subarray(offset + 8, offset + 8 + length);
+      if (type === 'IHDR') {
+        width = readU32(data, 0);
+        height = readU32(data, 4);
+        bitDepth = data[8];
+        colorType = data[9];
+      } else if (type === 'IDAT') idat.push(data);
+      else if (type === 'IEND') break;
+      if (!Number.isFinite(length) || length < 0) return null;
+      offset += 12 + length;
+    }
+    if (bitDepth !== 8 || width < 1 || height < 1 || width > 4096 || height > 4096) return null;
+    const channels = colorType === 6 ? 4 : colorType === 2 ? 3 : 0;
+    if (!channels) return null;
+    const packed = concatBytes(idat);
+    const raw = new Uint8Array(
+      await new Response(new Blob([packed]).stream().pipeThrough(new DecompressionStream('deflate'))).arrayBuffer(),
+    );
+    const stride = width * channels;
+    const rgba = new Uint8ClampedArray(width * height * 4);
+    let prev = new Uint8Array(stride);
+    let srcAt = 0;
+    for (let y = 0; y < height; y++) {
+      if (srcAt >= raw.length) return null;
+      const filter = raw[srcAt];
+      srcAt += 1;
+      if (srcAt + stride > raw.length) return null;
+      const row = raw.subarray(srcAt, srcAt + stride);
+      srcAt += stride;
+      const out = new Uint8Array(stride);
+      for (let i = 0; i < stride; i++) {
+        const left = i >= channels ? out[i - channels] : 0;
+        const up = prev[i];
+        const ul = i >= channels ? prev[i - channels] : 0;
+        const v = row[i];
+        if (filter === 0) out[i] = v;
+        else if (filter === 1) out[i] = (v + left) & 255;
+        else if (filter === 2) out[i] = (v + up) & 255;
+        else if (filter === 3) out[i] = (v + Math.floor((left + up) / 2)) & 255;
+        else if (filter === 4) out[i] = (v + paeth(left, up, ul)) & 255;
+        else return null;
+      }
+      const at = y * width * 4;
+      if (channels === 4) rgba.set(out, at);
+      else {
+        for (let x = 0; x < width; x++) {
+          rgba[at + x * 4] = out[x * 3];
+          rgba[at + x * 4 + 1] = out[x * 3 + 1];
+          rgba[at + x * 4 + 2] = out[x * 3 + 2];
+          rgba[at + x * 4 + 3] = 255;
+        }
+      }
+      prev = out;
+    }
+    return { width, height, rgba };
+  } catch {
+    return null;
+  }
+}
+
+function readU32(bytes: Uint8Array, offset: number): number {
+  return ((bytes[offset] << 24) | (bytes[offset + 1] << 16) | (bytes[offset + 2] << 8) | bytes[offset + 3]) >>> 0;
+}
+
+function concatBytes(parts: Uint8Array[]): Uint8Array {
+  const size = parts.reduce((sum, part) => sum + part.length, 0);
+  const out = new Uint8Array(size);
+  let at = 0;
+  for (const part of parts) {
+    out.set(part, at);
+    at += part.length;
+  }
+  return out;
+}
+
+function paeth(a: number, b: number, c: number): number {
+  const p = a + b - c;
+  const pa = Math.abs(p - a);
+  const pb = Math.abs(p - b);
+  const pc = Math.abs(p - c);
+  if (pa <= pb && pa <= pc) return a;
+  if (pb <= pc) return b;
+  return c;
 }
 
 function parseTile(url: string): { z: number; x: number; y: number } | null {
@@ -281,6 +384,63 @@ function decodeAt(rgba: Uint8Array | Uint8ClampedArray, index: number): number {
 
 function isNodata(z: number): boolean {
   return z < NODATA_LO || z > NODATA_HI;
+}
+
+const NEEDLE_M = 70;
+
+/**
+ * One-pixel terrarium needles, including foothill tiles that have no road corridor.
+ * A cliff is kept: its neighbors do not agree with each other, so there is no
+ * cluster to snap the pixel to. A needle's neighbors do agree.
+ */
+export function repairDemSpikes(rgba: Uint8Array | Uint8ClampedArray, size: number): number {
+  const count = size * size;
+  let elev = new Float64Array(count);
+  for (let i = 0; i < count; i++) elev[i] = decodeAt(rgba, i);
+  for (let pass = 0; pass < 2; pass++) {
+    const next = elev.slice();
+    for (let py = 0; py < size; py++) {
+      for (let px = 0; px < size; px++) {
+        const cluster = neighborCluster(elev, size, px, py);
+        if (!cluster || cluster.agree < 3) continue;
+        const here = elev[py * size + px];
+        if (isNodata(here) || Math.abs(here - cluster.median) > NEEDLE_M) next[py * size + px] = cluster.median;
+      }
+    }
+    elev = next;
+  }
+  let changed = 0;
+  for (let i = 0; i < count; i++) {
+    if (encodeInto(rgba, i * 4, elev[i])) changed += 1;
+  }
+  return changed;
+}
+
+function neighborCluster(
+  elev: Float64Array,
+  size: number,
+  px: number,
+  py: number,
+): { median: number; agree: number } | null {
+  const values: number[] = [];
+  for (let dy = -1; dy <= 1; dy++) {
+    for (let dx = -1; dx <= 1; dx++) {
+      if (dx === 0 && dy === 0) continue;
+      const x = px + dx;
+      const y = py + dy;
+      if (x < 0 || y < 0 || x >= size || y >= size) continue;
+      const z = elev[y * size + x];
+      if (isNodata(z)) continue;
+      values.push(z);
+    }
+  }
+  if (values.length < 3) return null;
+  values.sort((a, b) => a - b);
+  const mid = Math.floor(values.length / 2);
+  const median = values.length % 2 === 1 ? values[mid] : (values[mid - 1] + values[mid]) / 2;
+  let agree = 0;
+  for (const value of values) if (Math.abs(value - median) <= 40) agree += 1;
+  return { median, agree };
 }
 
 function lngLatToPixel(z: number, x: number, y: number, lng: number, lat: number, size: number): [number, number] {

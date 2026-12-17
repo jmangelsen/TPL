@@ -1,8 +1,9 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useSyncExternalStore } from 'react';
 import { Layers, Zap, Server, ChevronDown, ChevronRight, PanelLeftClose, Droplets } from 'lucide-react';
 import { announceLegendSheet, isPhonePanel, PhoneSheetBackdrop, PhoneSheetBar, useCloseForCardSheet, useCloseForOtherSheet, usePhonePanel } from './phonePanel';
 import type { LayerVisibility, TechFilter, TxBandFilter } from './InfrastructureMap';
 import { PLANT_SIZE_KEY, PLANT_TECH_COLORS, TX_BAND_DEFS } from '../../lib/gridTheme';
+import { setXray, subscribeXray, XRAY_DISCLAIMER, XRAY_LEGEND, XRAY_MODE_LABEL, xrayOn } from '../../lib/map/xray';
 import { CAMPUS_LANDMARK, FUEL_TYPES } from '../../lib/gridStyle';
 import { OutageLegendNote } from './outage-banner/OutageLegendNote';
 import { SearchBar, type MapSearchHit } from './SearchBar';
@@ -60,6 +61,7 @@ function Hall({ color }: { color: string }) {
 
 export function FilterPanel({ layerVis, onToggleLayer, techFilter, onToggleTech, txBands, onToggleTxBand, onSearchSelect, relief = false, counts = null }: FilterPanelProps) {
   const phone = usePhonePanel();
+  const xray = useSyncExternalStore(subscribeXray, xrayOn, () => false);
   const [collapsed, setCollapsed] = useState(isPhonePanel);
   const [focusSearch, setFocusSearch] = useState(0);
   const [open, setOpen] = useState({ layers: true, voltage: true, fuel: true, dc: true });
@@ -124,6 +126,18 @@ export function FilterPanel({ layerVis, onToggleLayer, techFilter, onToggleTech,
               <Row on={layerVis.substations} onClick={() => onToggleLayer('substations')} label="Substations" swatch={<Dot color="#F4F7FA" />} />
               <Row on={layerVis.dataCenters} onClick={() => onToggleLayer('dataCenters')} label="Data centers" swatch={<Diamond color="#7DF3FF" />} />
               <Row on={layerVis.water} onClick={() => onToggleLayer('water')} label="Rivers & lakes" swatch={<Droplets size={12} color="#3A8DB8" />} />
+              <Row on={xray} onClick={() => setXray(!xray)} label={XRAY_MODE_LABEL} swatch={<Line color="#2456F0" />} />
+              {xray && (
+                <div className="tpl-legend-note">
+                  {XRAY_LEGEND.map((item) => (
+                    <div key={item.label} style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 4 }}>
+                      <Line color={item.color} />
+                      <span>{item.label}</span>
+                    </div>
+                  ))}
+                  <p>{XRAY_DISCLAIMER}</p>
+                </div>
+              )}
             </>
           )}
         </section>

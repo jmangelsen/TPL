@@ -3,10 +3,21 @@
   z-index: 48;
   top: 12px;
   left: 308px;
-  right: 16px;
+  right: 440px;
   pointer-events: auto;
   font-family: Inter, ui-sans-serif, system-ui, sans-serif;
   color: #f6f1ea;
+}
+
+.tpl-outage-banner.is-chip {
+  right: auto;
+  width: max-content;
+  max-width: 220px;
+}
+.tpl-outage-banner.is-chip .tpl-outage-meta,
+.tpl-outage-banner.is-chip .tpl-outage-source,
+.tpl-outage-banner.is-chip .tpl-outage-menu {
+  display: none;
 }
 
 .tpl-map-root:has(.tpl-legend-sidebar.is-collapsed) .tpl-outage-banner {
@@ -265,10 +276,14 @@
 
 @media (max-width: 767px) {
   .tpl-outage-banner,
-  .tpl-map-root:has(.tpl-legend-sidebar.is-collapsed) .tpl-outage-banner {
-    left: 52px;
-    right: 12px;
-    top: 56px;
+  .tpl-map-root:has(.tpl-legend-sidebar.is-collapsed) .tpl-outage-banner,
+  .tpl-outage-banner.is-chip {
+    left: 12px;
+    right: auto;
+    top: auto;
+    bottom: 52px;
+    width: min(280px, calc(100% - 24px));
+    max-width: min(280px, calc(100% - 24px));
   }
   .tpl-outage-banner-main { gap: 8px; padding: 6px 8px; }
   .tpl-outage-title { font-size: 12px; }

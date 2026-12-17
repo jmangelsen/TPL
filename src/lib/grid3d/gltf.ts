@@ -283,37 +283,47 @@ function rotY(p: Vec3, deg: number): Vec3 {
 function lattice(mesh: Mesh): void {
   const h = MODEL_NATIVE_HEIGHT.lattice;
   const legs: [Vec3, Vec3][] = [
-    [[-4, -4, 0], [-1.15, -1.15, h]],
-    [[4, -4, 0], [1.15, -1.15, h]],
-    [[4, 4, 0], [1.15, 1.15, h]],
-    [[-4, 4, 0], [-1.15, 1.15, h]],
+    [[-4.2, -4.2, 0], [-1.2, -1.2, h]],
+    [[4.2, -4.2, 0], [1.2, -1.2, h]],
+    [[4.2, 4.2, 0], [1.2, 1.2, h]],
+    [[-4.2, 4.2, 0], [-1.2, 1.2, h]],
   ];
-  for (const [a, b] of legs) mesh.addBeam(a, b, 0.46);
-  for (const z of [10, 20, 30]) {
+  for (const [a, b] of legs) mesh.addBeam(a, b, 0.42);
+  const levels = [0, 8, 16, 24, 32];
+  const rings: Vec3[][] = [];
+  for (const z of levels) {
     const t = z / h;
-    const w = 4 + (1.15 - 4) * t;
+    const w = 4.2 + (1.2 - 4.2) * t;
     const ring: Vec3[] = [[-w, -w, z], [w, -w, z], [w, w, z], [-w, w, z]];
-    for (let i = 0; i < 4; i++) mesh.addBeam(ring[i], ring[(i + 1) % 4], 0.28);
-    mesh.addBeam(ring[0], ring[2], 0.2);
-    mesh.addBeam(ring[1], ring[3], 0.2);
+    rings.push(ring);
+    for (let i = 0; i < 4; i++) mesh.addBeam(ring[i], ring[(i + 1) % 4], 0.22);
   }
+  for (let level = 0; level < rings.length - 1; level++) {
+    const lower = rings[level];
+    const upper = rings[level + 1];
+    for (let i = 0; i < 4; i++) mesh.addBeam(lower[i], upper[(i + 1) % 4], 0.16);
+  }
+  // Crossarm stays at the attachment fraction so the conductor meets the insulators.
   const armZ = h * 0.84;
-  mesh.addBox(0, 0, armZ, 16, 0.45, 0.55);
-  mesh.addBox(0, 0, armZ - 4, 11, 0.35, 0.4);
+  mesh.addBox(0, 0, armZ, 22, 0.9, 1.15);
+  for (const x of [-9.2, -4.6, 4.6, 9.2]) mesh.addBox(x, 0, armZ - 1.35, 0.28, 0.28, 1.8);
 }
 
 function monopole(mesh: Mesh): void {
   const h = MODEL_NATIVE_HEIGHT.monopole;
   mesh.addFrustum(0, 0, 0, h, 0.85, 0.32, 8);
-  for (const z of [h * 0.9, h * 0.78, h * 0.66]) mesh.addBox(0, 0, z, 7.5, 0.28, 0.32);
+  for (const z of [h * 0.9, h * 0.78, h * 0.66]) mesh.addBox(0, 0, z, 8.2, 0.42, 0.5);
 }
 
 function hframe(mesh: Mesh): void {
   const h = MODEL_NATIVE_HEIGHT['h-frame'];
-  mesh.addFrustum(-4.2, 0, 0, h, 0.55, 0.28, 6);
-  mesh.addFrustum(4.2, 0, 0, h, 0.55, 0.28, 6);
-  mesh.addBox(0, 0, h * 0.93, 10.2, 0.4, 0.5);
-  mesh.addBox(0, 0, h * 0.55, 8.4, 0.28, 0.32);
+  mesh.addFrustum(-5.4, 0, 0, h, 0.62, 0.3, 6);
+  mesh.addFrustum(5.4, 0, 0, h, 0.62, 0.3, 6);
+  const armZ = h * 0.93;
+  mesh.addBox(0, 0, armZ, 18, 0.85, 1.05);
+  for (const x of [-7.2, 0, 7.2]) mesh.addBox(x, 0, armZ - 1.2, 0.24, 0.24, 1.7);
+  mesh.addBeam([-5.4, 0, h * 0.42], [5.4, 0, h * 0.62], 0.14);
+  mesh.addBeam([5.4, 0, h * 0.42], [-5.4, 0, h * 0.62], 0.14);
 }
 
 function turbineTower(mesh: Mesh): void {
@@ -524,14 +534,8 @@ function coalColor(p: Vec3): RGB {
 }
 
 function switchyard(mesh: Mesh): void {
-  const h = MODEL_NATIVE_HEIGHT.switch;
-  for (const y of [-14, 0, 14]) {
-    mesh.addFrustum(-28, y, 0, h, 0.55, 0.32, 6, STEEL, false);
-    mesh.addFrustum(28, y, 0, h, 0.55, 0.32, 6, STEEL, false);
-    mesh.addBox(0, y, h * 0.92, 58, 0.35, 0.4, STEEL, STEEL);
-    mesh.addBox(0, y, h * 0.55, 58, 0.18, 0.22, STEEL, STEEL);
-  }
-  for (const x of [-14, 0, 14]) mesh.addBox(x, 0, 1.1, 8, 24, 2.2, [0.42, 0.44, 0.46], [0.32, 0.34, 0.36]);
+  // A low pad from the OSM footprint. Gantries and bus wires are not invented on the equipment.
+  mesh.addBox(0, 0, 1.2, 56, 32, 2.4, [0.42, 0.44, 0.46], [0.34, 0.36, 0.38]);
 }
 
 /** Vertical tank: a cylinder with a flat lid. A cone on this mesh was the gray arrow. */

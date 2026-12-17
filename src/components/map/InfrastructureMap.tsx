@@ -5,11 +5,12 @@ import type { ExpressionSpecification, GeoJSONFeature, LayerSpecification, Sourc
 import { BASEMAP_STYLE, DC_DIAMOND_ID, ensureDiamondImage, installMissingStyleImages } from '../../lib/basemap';
 import { loadMapData, type MapData } from '../../lib/mapData';
 import { FilterPanel } from './FilterPanel';
+import { MapContextMenu } from './MapContextMenu';
 import { InfoCard, type InspectedFeature, type InspectedKind } from './InfoCard';
 import { loadNationalSearchIndex } from '../../lib/searchIndex';
 import { isAddressSuggestion } from '../../lib/geocode/types';
 import { clearAddressPin, dropAddressPin } from './search/addressPin';
-import { TX_BAND_DEFS, PLANT_CAPACITY_FILTER, PLANT_HALO_EXTRA, plantLayerPaint, plantRadius, substationFillRadius, substationGlowRadius, substationFillOpacity, substationGlowOpacity, substationFillFilter, substationGlowFilter, substationHitRadius, dcFillIconSize, dcHaloIconSize, dcFillOpacity, dcHaloOpacity, restyleBasemap } from '../../lib/gridTheme';
+import { TX_BAND_DEFS, PLANT_CAPACITY_FILTER, PLANT_HALO_EXTRA, plantLayerPaint, plantRadius, substationFillRadius, substationGlowRadius, substationFillOpacity, substationGlowOpacity, substationFillFilter, substationGlowFilter, substationHitRadius, dcFillIconSize, dcHaloIconSize, dcFillOpacity, dcHaloOpacity, liftRoadNames, restyleBasemap } from '../../lib/gridTheme';
 import { ensureFuelIcons, fuelIconExpression, PLANT_LABEL_FILTER, tierCoreOpacity, VOLTAGE_COLOR_EXPR, zoomFade } from '../../lib/gridStyle';
 import { WATER_SOURCES, WATER_LAYERS, WATER_LAYER_IDS } from '../../lib/waterLayerConfig';
 import { buildPlantCard, buildSubstationCard, buildTransmissionCard, buildDataCenterCard, inspectWater } from '../../lib/cardModels';
@@ -23,9 +24,12 @@ import { openOutageLinePopup, OUTAGE_LINE_LAYER_IDS, registerOutageLineLayers } 
 import { BasemapToggle } from './basemap/BasemapToggle';
 import { readBasemap, syncImagery, USGS_IMAGERY_SOURCE, writeBasemap, type BasemapMode } from './basemap/imagery';
 import { syncLongmontGround } from './basemap/groundCover';
+import { cameraSun, subscribeLighting, getLighting } from '../../lib/terrain/lighting';
+import { nightFactor } from '../../lib/terrain/sun';
 import { TerrainReadout, TerrainToggle } from './terrain/TerrainControl';
 import { NorthReset, View3dToggle } from './terrain/View3dControl';
 import { usePlantColumns, useTerrainCamera, useVoltageLift } from './terrain/useRelief';
+import { useXrayScene } from '../../lib/map/xrayView';
 import { TERRAIN_SOURCE_ID } from '../../lib/terrain/dem';
 import { readHillshade, syncHillshade, writeHillshade } from '../../lib/terrain/hillshade';
 import { columnFeature, pickPlantColumn } from '../../lib/terrain/plantColumns';
@@ -93,6 +97,7 @@ export const InfrastructureMap = () => {
   const mode3dRef = useRef(launch.pitched);
   mode3dRef.current = mode3d;
   const [gridView, setGridView] = useState<GridView>(launch.realistic ? 'realistic' : 'analysis');
+  const [weatherOn, setWeatherOn] = useState(launch.realistic);
   const gridViewRef = useRef<GridView>(launch.realistic ? 'realistic' : 'analysis');
   gridViewRef.current = gridView;
   const [spinBlades, setSpinBlades] = useState(true);
@@ -263,7 +268,10 @@ const txColorExpr = (): ExpressionSpecification => [
       touchPitch: false,
       canvasContextAttributes: { antialias: true },
       fadeDuration: 0,
+      // A skirt is the vertical cliff between a near tile and a coarser far tile.
+      terrainSkirtLength: 'none',
       pixelRatio: Math.min(2, window.devicePixelRatio || 1),
+      maxTileCacheSize: 480,
     });
     installMissingStyleImages(map);
 
@@ -675,6 +683,7 @@ const txColorExpr = (): ExpressionSpecification => [
         map.moveLayer(id);
       }
     });
+    liftRoadNames(map);
   };
 
   useEffect(() => {
@@ -935,21 +944,23 @@ const txColorExpr = (): ExpressionSpecification => [
         'interpolate', ['linear'], kvNum,
         69, k[0], 115, k[1], 230, k[2], 345, k[3], 500, k[4], 765, k[5]
       ];
+      // Zoom stops cap the pixel width. A pitched view uses the camera zoom for
+      // lines at the horizon, so the z12 stop is also the far-line width.
       const txCoreWidth: any = [
         'interpolate', ['linear'], ['zoom'],
-        3,  widthAt([0.35, 0.55, 0.85, 1.25, 1.7, 2.2]),
-        6,  widthAt([0.55, 0.85, 1.25, 1.8, 2.4, 3.0]),
-        9,  widthAt([0.7, 1.0, 1.5, 2.2, 3.0, 4.0]),
-        12, widthAt([1.0, 1.5, 2.2, 3.2, 4.4, 6.0])
+        3,  widthAt([0.4, 0.5, 0.65, 0.8, 0.95, 1.1]),
+        6,  widthAt([0.5, 0.65, 0.8, 0.95, 1.1, 1.25]),
+        9,  widthAt([0.6, 0.75, 0.9, 1.05, 1.2, 1.4]),
+        12, widthAt([0.7, 0.9, 1.05, 1.2, 1.4, 1.6])
       ];
       const txGlowWidth: any = [
         'interpolate', ['linear'], ['zoom'],
-        3,  widthAt([1.2, 1.8, 2.6, 3.8, 5.2, 7.0]),
-        6,  widthAt([2.0, 2.8, 4.0, 6.0, 8.0, 10.5]),
-        9,  widthAt([2.8, 4.0, 6.0, 9.0, 12, 16]),
-        12, widthAt([4.0, 6.0, 9.0, 13, 18, 24])
+        3,  widthAt([0.9, 1.1, 1.3, 1.6, 1.9, 2.2]),
+        6,  widthAt([1.0, 1.2, 1.5, 1.8, 2.1, 2.5]),
+        9,  widthAt([1.1, 1.4, 1.7, 2.0, 2.4, 2.8]),
+        12, widthAt([1.3, 1.6, 2.0, 2.3, 2.7, 3.2])
       ];
-      const txGlowBlur: any = ['interpolate', ['linear'], ['zoom'], 3, 2, 6, 2.4, 9, 1.6, 12, 0.9, 14, 0.35, 16, 0.15];
+      const txGlowBlur: any = ['interpolate', ['linear'], ['zoom'], 3, 1.1, 6, 0.7, 9, 0.45, 12, 0.3, 14, 0.2, 16, 0.12];
       const txBandDefs = TX_BAND_DEFS.map(b => ({
         id: b.id,
         color: b.color,
@@ -1015,7 +1026,7 @@ const txColorExpr = (): ExpressionSpecification => [
           ],
           layout: {
             'symbol-placement': 'line',       // Labels follow the line path
-            'symbol-spacing': 1400,
+            'symbol-spacing': 2400,
             'text-field': [
               'concat',
               // Format as "345 kV" — strip decimals for whole-number voltages
@@ -1034,9 +1045,10 @@ const txColorExpr = (): ExpressionSpecification => [
             'text-keep-upright': true,         // Flip labels so they're never upside-down
             'text-anchor': 'center',
             'text-offset': [0, -0.6],          // Nudge slightly above the line
-            'text-allow-overlap': false,       // Let Mapbox dedupe overlapping labels
+            'text-allow-overlap': false,
             'text-ignore-placement': false,
-            'text-padding': 2
+            'text-optional': true,
+            'text-padding': 14
           },
           paint: {
             // Color matches the voltage tier
@@ -1070,13 +1082,13 @@ const txColorExpr = (): ExpressionSpecification => [
             'line-color': '#00E5FF',        // electric cyan — spills outward as glow
             'line-width': [
               'interpolate', ['linear'], ['zoom'],
-              3, 4,
-              6, 6,
-              9, 9,
-              12, 13
+              3, 2,
+              6, 2.4,
+              9, 2.8,
+              12, 3.2
             ],
             'line-opacity': 0.45,
-            'line-blur': 6                  // this is what makes it glow
+            'line-blur': 1.2
           }
         });
       }
@@ -1142,11 +1154,19 @@ const txColorExpr = (): ExpressionSpecification => [
     if (!map || !layersAdded) return;
     writeBasemap(basemap);
     syncImagery(map, basemap === 'satellite');
-    syncLongmontGround(map, {
-      rich: gridView === 'realistic',
-      close: viewZoom >= 15,
-      satellite: basemap === 'satellite',
-    });
+    const paintGround = () => {
+      const pose = cameraSun(map).pose;
+      const preset = getLighting().preset;
+      const night = preset === 'night' ? 1 : preset === 'day' ? 0 : nightFactor(pose.altitudeDeg);
+      syncLongmontGround(map, {
+        rich: gridView === 'realistic',
+        close: viewZoom >= 15,
+        satellite: basemap === 'satellite',
+        night,
+      });
+    };
+    paintGround();
+    return subscribeLighting(paintGround);
   }, [basemap, layersAdded, gridView, viewZoom]);
 
   useEffect(() => {
@@ -1215,6 +1235,7 @@ const txColorExpr = (): ExpressionSpecification => [
   }, [mapLoaded]);
   // Lines drape on the terrain mesh. Voltage stays in the line color; the old screen-space lift stays off.
   useVoltageLift(mapRef, mapLoaded && layersAdded, false, 0);
+  useXrayScene(mapRef, mapLoaded && layersAdded);
   usePlantColumns(
     mapRef,
     mapLoaded && layersAdded,
@@ -1306,15 +1327,17 @@ const txColorExpr = (): ExpressionSpecification => [
           Map unavailable: {mapError}
         </div>
       )}
-      <OutageBanner mapRef={mapRef} mapReady={mapLoaded && layersAdded} />
+      <OutageBanner mapRef={mapRef} mapReady={mapLoaded && layersAdded} showWeather={weatherOn} />
       <View3dToggle on={mode3d} onChange={setMode3d} />
       {mode3d && (
         <GridViewToggle
           view={gridView}
-          onView={setGridView}
+          onView={(view) => { setGridView(view); setWeatherOn(view === 'realistic'); }}
           spin={spinBlades}
           onSpin={setSpinBlades}
           note={grid3d.note}
+          weather={weatherOn}
+          onWeather={setWeatherOn}
         />
       )}
       <NorthReset mapRef={mapRef} active={mode3d} />
@@ -1338,6 +1361,26 @@ const txColorExpr = (): ExpressionSpecification => [
       <TerrainReadout mapRef={mapRef} enabled={hillshade && mapLoaded && !mode3d} />
       <MapShortcuts mapRef={mapRef} mode3d={mode3d} setMode3d={setMode3d} />
       <ClashMarkers mapRef={mapRef} ready={mapLoaded} />
+      <MapContextMenu
+        mapRef={mapRef}
+        mapReady={mapLoaded}
+        layerVis={{
+          plants: plantsVisible,
+          transmission: transmissionVisible,
+          substations: substationsVisible,
+          dataCenters: dcsVisible,
+          water: waterVisible,
+        }}
+        onToggleLayer={(key) => {
+          if (key === 'plants') setPlantsVisible(!plantsVisible);
+          if (key === 'substations') setSubstationsVisible(!substationsVisible);
+          if (key === 'dataCenters') setDcsVisible(!dcsVisible);
+          if (key === 'transmission') setTransmissionVisible(!transmissionVisible);
+          if (key === 'water') setWaterVisible(!waterVisible);
+        }}
+        txBands={txBands}
+        onToggleTxBand={(band: string) => setTxBands(prev => ({ ...prev, [band]: !prev[band] }))}
+      />
       <FilterPanel
         onSearchSelect={(result) => {
           const map = mapRef.current;

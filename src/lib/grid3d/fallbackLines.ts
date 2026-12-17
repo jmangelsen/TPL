@@ -37,13 +37,12 @@ export function hifldFallbackLayers(lines: HifldPath[]): Layer[] {
       billboard: true,
       jointRounded: true,
       capRounded: true,
-      widthUnits: 'pixels',
-      widthMinPixels: 2,
-      widthMaxPixels: 4,
-      opacity: night ? 0.78 : 0.55,
+      widthUnits: 'meters',
+      widthMaxPixels: 3,
+      opacity: night ? 0.9 : 0.86,
       getPath: fallbackPath,
       getColor: fallbackColor,
-      getWidth: 2.6,
+      getWidth: 2.6, // meters; a pixel width arches at the horizon
       updateTriggers: { getColor: night ? 1 : 0 },
     }),
   ];

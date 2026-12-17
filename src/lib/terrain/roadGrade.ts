@@ -5,6 +5,7 @@
  * height is that true elevation times the same exaggeration as the mesh.
  */
 import { offsetPolyline } from './cityStyle';
+import { drapeElevations } from './surfaceHeights';
 
 export const ROAD_SAMPLE_M = 15;
 export const HIGHWAY_MAX_GRADE = 0.07;
@@ -20,7 +21,7 @@ export const CORRIDOR_BLEND_M = 6;
  */
 export const CORRIDOR_BLEND_MAX_M = 180;
 /** Sits just above the flattened mesh. */
-export const ROAD_LIFT_M = 0.55;
+export const ROAD_LIFT_M = 0.3;
 
 export function maxGradeForClass(cls: string): number {
   if (cls === 'motorway' || cls === 'trunk' || cls === 'primary') return HIGHWAY_MAX_GRADE;
@@ -82,6 +83,26 @@ export function filletLine(line: [number, number][], radiusM = 16): [number, num
   }
   const last = line[line.length - 1];
   out.push([last[0], last[1]]);
+  return out;
+}
+
+/**
+ * Pull each end a short distance past the vertex so a tile-clipped way
+ * overlaps its neighbor instead of opening a seam. The extra length is
+ * along the end tangent, so it does not grow a spike.
+ */
+export function overlapEnds(line: [number, number][], extraM = 1.6): [number, number][] {
+  if (line.length < 2 || extraM <= 0) return line.map((point) => [point[0], point[1]]);
+  const out = line.map((point) => [point[0], point[1]] as [number, number]);
+  const grow = (from: [number, number], toward: [number, number]): [number, number] => {
+    const dist = groundMeters(from[0], from[1], toward[0], toward[1]);
+    if (dist < 0.5) return [from[0], from[1]];
+    const t = extraM / dist;
+    return [from[0] + (from[0] - toward[0]) * t, from[1] + (from[1] - toward[1]) * t];
+  };
+  out[0] = grow(out[0], out[1]);
+  const last = out.length - 1;
+  out[last] = grow(out[last], out[last - 1]);
   return out;
 }
 
@@ -183,41 +204,79 @@ export function clampGradeProfile(samples: ProfileSample[], maxGrade: number): P
   return samples.map((s, i) => ({ lng: s.lng, lat: s.lat, z: (forward[i] + backward[i]) / 2 }));
 }
 
-function fillGaps(raw: (number | null)[]): number[] | null {
-  const out: (number | null)[] = raw.slice();
-  let last: number | null = null;
-  for (let i = 0; i < out.length; i++) {
-    const z = out[i];
-    if (z == null || !Number.isFinite(z)) out[i] = last;
-    else last = z;
-  }
-  let next: number | null = null;
-  for (let i = out.length - 1; i >= 0; i--) {
-    const z = out[i];
-    if (z == null || !Number.isFinite(z)) out[i] = next;
-    else next = z;
-  }
-  if (out.some((z) => z == null || !Number.isFinite(z))) return null;
-  return out as number[];
-}
-
 /** Sample, filter, and clamp. Null when the DEM cannot cover the line. */
 export function smoothRoadProfile(
   line: [number, number][],
   sampleTrue: (lng: number, lat: number) => number | null,
   maxGrade: number,
   stepM = ROAD_SAMPLE_M,
+  maxPoints = 80,
 ): ProfileSample[] | null {
-  const pts = resampleCenterline(filletLine(line), stepM);
+  const pts = resampleCenterline(filletLine(line), stepM, maxPoints);
   if (pts.length < 2) return null;
   const raw = pts.map(([lng, lat]) => sampleTrue(lng, lat));
   let known = 0;
   for (const z of raw) if (z != null && Number.isFinite(z)) known += 1;
   if (known < 2 || known / pts.length < 0.6) return null;
-  const filled = fillGaps(raw);
-  if (!filled) return null;
-  const samples = pts.map((p, i) => ({ lng: p[0], lat: p[1], z: filled[i] }));
+  // 500 m keeps a real hill for the grade clamp. A tile-sized flat step is bridged.
+  const draped = drapeElevations(
+    pts.map(([lng, lat]) => ({ lng, lat })),
+    raw,
+    { spikeM: 500, maxHoldM: 45, plateauM: 100, stepM: 12 },
+  );
+  const samples: ProfileSample[] = [];
+  for (let i = 0; i < pts.length; i++) {
+    const z = draped[i];
+    if (z == null || !Number.isFinite(z)) continue;
+    samples.push({ lng: pts[i][0], lat: pts[i][1], z });
+  }
+  if (samples.length < 2) return null;
   return clampGradeProfile(samples, maxGrade);
+}
+
+/**
+ * Pieces of a road the DEM can actually seat. A missing sample ends the run.
+ * The gap is not filled, so a tile hole does not become a chord across the valley.
+ */
+export function coveredRoadRuns(
+  line: [number, number][],
+  sampleTrue: (lng: number, lat: number) => number | null,
+  stepM = ROAD_SAMPLE_M,
+  maxPoints = 80,
+): ProfileSample[][] {
+  const pts = resampleCenterline(filletLine(line), stepM, maxPoints);
+  const runs: ProfileSample[][] = [];
+  let run: ProfileSample[] = [];
+  const flush = () => {
+    if (run.length >= 2) runs.push(run);
+    run = [];
+  };
+  for (const [lng, lat] of pts) {
+    const z = sampleTrue(lng, lat);
+    if (z == null || !Number.isFinite(z)) {
+      flush();
+      continue;
+    }
+    run.push({ lng, lat, z });
+  }
+  flush();
+  return runs;
+}
+
+/**
+ * A bridge deck is the chord between its abutments, plus a small clearance.
+ * Holding the whole span at the higher end floats the low abutment.
+ */
+export function bridgeDeck(samples: ProfileSample[], clearanceM = 0.5): ProfileSample[] {
+  if (samples.length < 2) return samples.map((sample) => ({ ...sample }));
+  const z0 = samples[0].z;
+  const z1 = samples[samples.length - 1].z;
+  const last = samples.length - 1;
+  return samples.map((sample, index) => ({
+    lng: sample.lng,
+    lat: sample.lat,
+    z: z0 + (z1 - z0) * (index / last) + clearanceM,
+  }));
 }
 
 /** Steepest drawn grade. Drawn relief is the true grade times exaggeration. */

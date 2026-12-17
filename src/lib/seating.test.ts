@@ -13,6 +13,7 @@ import {
   squareFootprint,
   terrariumDecode,
   terrariumEncode,
+  towerFootElevation,
 } from './seating';
 
 const pad: [number, number][] = [
@@ -22,6 +23,15 @@ const pad: [number, number][] = [
   [-105.1, 39.8],
   [-105.1, 39.7],
 ];
+
+test('a lattice foot uses the low shore sample beside a lake', () => {
+  assert.equal(towerFootElevation(1, 2, () => null), null);
+  const shore = (lng: number) => (lng > 1 ? 1512 : 1604);
+  const z = towerFootElevation(1, 40.1, shore, 8);
+  assert.equal(z, 1512);
+  assert.equal(towerFootElevation(1, 40.1, () => 1604, 8), 1604);
+  assert.equal(towerFootElevation(1, 40.1, (lng) => (lng > 1 ? null : 1604), 8), null, 'a foot still loading holds the tower');
+});
 
 test('seatOnTerrain keeps a miss empty and adds the offset', () => {
   assert.equal(seatOnTerrain(1, 2, () => null), null);

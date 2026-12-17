@@ -2,8 +2,13 @@ import type { GeocodeResponse } from "./types.ts";
 
 export class GeocodeCache {
   private entries = new Map<string, { at: number; value: GeocodeResponse }>();
+  private max: number;
+  private ttlMs: number;
 
-  constructor(private max: number, private ttlMs: number) {}
+  constructor(max: number, ttlMs: number) {
+    this.max = max;
+    this.ttlMs = ttlMs;
+  }
 
   get(key: string): GeocodeResponse | null {
     const hit = this.entries.get(key);

@@ -12,6 +12,7 @@ import {
   terrariumCellMeters,
 } from './analysis.ts';
 import { contourGeoJSON } from './contours.ts';
+import { forgetSavedRelief, reliefOnLoad } from './relief.ts';
 import {
   MARBLE_OPACITY_CAP,
   emissiveLineColor,
@@ -23,10 +24,15 @@ import {
 } from './blackMarble.ts';
 import {
   capByTile,
+  capLampRadius,
   cityRadianceFromLuma,
   distanceOpacity,
   horizonSeam,
   keepLamp,
+  lampPoolScale,
+  lampRadiusCap,
+  lampSpriteRadius,
+  midZoomDim,
   lampGain,
   lampReach,
   lodScale,
@@ -36,11 +42,15 @@ import {
   radianceUnitFromLuma,
   roadLights,
   roadTileCovered,
+  siteLight,
   styleLamp,
   type NightPoint,
 } from './nightPoints.ts';
+import { settledRoadNight, streetColor } from './cityStyle.ts';
+import { placeGroundSheets } from './night.ts';
 import { duskFactor, effectiveDate, nightFactor, sunPose } from './sun.ts';
 import './cityStyle.test.ts';
+import '../../components/map/basemap/groundCover.test.ts';
 import './roadGrade.test.ts';
 
 function assert(cond: boolean, msg: string): void {
@@ -141,6 +151,21 @@ function near(actual: number, expected: number, tol: number, msg: string): void 
   assert(clampTerrainExaggeration(3) === 3, 'the top of the slider passes through');
   assert(clampTerrainExaggeration(Number.NaN) === 0, 'a non-finite exaggeration becomes 0');
   assert(clampTerrainExaggeration(Number.POSITIVE_INFINITY) === 0, 'infinity becomes 0');
+  const saved = new Map<string, string>([
+    ['tpl.relief', '2.6'],
+    ['tpl.terrain.exaggeration', '2.6'],
+    ['tpl.dock.collapsed', '1'],
+  ]);
+  const storage = {
+    get length() { return saved.size; },
+    key(index: number) { return [...saved.keys()][index] ?? null; },
+    removeItem(key: string) { saved.delete(key); },
+  };
+  const next = forgetSavedRelief(storage, 'http://localhost/map?relief=2.6&exag=2.6&exaggeration=2.6&terrain=2.6&keep=1');
+  assert(reliefOnLoad() === 1, 'a load starts at true scale');
+  assert(!saved.has('tpl.relief') && !saved.has('tpl.terrain.exaggeration'), 'stored relief is cleared');
+  assert(saved.has('tpl.dock.collapsed'), 'unrelated storage stays');
+  assert(next === '/map?keep=1', 'relief URL params are stripped');
 }
 
 {
@@ -272,6 +297,8 @@ function near(actual: number, expected: number, tol: number, msg: string): void 
   assert(distanceOpacity(11_000, reach.fullM, reach.outerM) > 0.7, 'a suburb inside the grid stays bright');
   assert(distanceOpacity(reach.outerM, reach.fullM, reach.outerM) === 0, 'lamps reach zero at the outer range');
   assert(distanceOpacity(reach.fullM + (reach.outerM - reach.fullM) * 0.5, reach.fullM, reach.outerM) < 0.5, 'the last ring feathers instead of clipping');
+  const farBand = reach.fullM + (reach.outerM - reach.fullM) * 0.15;
+  assert(distanceOpacity(farBand, reach.fullM, reach.outerM) > 0.55, 'the far band stays lit instead of dropping out');
   assert(marbleBeyondLamps(11_000, reach.fullM, reach.outerM) === 0, 'marble stays out of the street grid');
   assert(marbleBeyondLamps(reach.outerM + 1_000, reach.fullM, reach.outerM) === 1, 'marble is in beyond the lamps');
   const block = new Set<string>();
@@ -292,6 +319,37 @@ function near(actual: number, expected: number, tol: number, msg: string): void 
   });
   assert(ranged.length > 0 && ranged.length < arterial.length, 'lamps stop past the outer range');
   assert(ranged[ranged.length - 1].core[3] < arterial[0].core[3], 'distance dims the outer lamps');
+  assert(midZoomDim(13.4) >= 0.75 && midZoomDim(15.2) === 1, 'z13 keeps most of the lamp and z15 is full');
+  assert(lampPoolScale(15.2) > lampPoolScale(13.4) && lampPoolScale(13.4) > 1, 'closer zoom widens the pool instead of culling it');
+  const close = roadLights('residential', line, 15.2, 39.74, () => 0.6);
+  const mid = roadLights('residential', line, 13.4, 39.74, () => 0.6);
+  assert(close.length >= mid.length && mid.length > 0, 'zooming from z13 to z15 does not drop lamps');
+  assert(styleLamp(-104.99, 39.74, 'arterial', 1).haloPx * lampPoolScale(15.2) >= 8, 'a z15 pool covers enough ground to read');
+  assert(lampRadiusCap(13.4) <= 9 && lampRadiusCap(13.4) >= 6, 'z13 lamps stay a small pool');
+  assert(capLampRadius(13.4, 40) === lampRadiusCap(13.4), 'a 40 px halo is cut down to the cap');
+  const capped = roadLights('residential', line, 13.4, 39.74, () => 0.6);
+  assert(capped.length > 0 && capped.every((point) => point.haloPx <= lampRadiusCap(13.4) + 0.01), 'street halos respect the pixel cap');
+  const yard = siteLight('substation', -105.11, 40.16, 13.4, () => 0.9);
+  assert(yard != null && yard.haloPx <= lampRadiusCap(13.4) + 0.01, 'a facility light is not a block-sized disc');
+  const nearField = { lng: -104.98, lat: 39.74, nearM: 2000, fullM: 8000, outerM: 14000 };
+  const farField = { lng: -105.08, lat: 39.74, nearM: 2000, fullM: 8000, outerM: 14000 };
+  const beside = roadLights('residential', line, 13.4, 39.74, () => 0.9, undefined, nearField);
+  const distant = roadLights('residential', line, 13.4, 39.74, () => 0.9, undefined, farField);
+  assert(beside.some((point) => point.haloPx > 6), 'a lamp next to the camera keeps a small pool');
+  assert(distant.length > 0 && distant.every((point) => point.haloPx <= 4), 'lamps a few kilometers out stay pinpoints');
+  assert(lampSpriteRadius(13.4, 500, 40) === lampRadiusCap(13.4), 'a near halo still hits the zoom cap');
+  assert(lampRadiusCap(14.6) <= 4.5 && lampRadiusCap(15.2) <= 4.5, 'street zoom shrinks the pool so it does not paint the asphalt');
+  assert(streetColor('primary', settledRoadNight(0, true)) === streetColor('primary', 1), 'night color survives a day-factor follow-up');
+  const covered = [
+    'highway_minor',
+    'deck-layer-group-before:highway_name_other',
+    'tpl-night-veil',
+    'tpl-hillshade',
+    'highway_name_other',
+  ];
+  const seated = placeGroundSheets(covered);
+  const deckAt = seated.findIndex((id) => id.startsWith('deck-layer-group'));
+  assert(seated.indexOf('tpl-night-veil') < deckAt && seated.indexOf('tpl-hillshade') < deckAt, 'the veil and hillshade stay under the ribbons');
 }
 
 console.log('terrain analysis tests passed');

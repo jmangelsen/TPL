@@ -1,29 +1,34 @@
 /**
- * Longmont pavement, baked once from OSM. Width is the width tag, otherwise
- * lanes × 3.6 m, otherwise the class default. A dual carriageway is two ways,
- * so the gap between them is the median. Sidewalks are footway=sidewalk ways
- * only. Parking lots are amenity=parking polygons.
+ * Longmont parking lots, baked once from OSM. The driving surface is the
+ * class-width ribbon in the city scene, not these polygons: the bake buffered
+ * each way on its own width tag, so arterials varied from a few meters to
+ * nearly 40 and the corners spiked. Lots stay, because they are not centerlines.
  *
  * Colors stay cool gray. Yellow and orange belong to voltage.
  */
 import type { Layer } from '@deck.gl/core';
-import { PathLayer, PolygonLayer } from '@deck.gl/layers';
-import { ribbonWidthScale } from '../terrain/cityStyle';
+import { PolygonLayer } from '@deck.gl/layers';
+import { STREET_MIN_ZOOM, nightRoadRgb } from '../terrain/cityStyle';
 import { sampleSeatingTerrain } from '../terrain/drawnElevation';
+import { drapeElevations, median, solidPolygonRings } from '../terrain/surfaceHeights';
 
-export const PAVEMENT_DAY: [number, number, number, number] = [118, 126, 134, 255];
-export const PAVEMENT_NIGHT: [number, number, number, number] = [46, 50, 56, 255];
-export const CURB_DAY: [number, number, number, number] = [70, 76, 82, 255];
-export const CURB_NIGHT: [number, number, number, number] = [28, 31, 36, 255];
+/**
+ * Day fill is the cool analysis gray. Night fill is the lit asphalt the ribbons
+ * draw (warm-neutral, not the crushed [46,50,56] that never reached the screen).
+ * Yellow and orange stay off roads.
+ */
+export const PAVEMENT_DAY: [number, number, number, number] = [78, 86, 96, 255];
+export const PAVEMENT_NIGHT: [number, number, number, number] = [...nightRoadRgb('primary'), 255];
+export const CURB_DAY: [number, number, number, number] = [42, 48, 56, 255];
+export const CURB_NIGHT: [number, number, number, number] = [24, 28, 34, 255];
 export const WALK_DAY: [number, number, number, number] = [186, 180, 170, 235];
 export const WALK_NIGHT: [number, number, number, number] = [92, 88, 82, 210];
 export const LOT_DAY: [number, number, number, number] = [132, 138, 144, 230];
 export const LOT_NIGHT: [number, number, number, number] = [54, 58, 64, 220];
 export const PAINT_DAY: [number, number, number, number] = [214, 220, 226, 230];
 
-/** Sits just above the drawn mesh at 1× and at 3×. The sample already includes exaggeration. */
-const SURFACE_LIFT_M = 1.15;
-const PAINT_ZOOM = 16;
+/** Just clear of the mesh. Depth offset, not extra height, separates paint from pavement. */
+const SURFACE_LIFT_M = 0.3;
 
 export interface RoadPack {
   ground: number[][];
@@ -75,7 +80,6 @@ type Ring = [number, number, number][];
 
 interface Seated {
   pavement: Ring[];
-  curb: Ring[];
   walk: Ring[];
   lot: Ring[];
   paint: Ring[];
@@ -85,7 +89,7 @@ let pack: RoadPack | null = null;
 let loading = false;
 let onReady: (() => void) | null = null;
 let seatedCache: { exKey: string; seated: Seated } | null = null;
-let layerCache: { key: string; base: Layer[]; paint: Layer } | null = null;
+let layerCache: { key: string; base: Layer[] } | null = null;
 
 export function whenRoadSurfaceReady(fn: () => void): void {
   onReady = fn;
@@ -124,74 +128,55 @@ function demReady(map: TerrainMap): boolean {
   return hits >= 3;
 }
 
-function seatFlat(flat: number[], map: TerrainMap, deck: boolean): Ring | null {
+function seatFlat(flat: number[], map: TerrainMap, deck: boolean, minCount = 3, holdM = 40): Ring[] {
   const n = flat.length / 2;
-  if (n < 2) return null;
-  const zs: (number | null)[] = new Array(n);
+  if (n < 2) return [];
+  const points: { lng: number; lat: number }[] = [];
+  const samples: (number | null)[] = [];
   let known = 0;
   for (let i = 0; i < n; i++) {
-    const z = sampleSeatingTerrain(map as never, flat[i * 2], flat[i * 2 + 1]);
-    zs[i] = z;
-    if (z != null && z !== 0) known += 1;
+    const lng = flat[i * 2];
+    const lat = flat[i * 2 + 1];
+    points.push({ lng, lat });
+    const z = sampleSeatingTerrain(map as never, lng, lat);
+    const sample = z != null && z !== 0 ? z : null;
+    samples.push(sample);
+    if (sample != null) known += 1;
   }
-  if (known < Math.max(2, Math.ceil(n * 0.34))) return null;
-  if (deck) {
-    let z = 0;
-    for (const sample of zs) if (sample != null && sample > z) z = sample;
-    if (z === 0) return null;
-    const ring: Ring = [];
-    for (let i = 0; i < n; i++) ring.push([flat[i * 2], flat[i * 2 + 1], z + SURFACE_LIFT_M]);
-    return ring;
+  if (known < Math.max(2, Math.ceil(n * 0.34))) return [];
+  const draped = drapeElevations(points, samples, { maxHoldM: holdM });
+  const present = draped.filter((z): z is number => z != null);
+  if (present.length < 3 && n >= 3 && minCount >= 3) return [];
+  let height = draped;
+  if (deck && present.length) {
+    const lo = Math.min(...present);
+    const hi = Math.max(...present);
+    if (hi - lo < 2) {
+      const flatZ = median(present);
+      if (flatZ != null) height = draped.map(() => flatZ);
+    }
   }
-  let last = 0;
-  for (const sample of zs) {
-    if (sample != null && sample !== 0) { last = sample; break; }
-  }
-  const ring: Ring = [];
-  for (let i = 0; i < n; i++) {
-    const z = zs[i];
-    if (z != null && z !== 0) last = z;
-    ring.push([flat[i * 2], flat[i * 2 + 1], last + SURFACE_LIFT_M]);
-  }
-  return ring;
+  return solidPolygonRings(points.map((point, index) => ({
+    lng: point.lng,
+    lat: point.lat,
+    z: height[index],
+  })), minCount).map((run) => run.map((point) => [point.lng, point.lat, point.z + SURFACE_LIFT_M]));
 }
 
 function seatAll(map: TerrainMap): Seated | null {
   if (!pack) return null;
-  const pavement: Ring[] = [];
-  const curb: Ring[] = [];
-  for (const flat of pack.ground) {
-    const ring = seatFlat(flat, map, false);
-    if (!ring) continue;
-    pavement.push(ring);
-    curb.push(ring);
-  }
-  if (pavement.length < pack.ground.length * 0.4) return null;
-  for (const flat of pack.deck) {
-    const ring = seatFlat(flat, map, true);
-    if (!ring) continue;
-    pavement.push(ring);
-    curb.push(ring);
-  }
-  const walk: Ring[] = [];
-  for (const flat of pack.walk) {
-    const ring = seatFlat(flat, map, false);
-    if (ring) walk.push(ring);
-  }
   const lot: Ring[] = [];
-  for (const flat of pack.lot) {
-    const ring = seatFlat(flat, map, false);
-    if (ring) lot.push(ring);
-  }
-  const paint: Ring[] = [];
-  for (const flat of pack.paint) {
-    const ring = seatFlat(flat, map, false);
-    if (ring) paint.push(ring.map((p) => [p[0], p[1], p[2] + 0.2]));
-  }
-  return { pavement, curb, walk, lot, paint };
+  for (const flat of pack.lot) lot.push(...seatFlat(flat, map, false));
+  if (lot.length < Math.min(8, pack.lot.length)) return null;
+  return { pavement: [], walk: [], lot, paint: [] };
 }
 
-function polygonLayer(id: string, data: Ring[], color: [number, number, number, number]): PolygonLayer<Ring> {
+function polygonLayer(
+  id: string,
+  data: Ring[],
+  color: [number, number, number, number],
+  offset: [number, number],
+): PolygonLayer<Ring> {
   return new PolygonLayer<Ring>({
     id,
     data,
@@ -199,54 +184,27 @@ function polygonLayer(id: string, data: Ring[], color: [number, number, number, 
     stroked: false,
     extruded: false,
     pickable: false,
-    material: false,
+    // `material: false` still lights the polygon, and a constant getFillColor
+    // is not uploaded again when the seated rings are cached. Unlit plus a
+    // trigger is what makes the night fill the color on screen.
+    material: { unlit: true } as unknown as { ambient?: number },
+    updateTriggers: { getFillColor: color },
+    parameters: { depthCompare: 'less-equal', depthWriteEnabled: false },
+    getPolygonOffset: () => offset,
     getPolygon: (ring) => ring,
     getFillColor: color,
   });
 }
 
 function buildLayers(seated: Seated, night: boolean): Layer[] {
-  const lat = 40.17;
-  const walk = night ? WALK_NIGHT : WALK_DAY;
   const lot = night ? LOT_NIGHT : LOT_DAY;
-  const curb = night ? CURB_NIGHT : CURB_DAY;
-  const pave = night ? PAVEMENT_NIGHT : PAVEMENT_DAY;
-  return [
-    polygonLayer('tpl-lm-lot', seated.lot, lot),
-    polygonLayer('tpl-lm-walk', seated.walk, walk),
-    new PathLayer<Ring>({
-      id: 'tpl-lm-curb',
-      data: seated.curb,
-      pickable: false,
-      widthUnits: 'meters',
-      widthScale: ribbonWidthScale(lat),
-      widthMinPixels: 0,
-      getPath: (ring) => ring,
-      getWidth: 0.85,
-      getColor: curb,
-    }),
-    polygonLayer('tpl-lm-pavement', seated.pavement, pave),
-  ];
-}
-
-function buildPaint(seated: Seated): Layer {
-  return new PathLayer<Ring>({
-    id: 'tpl-lm-paint',
-    data: seated.paint,
-    pickable: false,
-    widthUnits: 'meters',
-    widthScale: ribbonWidthScale(40.17),
-    widthMinPixels: 0.7,
-    getPath: (ring) => ring,
-    getWidth: 0.16,
-    getColor: PAINT_DAY,
-  });
+  return [polygonLayer('tpl-lm-lot', seated.lot, lot, [-1, -1])];
 }
 
 /**
- * Pavement layers for a camera inside Longmont. Null when the camera is outside
- * the baked bbox (the caller keeps the ordinary ribbons). Pending means the
- * pack or the DEM is not ready yet: keep the stock streets, do not build ribbons.
+ * Lot layers for a camera inside Longmont. Null is not used: an empty list
+ * means the lots are not ready or the zoom is still regional, where an opaque
+ * pad would cover the city-lights drape. The driving surface is the ribbon.
  */
 export function longmontPavementLayers(
   map: TerrainMap,
@@ -267,8 +225,8 @@ export function longmontPavementLayers(
       seatedCache = { exKey, seated };
     }
     const dark = night >= 0.35;
-    layerCache = { key, base: buildLayers(seatedCache.seated, dark), paint: buildPaint(seatedCache.seated) };
+    layerCache = { key, base: buildLayers(seatedCache.seated, dark) };
   }
-  const layers = zoom >= PAINT_ZOOM ? [...layerCache.base, layerCache.paint] : layerCache.base;
-  return { layers, pending: false };
+  if (zoom < STREET_MIN_ZOOM) return { layers: [], pending: false };
+  return { layers: layerCache.base, pending: false };
 }

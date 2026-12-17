@@ -1,16 +1,23 @@
 import type { ExpressionSpecification, Map } from 'maplibre-gl';
-import { TX_BAND_DEFS } from '../gridTheme';
+import { TX_BAND_DEFS, liftRoadNames } from '../gridTheme';
 import { VOLTAGE_COLOR_EXPR } from '../gridStyle';
-import { clampTerrainExaggeration, exaggerationForZoom } from './analysis';
+import { clampReliefSlider, clampTerrainExaggeration, exaggerationForZoom } from './analysis';
+import { forgetSavedRelief } from './relief';
 import { ensureTerrainSource, TERRAIN_SOURCE_ID } from './dem';
 import { clearCityScene, setCityBuildings, syncCityScene } from './cityScene';
 import { setHillshadeSun, syncHillshade } from './hillshade';
+import { clearRangeRelief, syncRangeRelief } from './rangeRelief';
+import { clearPeakLayer } from './horizon';
+import { watchTerrainLoads } from './drawnElevation';
+import { sharpenDistantTerrain } from './terrainLod';
+import { sharpenTerrainDrape } from './groundStyle';
 import { attachSceneLighting } from './lighting';
 import { clearNightLayers } from './night';
 
 type TerrainMap = Map & {
   __tplCloseExaggeration?: number;
   __tplExaggeration?: number;
+  __tplReliefTouched?: boolean;
   __tplTerrainError?: string;
   __tplFillOpacity?: Record<string, unknown>;
 };
@@ -134,8 +141,10 @@ function lockFlat(map: Map): void {
 }
 
 /** Relief slider. The mesh uses this value at every zoom; nothing ramps it. */
-export function setCloseInExaggeration(map: Map, closeIn: number): void {
-  (map as TerrainMap).__tplCloseExaggeration = closeIn;
+export function setCloseInExaggeration(map: Map, closeIn: number, touched = false): void {
+  const host = map as TerrainMap;
+  host.__tplCloseExaggeration = clampReliefSlider(closeIn);
+  if (touched) host.__tplReliefTouched = true;
 }
 
 /**
@@ -153,12 +162,14 @@ export function syncMeshExaggeration(map: Map, reapply = false): number {
   if (reapply || (map.getTerrain() && (current == null || Math.abs(current - next) > 0.02))) {
     try {
       map.setTerrain({ source: TERRAIN_SOURCE_ID, exaggeration: next });
+      sharpenTerrainDrape(map);
       host.__tplTerrainError = '';
     } catch (err) {
       host.__tplTerrainError = err instanceof Error ? err.message : 'terrain failed';
       console.warn('[terrain] exaggeration update failed', err);
     }
   }
+  try { sharpenDistantTerrain(map); watchTerrainLoads(map); } catch { /* terrain not up yet */ }
   return next;
 }
 
@@ -180,7 +191,10 @@ export function syncDrapedSheets(map: Map, on: boolean): void {
   }
   for (const id of ids) {
     if (!map.getLayer(id)) continue;
-    const waterFill = id === 'water' || id.startsWith('water');
+    // Vector ground and water stay painted. The fade is only for the stress sheets
+    // and the old hatched landcover, which the vector layers replace.
+    if (id === 'water' || id === 'tpl-landcover' || id === 'tpl-landuse' || id === 'water-lakes-fill') continue;
+    const waterFill = id.startsWith('water');
     const sheet = SHEET_IDS.has(id) || id.startsWith('landcover') || id.startsWith('landuse') || id.startsWith('live-') || waterFill;
     if (!sheet) continue;
     if (on) {
@@ -276,6 +290,7 @@ export function seatBuildingsUnderLines(map: Map): void {
   if (map.getLayer('deck-layer-group-last')) {
     try { map.moveLayer('deck-layer-group-last'); } catch { /* overlay not ready */ }
   }
+  try { liftRoadNames(map); } catch { /* names follow the overlay */ }
 }
 
 function unlockTilt(map: Map): void {
@@ -291,17 +306,29 @@ export function applyCamera3d(map: Map, on: boolean, animate: boolean): () => vo
     ensureTerrainSource(map);
     unlockTilt(map);
     const host = map as TerrainMap;
-    if (host.__tplCloseExaggeration == null) host.__tplCloseExaggeration = DEFAULT_EXAGGERATION;
+    try {
+      const next = forgetSavedRelief(
+        typeof localStorage !== 'undefined' ? localStorage : null,
+        typeof location !== 'undefined' ? location.href : '',
+      );
+      const here = typeof location !== 'undefined' ? `${location.pathname}${location.search}${location.hash}` : '';
+      if (next && here && next !== here && typeof history !== 'undefined') history.replaceState(null, '', next);
+    } catch { /* storage or the URL is unavailable */ }
+    if (!host.__tplReliefTouched) host.__tplCloseExaggeration = DEFAULT_EXAGGERATION;
     try {
       const exaggeration = clampTerrainExaggeration(exaggerationForZoom(map.getZoom(), host.__tplCloseExaggeration));
       host.__tplExaggeration = exaggeration;
       map.setTerrain({ source: TERRAIN_SOURCE_ID, exaggeration });
+      sharpenTerrainDrape(map);
+      sharpenDistantTerrain(map);
+      watchTerrainLoads(map);
       host.__tplTerrainError = '';
     } catch (err) {
       host.__tplTerrainError = err instanceof Error ? err.message : 'terrain failed';
       console.warn('[3d] terrain unavailable', err);
     }
     try { syncHillshade(map, true, true); } catch { /* hillshade is optional */ }
+    try { syncRangeRelief(map); } catch { /* hypsometry is optional */ }
     try { syncBuildings(map, true); } catch { /* buildings are optional */ }
     try { syncDrapedSheets(map, true); } catch { /* fills are optional */ }
     let detachLight = () => {};
@@ -311,6 +338,7 @@ export function applyCamera3d(map: Map, on: boolean, animate: boolean): () => vo
       ensureTerrainSource(map);
       try { syncMeshExaggeration(map, true); } catch { /* style still settling */ }
       try { syncHillshade(map, true, true); } catch { /* hillshade is optional */ }
+      try { syncRangeRelief(map); } catch { /* hypsometry is optional */ }
       try { syncBuildings(map, true); } catch { /* buildings are optional */ }
       try { syncDrapedSheets(map, true); } catch { /* fills are optional */ }
       try { detachLight(); } catch { /* replace the camera listener */ }
@@ -335,6 +363,8 @@ export function applyCamera3d(map: Map, on: boolean, animate: boolean): () => vo
   try { syncDrapedSheets(map, false); } catch { /* already flat */ }
 
   try { syncBuildings(map, false); } catch { /* already flat */ }
+  try { clearRangeRelief(map); } catch { /* already flat */ }
+  try { clearPeakLayer(map); } catch { /* already flat */ }
   try { clearCityScene(map); } catch { /* already flat */ }
   try { clearNightLayers(map); } catch { /* already flat */ }
   try { setHillshadeSun(map, 315, 40, 0); } catch { /* hillshade is optional */ }

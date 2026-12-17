@@ -9,6 +9,7 @@ import {
   hasShieldWire,
   parseOsmHeightM,
   phaseSpacingM,
+  spanIsDrawn,
   structureHeight,
 } from './towerHeight';
 import { parseVoltageKv } from './voltage';
@@ -92,4 +93,12 @@ test('OSM voltage tags parse volts and the occasional kV', () => {
   assert.equal(parseVoltageKv('500'), 500);
   assert.equal(parseVoltageKv(''), null);
   assert.equal(parseVoltageKv(undefined), null);
+});
+
+test('wood poles are drawn only on spans over 1.5 km', () => {
+  assert.equal(spanIsDrawn('pole', 'pole', 400), false);
+  assert.equal(spanIsDrawn('pole', 'tower', 1499), false);
+  assert.equal(spanIsDrawn('pole', 'pole', 1600), true);
+  assert.equal(spanIsDrawn('tower', 'tower', 400), true);
+  assert.equal(spanIsDrawn('tower', 'tower', 1600), false);
 });

@@ -1,7 +1,20 @@
 import {
   BUILDING_FACADE_TEXTURE,
   asphaltColor,
+  laneCount,
+  roadCasingColor,
   buildingMaterial,
+  farBuildingColor,
+  farBuildingMaterial,
+  BASEMAP_WATER,
+  BASEMAP_WATERWAY,
+  WATER_EDGE,
+  WATER_FILL,
+  WATERWAY_COLOR,
+  waterBodyColor,
+  waterClock,
+  basemapWaterwayWidth,
+  waterwayWidthPx,
   edgeColor,
   curbOffsetMeters,
   offsetPolyline,
@@ -9,12 +22,18 @@ import {
   ribbonPixels,
   ribbonWidthM,
   ribbonWidthScale,
+  roadMinPixels,
   roadWidthMeters,
+  settledRoadNight,
   visibleMassRadiusM,
+  conflictsWithVoltage,
+  nightRoadRgb,
   roofColor,
+  streetColor,
   wallBands,
   wallTopColor,
 } from './cityStyle.ts';
+import { isRegionalShield } from '../gridTheme.ts';
 import {
   chunkPairs,
   lampChunkSize,
@@ -46,6 +65,14 @@ function near(actual: number, expected: number, tol: number, msg: string): void 
   assert(ribbonWidthM('residential', 18, 5) === ribbonWidthM('residential', 14, 1), 'width ignores zoom and relief');
   assert(ribbonWidthM('motorway', 16.4, 5) === 13, 'a motorway stays 13 m at 5× relief');
   assert(ribbonWidthM('primary', 12, 1) === 14, 'an arterial stays in meters when the camera is close');
+  assert(laneCount('2;3') === 3 && laneCount(2) === 2 && laneCount('') === null, 'a split lane tag keeps the wider carriageway');
+  assert(roadWidthMeters('primary', 4) > roadWidthMeters('residential'), 'a four-lane arterial is wider than a residential street');
+  assert((roadWidthMeters('motorway', 2) ?? 0) >= 11, 'a divided motorway carriageway stays a highway width');
+  assert((roadWidthMeters('primary', 2) ?? 0) > (roadWidthMeters('residential') ?? 0), 'a two-lane primary stays wider than a neighborhood street');
+  assert(!conflictsWithVoltage(roadCasingColor(0)) && !conflictsWithVoltage(roadCasingColor(1)), 'the casing is not a voltage color');
+  assert(roadCasingColor(1) !== roadCasingColor(0), 'night casing is the day casing, darkened');
+  const nightEdge = Number.parseInt(roadCasingColor(1).slice(1), 16);
+  assert(((nightEdge >> 16) & 255) > (nightEdge & 255), 'night casing stays warm, not a black or blue ghost');
   near(curbOffsetMeters(8), 6, 1e-9, 'the curb sits 2 m outside an 8 m street');
   const px = ribbonPixels(8, 39.75, 14);
   near(px, 8 / (156543.03392 * Math.cos(39.75 * Math.PI / 180) / 2 ** 14), 1e-6, 'nadir pixels match meters');
@@ -87,9 +114,69 @@ function near(actual: number, expected: number, tol: number, msg: string): void 
   assert(lum(lamp) > lum(roof) * 4 && lum(lamp) > lum(night[0].color) * 2, 'masses and the warm base stay darker than a lamp');
   const dayMat = buildingMaterial(0);
   const nightMat = buildingMaterial(1);
-  assert(!dayMat.unlit && dayMat.ambient === 0.64, 'day masses keep the sun material');
+  assert(!dayMat.unlit && dayMat.ambient === 0.42 && dayMat.shininess === 4, 'day masses keep the sun, without a specular face that blows out white');
+  assert(dayMat.specularColor[0] < 80, 'day specular stays dim so a flat roof is not a mirror');
   assert(nightMat.unlit === true, 'night masses are unlit so the slate is not crushed');
+  const farDay = farBuildingColor(0);
+  const farMat = farBuildingMaterial(0);
+  assert(farDay[0] > 145 && farDay[0] < 185 && farDay[1] > 135 && farDay[1] < 175, 'a distant day mass is a muted building gray, not cream');
+  assert(!farMat.unlit && farMat.ambient >= 0.5 && farMat.shininess <= 4 && farMat.specularColor[0] < 40, 'distant day masses take a soft shade without a white face');
+  assert(farBuildingMaterial(1).unlit === true, 'distant night masses stay unlit');
+  const farNight = farBuildingColor(1);
+  assert(farNight[0] > 70 && farNight[0] < 120 && farNight[0] > farNight[2] + 12, 'distant night masses are a dim warm tone, not a light grey slab and not black');
+  const hex = (c: [number, number, number, number]) => `#${c.slice(0, 3).map((n) => n.toString(16).padStart(2, '0')).join('')}`;
+  assert(!conflictsWithVoltage(hex(WATER_FILL)) && !conflictsWithVoltage(hex(WATERWAY_COLOR)), 'water stays out of the voltage yellow and orange');
+  assert(WATER_FILL[2] > WATER_FILL[0] + 50 && WATER_FILL[0] > 60 && WATER_FILL[3] > 180 && WATER_FILL[3] < 235, 'lakes are a light natural blue, not an opaque navy slab');
+  assert(waterClock(0) === 'day' && waterClock(0.4) === 'dusk' && waterClock(1) === 'night', 'water follows day, dusk, and night');
+  const duskLake = waterBodyColor(0.4).fill;
+  const nightLake = waterBodyColor(1).fill;
+  assert(nightLake[2] < 70 && nightLake[0] < 30 && nightLake[2] > nightLake[0] + 20, 'night water is a dark blue');
+  assert(duskLake[2] < WATER_FILL[2] && duskLake[2] > nightLake[2], 'dusk water sits between day and night');
+  assert(!conflictsWithVoltage(hex(duskLake)) && !conflictsWithVoltage(hex(nightLake)), 'dusk and night water stay off the voltage hues');
+  assert(!conflictsWithVoltage(BASEMAP_WATER) && !conflictsWithVoltage(BASEMAP_WATERWAY), 'basemap water stays out of the voltage yellow and orange');
+  const basemapLake = Number.parseInt(BASEMAP_WATER.slice(1), 16);
+  assert(((basemapLake >> 16) & 255) > 40 && (basemapLake & 255) > 100, 'basemap lakes are a lighter blue, not the near-black navy');
+  const at13 = (basemapWaterwayWidth() as unknown[])[6] as unknown[];
+  const river = at13[at13.indexOf('river') + 1] as number;
+  const ditch = at13[at13.indexOf('ditch') + 1] as number;
+  assert(ditch < river && river < 3.4, 'a basemap river at city zoom is thinner than the old band, and a ditch is thinner still');
+  assert(WATER_EDGE[0] > WATER_FILL[0] && WATER_EDGE[3] < 180, 'the shoreline is a softer, lighter edge');
+  assert(WATERWAY_COLOR[2] > WATERWAY_COLOR[0], 'waterways stay blue');
+  const chroma = Math.max(WATERWAY_COLOR[0], WATERWAY_COLOR[1], WATERWAY_COLOR[2]) - Math.min(WATERWAY_COLOR[0], WATERWAY_COLOR[1], WATERWAY_COLOR[2]);
+  assert(chroma < 80, 'waterway saturation is down a notch');
+  assert(waterwayWidthPx('ditch', 12) < waterwayWidthPx('canal', 12), 'a ditch stays thinner than a canal');
+  assert(waterwayWidthPx('canal', 12) < waterwayWidthPx('river', 12), 'a canal stays thinner than a river');
+  assert(waterwayWidthPx('river', 11) < waterwayWidthPx('river', 16), 'a river thins at regional zoom');
+  assert(waterwayWidthPx('canal', 13) < 2.2, 'a canal at city zoom is a thin line');
+  assert(waterwayWidthPx('river', 13) < 3.4, 'a river at city zoom is not a band');
   assert(asphaltColor(1) !== asphaltColor(0), 'night asphalt is the day street, darkened');
+  const nightPrimary = nightRoadRgb('primary');
+  const nightStreet = nightRoadRgb('residential');
+  assert(streetColor('primary', 1) === `#${nightPrimary.map((n) => n.toString(16).padStart(2, '0')).join('')}`, 'a night arterial is the lit asphalt, not the day gray');
+  assert(nightPrimary[0] > nightStreet[0] && nightStreet[0] > 110, 'night arterials stay wider-looking and the grid stays pale enough to read');
+  assert(nightPrimary[0] > nightPrimary[2] && nightPrimary[2] > 120, 'night asphalt is warm-neutral, not a voltage yellow or a cool day gray');
+  assert(!conflictsWithVoltage(streetColor('primary', 1)) && !conflictsWithVoltage(streetColor('residential', 1)), 'lit roads are not a voltage color');
+  const held = streetColor('primary', settledRoadNight(0, true));
+  assert(held === streetColor('primary', 1), 'a follow-up pass after night settles keeps the warm asphalt');
+  assert(streetColor('residential', settledRoadNight(0, false)) !== held, 'day is allowed to return only when night is not locked');
+  const dayRes = streetColor('residential', 0);
+  const dayNum = Number.parseInt(dayRes.slice(1), 16);
+  const dayR = (dayNum >> 16) & 255;
+  const dayB = dayNum & 255;
+  assert((dayR + ((dayNum >> 8) & 255) + dayB) / 3 > 170 && dayB >= dayR, 'day streets are light cool gray, readable on the near-black land');
+  const street13 = roadMinPixels('residential', 13.4);
+  const street15 = roadMinPixels('residential', 15.2);
+  assert(street13.fill >= 2 && street13.casing > street13.fill + 1, 'z13 gives a neighborhood street a pixel floor and a wider casing');
+  assert(roadMinPixels('primary', 13.4).fill > street13.fill, 'an arterial is wider on screen than a residential street');
+  assert(street15.fill < 1 && street15.fill < street13.fill, 'close zoom drops the pixel floor and uses the meter width');
+  assert(streetColor('primary', 0) !== streetColor('residential', 0), 'day arterials stay a different gray from neighborhood streets');
+  for (const cls of ['motorway', 'trunk', 'primary', 'secondary', 'tertiary', 'residential']) {
+    assert(!conflictsWithVoltage(streetColor(cls, 0)), `${cls} is not a voltage yellow or orange`);
+  }
+  assert(conflictsWithVoltage('#E2C14A') && conflictsWithVoltage('#E07A2F'), 'the voltage yellow and orange still match the guard');
+  assert(isRegionalShield('I 25') && isRegionalShield('US 287') && isRegionalShield('US 36') && isRegionalShield('SH 119') && isRegionalShield('I 70'), 'the regional shields are the named highways');
+  assert(isRegionalShield('I 25;US 87'), 'a compound ref still matches');
+  assert(!isRegionalShield('I 76'), 'a different interstate is not in this set');
 
   const nadir = visibleMassRadiusM(14, 0, 40.17, 1280, 800);
   const oblique = visibleMassRadiusM(13.4, 68, 40.17, 1280, 800);

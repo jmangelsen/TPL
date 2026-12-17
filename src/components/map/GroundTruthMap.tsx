@@ -13,6 +13,7 @@ import { enrichDataCenterCard } from '../../lib/dcProfile';
 import { useGridRouting, type RouteSelection } from './useGridRouting';
 import { NorthReset, View3dToggle } from './terrain/View3dControl';
 import { useContextLineStyle, usePlantColumns, useTerrainCamera } from './terrain/useRelief';
+import { useXrayScene } from '../../lib/map/xrayView';
 import { columnFeature, pickPlantColumn } from '../../lib/terrain/plantColumns';
 import { flyToFeature, isTerrainDrawing } from '../../lib/terrain/navigate';
 import { TERRAIN_SOURCE_ID } from '../../lib/terrain/dem';
@@ -75,6 +76,7 @@ export const GroundTruthMap = () => {
   const mode3dRef = useRef(launch.pitched);
   mode3dRef.current = mode3d;
   const [gridView, setGridView] = useState<GridView>(launch.realistic ? 'realistic' : 'analysis');
+  const [weatherOn, setWeatherOn] = useState(launch.realistic);
   const gridViewRef = useRef<GridView>(launch.realistic ? 'realistic' : 'analysis');
   gridViewRef.current = gridView;
   const [spinBlades, setSpinBlades] = useState(true);
@@ -172,6 +174,7 @@ export const GroundTruthMap = () => {
       canvasContextAttributes: { antialias: true },
       fadeDuration: 0,
       pixelRatio: Math.min(2, window.devicePixelRatio || 1),
+      maxTileCacheSize: 480,
     });
     installMissingStyleImages(map);
 
@@ -558,6 +561,7 @@ export const GroundTruthMap = () => {
     return bindCameraUrl(map);
   }, [mapLoaded]);
   useContextLineStyle(mapRef, mapLoaded && dataLoaded, mode3d && layers.TRANSMISSION);
+  useXrayScene(mapRef, mapLoaded && dataLoaded);
   usePlantColumns(
     mapRef,
     mapLoaded && dataLoaded,
@@ -591,10 +595,12 @@ export const GroundTruthMap = () => {
       {mode3d && (
         <GridViewToggle
           view={gridView}
-          onView={setGridView}
+          onView={(view) => { setGridView(view); setWeatherOn(view === 'realistic'); }}
           spin={spinBlades}
           onSpin={setSpinBlades}
           note={grid3d.note}
+          weather={weatherOn}
+          onWeather={setWeatherOn}
           besidePanel
         />
       )}

@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from 'react';
+import { setXray, subscribeXray, XRAY_DISCLAIMER, XRAY_LEGEND, XRAY_MODE_LABEL, xrayOn } from '../../../lib/map/xray';
 import type { GeoJSONSource, Map } from 'maplibre-gl';
 import type { FeatureCollection } from 'geojson';
-import { Layers, Mountain, PanelRightClose, PanelRightOpen, Ruler, Sun } from 'lucide-react';
+import { Layers, Mountain, PanelRightClose, PanelRightOpen, Ruler, Sun, Type } from 'lucide-react';
 import { syncImagery, type BasemapMode } from '../basemap/imagery';
 import { analyzeTerrain } from '../../../lib/terrain/analysisClient';
 import { TERRAIN_SOURCE_ID, ensureTerrainSource } from '../../../lib/terrain/dem';
@@ -25,7 +26,9 @@ import { contourGeoJSON } from '../../../lib/terrain/contours';
 import { shadePixels } from '../../../lib/terrain/shade';
 import { cachedTrueElevation } from '../../../lib/terrain/sampleCache';
 import { getLampStatus, lampStatusText, subscribeLampStatus } from '../../../lib/terrain/nightPointLayer';
+import { clampReliefSlider } from '../../../lib/terrain/analysis';
 import { DEFAULT_EXAGGERATION, MAX_EXAGGERATION, MIN_EXAGGERATION, setCloseInExaggeration, syncBuildings, syncMeshExaggeration } from '../../../lib/terrain/mode3d';
+import { forgetSavedRelief } from '../../../lib/terrain/relief';
 import { cameraSun, getLighting, setLighting, subscribeLighting } from '../../../lib/terrain/lighting';
 import { orbitBy, resetOrbit, setTerrainDrawing, zoomBy } from '../../../lib/terrain/navigate';
 import { readContours, subscribeContours, writeContours } from '../../../lib/terrain/uiBus';
@@ -214,13 +217,18 @@ export default function TerrainStudio({
   const [intervalFt, setIntervalFt] = useState(50);
   const [contours, setContours] = useState(readContours);
   const [tab, setTab] = useState<DockTab>('terrain');
-  const [collapsed, setCollapsed] = useState(() => remembered('tpl.dock.collapsed', false));
+  const [collapsed, setCollapsed] = useState(() => {
+    if (typeof window !== 'undefined' && window.matchMedia('(max-width: 767px)').matches) return true;
+    return remembered('tpl.dock.collapsed', false);
+  });
+  const [touch, setTouch] = useState(false);
   const [compact, setCompact] = useState(() => remembered('tpl.dock.compact', false));
   const [buildingsOn, setBuildingsOn] = useState(true);
   const [localBasemap, setLocalBasemap] = useState<BasemapMode>(basemap ?? 'map');
   const light = useSyncExternalStore(subscribeLighting, getLighting, getLighting);
+  const xray = useSyncExternalStore(subscribeXray, xrayOn, () => false);
   const lamps = useSyncExternalStore(subscribeLampStatus, getLampStatus, getLampStatus);
-  const [shade, setShade] = useState<Shade>('slope');
+  const [shade, setShade] = useState<Shade>('off');
   const [tool, setTool] = useState<Tool>('none');
   const [points, setPoints] = useState<[number, number][]>([]);
   const [profile, setProfile] = useState<ProfileSample[] | null>(null);
@@ -234,6 +242,21 @@ export default function TerrainStudio({
   pointsRef.current = points;
 
   useEffect(() => subscribeContours(() => setContours(readContours())), []);
+  useEffect(() => {
+    try {
+      const next = forgetSavedRelief(window.localStorage, window.location.href);
+      const here = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+      if (next && next !== here) window.history.replaceState(null, '', next);
+    } catch { /* private mode */ }
+    setExaggeration(DEFAULT_EXAGGERATION);
+  }, []);
+  useEffect(() => {
+    const media = window.matchMedia('(pointer: coarse)');
+    const apply = () => setTouch(media.matches);
+    apply();
+    media.addEventListener('change', apply);
+    return () => media.removeEventListener('change', apply);
+  }, []);
 
   useEffect(() => {
     const map = mapRef.current;
@@ -555,11 +578,13 @@ export default function TerrainStudio({
         ))}
         <button
           type="button"
+          className="tpl-dock-density"
           title={compact ? 'Roomy' : 'Compact'}
           aria-pressed={compact}
           onClick={() => { const next = !compact; setCompact(next); remember('tpl.dock.compact', next); }}
         >
-          <span className="tpl-dock-compact">Aa</span>
+          <Type size={15} strokeWidth={1.75} />
+          <span>Text</span>
         </button>
         <button
           type="button"
@@ -586,7 +611,9 @@ export default function TerrainStudio({
               ) : (
                 <pre className="tpl-terrain-live">{readout || 'Move over the terrain'}</pre>
               )}
-              <p className="tpl-terrain-hint">Left-drag pans. Right-drag, Ctrl-drag, or middle-drag orbits the point under the pointer. Scroll zooms toward the cursor.</p>
+              <p className="tpl-terrain-hint">{touch
+                ? 'One finger pans. Pinch zooms. Two fingers drag to orbit.'
+                : 'Left-drag pans. Right-drag, Ctrl-drag, or middle-drag orbits the point under the pointer. Scroll zooms toward the cursor.'}</p>
               <div className="tpl-terrain-nav" role="group" aria-label="Orbit, tilt, and zoom">
                 <button type="button" onClick={() => mapRef.current && orbitBy(mapRef.current, -18, 0, pivot())}>Orbit left</button>
                 <button type="button" onClick={() => mapRef.current && orbitBy(mapRef.current, 18, 0, pivot())}>Orbit right</button>
@@ -604,7 +631,12 @@ export default function TerrainStudio({
                   max={MAX_EXAGGERATION}
                   step={0.1}
                   value={exaggeration}
-                  onChange={(event) => setExaggeration(Number(event.target.value))}
+                  onChange={(event) => {
+                    const next = clampReliefSlider(Number(event.target.value));
+                    const map = mapRef.current;
+                    if (map) setCloseInExaggeration(map, next, true);
+                    setExaggeration(next);
+                  }}
                 />
               </label>
             </>
@@ -711,6 +743,15 @@ export default function TerrainStudio({
           )}
           {tab === 'layers' && (
             <>
+              <label className="tpl-terrain-row">
+                <input type="checkbox" checked={xray} onChange={(e) => setXray(e.target.checked)} />
+                {XRAY_MODE_LABEL}
+              </label>
+              {xray && (
+                <p className="tpl-terrain-hint">
+                  {XRAY_LEGEND.map((item) => item.label).join(' · ')}. {XRAY_DISCLAIMER}
+                </p>
+              )}
               <label className="tpl-terrain-row">
                 <input type="checkbox" checked={imagery === 'satellite'} onChange={(e) => chooseImagery(e.target.checked ? 'satellite' : 'map')} />
                 USGS imagery

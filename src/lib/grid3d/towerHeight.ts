@@ -138,6 +138,19 @@ export function attachmentFraction(kind: StructureKind): number {
 
 export const SHIELD_ATTACHMENT_FRACTION = 0.98;
 
-/** Longest span we will hang a catenary across. Longer gaps keep the flat line. */
+/** Longest tower-to-tower span we will hang a catenary across. Longer gaps keep the flat line. */
 export const MAX_CATENARY_SPAN_M = 1500;
 export const MIN_CATENARY_SPAN_M = 8;
+/**
+ * Wood poles are drawn only for a real OSM pole on a span at least this long.
+ * Shorter pole spans are distribution clutter and stay an unmapped chord.
+ */
+export const POLE_SPAN_MIN_M = 1500;
+export const POLE_SPAN_MAX_M = 8000;
+
+/** Tower spans stay inside the catenary window. A pole is kept only on a long span. */
+export function spanIsDrawn(a: 'tower' | 'pole', b: 'tower' | 'pole', lengthM: number): boolean {
+  if (!Number.isFinite(lengthM) || lengthM <= 0) return false;
+  if (a === 'pole' || b === 'pole') return lengthM >= POLE_SPAN_MIN_M && lengthM <= POLE_SPAN_MAX_M;
+  return lengthM >= MIN_CATENARY_SPAN_M && lengthM <= MAX_CATENARY_SPAN_M;
+}

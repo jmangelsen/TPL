@@ -6,19 +6,22 @@
  * Street lamps are highway=street_lamp nodes only. Power spans hang only
  * between OSM tower or pole nodes that sit on the way. A line with fewer
  * than two of those is drawn as an unmapped-structure chord, not a guessed pole.
+ * National spans still use the 1.5 km pole rule. Longmont also hangs shorter
+ * pole-to-pole distribution spans from the same nodes.
  */
 
 import type { Layer } from '@deck.gl/core';
-import { PathLayer, PolygonLayer, ScatterplotLayer, TextLayer } from '@deck.gl/layers';
+import { PathLayer, PolygonLayer, ScatterplotLayer } from '@deck.gl/layers';
 import { SimpleMeshLayer } from '@deck.gl/mesh-layers';
 import type { SpanDraft, TowerDraft } from '../grid3d/assemble';
-import type { BBox, LngLat } from '../grid3d/geo';
-import { haversineM, polylineLengthM } from '../grid3d/geo';
+import { bearingDeg, haversineM, polylineLengthM, type BBox, type LngLat } from '../grid3d/geo';
 import { voltageRgba } from '../grid3d/styleAdapter';
+import { seatConductor } from '../grid3d/conductors';
 import {
-  MAX_CATENARY_SPAN_M,
-  MIN_CATENARY_SPAN_M,
+  POLE_SPAN_MAX_M,
+  POLE_SPAN_MIN_M,
   SHIELD_ATTACHMENT_FRACTION,
+  spanIsDrawn,
   attachmentFraction,
   classifyStructure,
   hasShieldWire,
@@ -26,7 +29,12 @@ import {
   structureHeight,
 } from '../grid3d/towerHeight';
 import { parseVoltageKv, voltageAllowed, voltageBandId } from '../grid3d/voltage';
+import { keepVisibleLabels, labelBox, setPlaceLabelBoxes } from '../map/labelCollision';
+import { PLACE_NOTE_HALO_PX, PLACE_NOTE_LIFT_M, PLACE_NOTE_MAX_WIDTH_EM, PLACE_NOTE_OFFSET, PLANNING_NOTE, placeNoteAnchor, primaryName, selectPlaceLabels, showsPlanningTag, UNMAPPED_MIN_ZOOM } from '../map/labels';
+import { cssLabelSize, projectLabel, type StreetView } from '../terrain/streetLabels';
 import { sampleSeatingTerrain } from '../terrain/drawnElevation';
+import { waterBodyColor, waterClock, waterwayWidthPx } from '../terrain/cityStyle';
+import { cleanLineElevations, shorelineElevation, waterParts } from '../terrain/surfaceHeights';
 
 export type PlaceBBox = { id: string; west: number; south: number; east: number; north: number };
 
@@ -108,6 +116,21 @@ export type PlacePower = {
   underground: { id: number; voltageKv: number | null; name: string | null; path: LngLat[] }[];
 };
 
+const LOCAL_POLE_MIN_M = 12;
+
+function isDistributionSpan(span: SpanDraft): boolean {
+  if (span.lengthM < LOCAL_POLE_MIN_M || span.lengthM >= POLE_SPAN_MIN_M) return false;
+  if (span.voltageKv != null && span.voltageKv >= 69) return false;
+  return span.kindA === 'monopole' || span.kindB === 'monopole';
+}
+
+/** Longmont distribution. The national 1.5 km rule in spanIsDrawn is unchanged. */
+function longmontSpanIsDrawn(a: 'tower' | 'pole', b: 'tower' | 'pole', lengthM: number): boolean {
+  if (!Number.isFinite(lengthM) || lengthM <= 0) return false;
+  if (a === 'pole' || b === 'pole') return lengthM >= LOCAL_POLE_MIN_M && lengthM <= POLE_SPAN_MAX_M;
+  return spanIsDrawn(a, b, lengthM);
+}
+
 export function placePower(extract: PlaceExtract, bands: Record<string, boolean> | null): PlacePower {
   const nodes = extract.powerNodes.filter((node) => node.power === 'tower' || node.power === 'pole');
   const towers: TowerDraft[] = [];
@@ -148,10 +171,11 @@ export function placePower(extract: PlaceExtract, bands: Record<string, boolean>
   const spans: SpanDraft[] = [];
   const unmapped: PlacePower['unmapped'] = [];
   const underground: PlacePower['underground'] = [];
+  const usedPoles = new Set<number>();
   for (const way of extract.powerWays) {
     const voltageKv = parseVoltageKv(way.voltage);
     if (!voltageAllowed(voltageKv, bands)) continue;
-    const buried = way.power === 'cable' || way.location === 'underground';
+    const buried = showsPlanningTag(way);
     if (buried) {
       if (way.geom.length >= 2) underground.push({ id: way.id, voltageKv, name: way.name || null, path: way.geom });
       continue;
@@ -170,21 +194,29 @@ export function placePower(extract: PlaceExtract, bands: Record<string, boolean>
       if (way.geom.length >= 2) unmapped.push({ id: way.id, voltageKv, path: way.geom });
       continue;
     }
+    let drew = false;
     for (let i = 1; i < unique.length; i++) {
       const from = unique[i - 1];
       const to = unique[i];
       const slice = way.geom.slice(from.index, to.index + 1);
       if (slice.length < 2) continue;
-      const lengthM = polylineLengthM(slice);
-      if (lengthM < MIN_CATENARY_SPAN_M || lengthM > MAX_CATENARY_SPAN_M) continue;
       const a = towers.find((tower) => tower.osmId === from.node.id);
       const b = towers.find((tower) => tower.osmId === to.node.id);
       if (!a || !b) continue;
+      const path = slice.map((point) => [point[0], point[1]] as LngLat);
+      path[0] = [a.lng, a.lat];
+      path[path.length - 1] = [b.lng, b.lat];
+      const lengthM = polylineLengthM(path);
+      if (!longmontSpanIsDrawn(a.power, b.power, lengthM)) continue;
+      drew = true;
+      if (a.power === 'pole') usedPoles.add(a.osmId);
+      if (b.power === 'pole') usedPoles.add(b.osmId);
       const shield = hasShieldWire(voltageKv);
+      const distribution = (a.power === 'pole' || b.power === 'pole') && (voltageKv == null || voltageKv < 69);
       spans.push({
         id: `way-${way.id}-${a.osmId}-${b.osmId}`,
         wayId: way.id,
-        path: slice,
+        path,
         lengthM,
         voltageKv,
         sourceDate: extract.date.slice(0, 10),
@@ -192,13 +224,15 @@ export function placePower(extract: PlaceExtract, bands: Record<string, boolean>
         h2: b.heightM * attachmentFraction(b.kind),
         shield1: shield ? a.heightM * SHIELD_ATTACHMENT_FRACTION : null,
         shield2: shield ? b.heightM * SHIELD_ATTACHMENT_FRACTION : null,
-        spacingM: phaseSpacingM(voltageKv),
+        spacingM: distribution ? 1.8 : phaseSpacingM(voltageKv),
         kindA: a.kind,
         kindB: b.kind,
       });
     }
+    if (!drew && way.geom.length >= 2) unmapped.push({ id: way.id, voltageKv, path: way.geom });
   }
-  return { towers, spans, unmapped, underground };
+  const drawn = towers.filter((tower) => tower.power !== 'pole' || usedPoles.has(tower.osmId));
+  return { towers: drawn, spans, unmapped, underground };
 }
 
 export function countByVoltage(extract: PlaceExtract): Record<string, { lines: number; towers: number; poles: number; substations: number }> {
@@ -225,10 +259,124 @@ export function countByVoltage(extract: PlaceExtract): Record<string, { lines: n
 }
 
 const WOOD: [number, number, number, number] = [140, 112, 78, 255];
-const WATER: [number, number, number, number] = [46, 104, 124, 210];
-const WATER_FILL: [number, number, number, number] = [28, 72, 90, 190];
+const UNMAPPED: [number, number, number, number] = [168, 176, 186, 200];
+const UNMAPPED_LABEL = 'unmapped structures';
 const WARM: [number, number, number] = [255, 236, 210];
-const NOTE = 'planning only, not for excavation';
+const NOTE = PLANNING_NOTE;
+
+type NoteRow = { lng: number; lat: number; text: string; kind: 'unmapped' | 'named'; sort: number };
+
+function screenPlaceLabels(map: {
+  getCenter?: () => { lng: number; lat: number };
+  getZoom?: () => number;
+  getPitch?: () => number;
+  getBearing?: () => number;
+  getCanvas?: () => { clientWidth: number; clientHeight: number; width: number; height: number };
+  project?: (lngLat: [number, number]) => { x: number; y: number };
+}, rows: NoteRow[]): NoteRow[] {
+  const canvas = map.getCanvas?.();
+  if (!canvas || !map.getCenter || !map.getPitch || !map.getBearing || !map.getZoom) {
+    setPlaceLabelBoxes([]);
+    return rows;
+  }
+  const size = cssLabelSize(canvas.clientWidth || 0, canvas.clientHeight || 0, canvas.width || 0, canvas.height || 0);
+  const center = map.getCenter();
+  const view: StreetView = {
+    centerLng: center.lng,
+    centerLat: center.lat,
+    zoom: map.getZoom(),
+    pitch: map.getPitch(),
+    bearing: map.getBearing(),
+    width: size.width,
+    height: size.height,
+  };
+  const projected = [];
+  for (const row of rows) {
+    const screen = projectLabel(map, row.lng, row.lat, view);
+    if (!screen) continue;
+    const sizePx = row.kind === 'unmapped' ? 9 : 12;
+    const at = placeNoteAnchor(screen.x, screen.y, sizePx);
+    projected.push({ ...row, x: at.x, y: at.y, sizePx });
+  }
+  const kept = keepVisibleLabels(projected, view.width, view.height, [], 8);
+  setPlaceLabelBoxes(kept.map((row) => labelBox(row.x, row.y, row.text, row.sizePx)));
+  return kept;
+}
+
+function syncPlaceNoteLayer(map: object, rows: NoteRow[]): void {
+  const live = map as {
+    getStyle?: () => { layers?: { type?: string; layout?: { 'text-font'?: string[] } }[] };
+    getSource?: (id: string) => { setData?: (data: unknown) => void } | undefined;
+    addSource?: (id: string, spec: unknown) => void;
+    getLayer?: (id: string) => unknown;
+    addLayer?: (layer: unknown) => void;
+    moveLayer?: (id: string) => void;
+    setLayoutProperty?: (id: string, name: string, value: unknown) => void;
+    setPaintProperty?: (id: string, name: string, value: unknown) => void;
+  };
+  if (!live.getSource || !live.addSource) return;
+  let font = ['Noto Sans Regular'];
+  for (const layer of live.getStyle?.()?.layers ?? []) {
+    const family = layer.layout?.['text-font'];
+    if (layer.type === 'symbol' && Array.isArray(family) && family.length) {
+      font = family;
+      break;
+    }
+  }
+  const data = {
+    type: 'FeatureCollection',
+    features: rows.map((row) => ({
+      type: 'Feature',
+      properties: { text: row.text, sort: row.sort, kind: row.kind },
+      geometry: { type: 'Point', coordinates: [row.lng, row.lat] },
+    })),
+  };
+  try {
+    const source = live.getSource('tpl-place-notes');
+    if (source?.setData) source.setData(data);
+    else live.addSource('tpl-place-notes', { type: 'geojson', data });
+    const layout: Record<string, unknown> = {
+      'text-field': ['get', 'text'],
+      'text-font': font,
+      'text-size': ['match', ['get', 'kind'], 'unmapped', 9, 12],
+      'text-padding': 14,
+      'text-max-width': PLACE_NOTE_MAX_WIDTH_EM,
+      'text-optional': true,
+      'text-allow-overlap': false,
+      'text-ignore-placement': false,
+      'symbol-avoid-edges': true,
+      'text-keep-upright': true,
+      'text-pitch-alignment': 'viewport',
+      'text-anchor': 'top',
+      'text-offset': PLACE_NOTE_OFFSET,
+      'symbol-sort-key': ['get', 'sort'],
+      'symbol-height-anchor': 'ground',
+    };
+    const paint: Record<string, unknown> = {
+      'text-color': ['match', ['get', 'kind'], 'unmapped', '#8b97a6', '#d7dee6'],
+      'text-halo-color': '#0b1016',
+      'text-halo-width': ['match', ['get', 'kind'], 'unmapped', 1.1, PLACE_NOTE_HALO_PX],
+      'text-opacity': ['match', ['get', 'kind'], 'unmapped', 0.62, 1],
+    };
+    if (live.getLayer && !live.getLayer('tpl-place-notes')) {
+      live.addLayer?.({
+        id: 'tpl-place-notes',
+        type: 'symbol',
+        source: 'tpl-place-notes',
+        minzoom: 12,
+        layout,
+        paint,
+      });
+    } else {
+      for (const [name, value] of Object.entries(layout)) live.setLayoutProperty?.('tpl-place-notes', name, value);
+      for (const [name, value] of Object.entries(paint)) live.setPaintProperty?.('tpl-place-notes', name, value);
+    }
+    try { live.setLayoutProperty?.('tpl-place-notes', 'symbol-height-offset', PLACE_NOTE_LIFT_M); } catch { /* point symbols only */ }
+    if (live.getLayer?.('tpl-place-notes')) {
+      try { live.moveLayer?.('tpl-place-notes'); } catch { /* already above the road names */ }
+    }
+  } catch { /* the style is still settling */ }
+}
 
 type Mesh = {
   attributes: { POSITION: { value: Float32Array; size: number }; NORMAL: { value: Float32Array; size: number } };
@@ -266,27 +414,77 @@ function poleMesh(): Mesh {
   return poleMeshCache;
 }
 
-type SeatedPath = { path: [number, number, number][]; width: number; color: [number, number, number, number]; text?: string };
-type SeatedRing = { ring: [number, number, number][] };
-type SeatedLamp = { position: [number, number, number]; glow: [number, number, number, number]; near: boolean };
-
-function seatPath(path: LngLat[], terrain: (lng: number, lat: number) => number | null, lift: number): [number, number, number][] | null {
-  const out: [number, number, number][] = [];
-  let held: number | null = null;
-  for (const [lng, lat] of path) {
-    const z = terrain(lng, lat);
-    if (z != null) held = z;
-    if (held == null) continue;
-    out.push([lng, lat, held + lift]);
-  }
-  return out.length >= 2 ? out : null;
+let crossarmMeshCache: Mesh | null = null;
+function crossarmPoleMesh(): Mesh {
+  if (crossarmMeshCache) return crossarmMeshCache;
+  const positions: number[] = [];
+  const normals: number[] = [];
+  const indices: number[] = [];
+  const tri = (a: number[], b: number[], c: number[], n: number[]) => {
+    const base = positions.length / 3;
+    positions.push(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2]);
+    normals.push(n[0], n[1], n[2], n[0], n[1], n[2], n[0], n[1], n[2]);
+    indices.push(base, base + 1, base + 2);
+  };
+  const box = (cx: number, cy: number, cz: number, sx: number, sy: number, sz: number) => {
+    const x0 = cx - sx / 2;
+    const x1 = cx + sx / 2;
+    const y0 = cy - sy / 2;
+    const y1 = cy + sy / 2;
+    const z0 = cz - sz / 2;
+    const z1 = cz + sz / 2;
+    const p = [
+      [x0, y0, z0], [x1, y0, z0], [x1, y1, z0], [x0, y1, z0],
+      [x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1],
+    ];
+    const faces: [number, number, number, number, number[]][] = [
+      [0, 3, 2, 1, [0, 0, -1]],
+      [4, 5, 6, 7, [0, 0, 1]],
+      [0, 1, 5, 4, [0, -1, 0]],
+      [3, 7, 6, 2, [0, 1, 0]],
+      [0, 4, 7, 3, [-1, 0, 0]],
+      [1, 2, 6, 5, [1, 0, 0]],
+    ];
+    for (const [a, b, c, d, n] of faces) {
+      tri(p[a], p[b], p[c], n);
+      tri(p[a], p[c], p[d], n);
+    }
+  };
+  box(0, 0, POLE_NATIVE_M / 2, 0.28, 0.28, POLE_NATIVE_M);
+  box(0, 0, POLE_NATIVE_M * 0.9, DISTRIBUTION_ARM_M * 2, 0.16, 0.22);
+  crossarmMeshCache = {
+    attributes: {
+      POSITION: { value: new Float32Array(positions), size: 3 },
+      NORMAL: { value: new Float32Array(normals), size: 3 },
+    },
+    indices: { value: new Uint16Array(indices), size: 1 },
+  };
+  return crossarmMeshCache;
 }
 
-function waterWidth(kind: string | null | undefined): number {
-  if (kind === 'river') return 4.2;
-  if (kind === 'stream') return 2.2;
-  if (kind === 'canal') return 2;
-  return 1.35;
+type SeatedPath = { path: [number, number, number][]; width: number; color: [number, number, number, number]; text?: string };
+type SeatedRing = { ring: [number, number, number][] };
+type SeatedWater = { polygon: [number, number, number][][] };
+type SeatedLamp = { position: [number, number, number]; glow: [number, number, number, number]; near: boolean };
+type SeatedPole = { position: [number, number, number]; scale: number; heading: number };
+
+const WATER_LIFT_M = 0.35;
+const POLE_NATIVE_M = 12;
+const DISTRIBUTION_ARM_M = 1.8;
+
+function seatPath(path: LngLat[], terrain: (lng: number, lat: number) => number | null, lift: number): [number, number, number][] | null {
+  const cleaned = cleanLineElevations(
+    path.map(([lng, lat]) => terrain(lng, lat)),
+    160,
+    path.map(([lng, lat]) => ({ lng, lat })),
+  );
+  const out: [number, number, number][] = [];
+  for (let i = 0; i < path.length; i++) {
+    const z = cleaned[i];
+    if (z == null) continue;
+    out.push([path[i][0], path[i][1], z + lift]);
+  }
+  return out.length >= 2 ? out : null;
 }
 
 let layerKey = '';
@@ -309,17 +507,20 @@ function publish(next: Layer[]): void {
 }
 
 /** Lamps, local water, substations, and lines that have no mapped structures. */
-export function syncPlaceLayers(map: { getBounds: () => { getWest: () => number; getSouth: () => number; getEast: () => number; getNorth: () => number }; getCenter: () => { lng: number; lat: number }; getZoom: () => number; getTerrain?: () => { exaggeration?: number } | null; queryTerrainElevation?: (lngLat: [number, number]) => number | null }, night = false): void {
+export function syncPlaceLayers(map: { getBounds: () => { getWest: () => number; getSouth: () => number; getEast: () => number; getNorth: () => number }; getCenter: () => { lng: number; lat: number }; getZoom: () => number; getTerrain?: () => { exaggeration?: number } | null; queryTerrainElevation?: (lngLat: [number, number]) => number | null }, night: number | boolean = false): void {
   const bounds = map.getBounds();
   const bbox: BBox = { west: bounds.getWest(), south: bounds.getSouth(), east: bounds.getEast(), north: bounds.getNorth() };
   const place = placeHits(bbox);
   if (!place) {
     if (layerCache.length) publish([]);
+    syncPlaceNoteLayer(map, []);
     return;
   }
   const zoom = map.getZoom();
   const exaggeration = map.getTerrain?.()?.exaggeration ?? 1;
-  const key = `${place.id}|${night ? 1 : 0}|${zoom >= 13 ? 1 : 0}|${exaggeration.toFixed(2)}|${map.getCenter().lng.toFixed(2)}|${map.getCenter().lat.toFixed(2)}`;
+  const depth = typeof night === 'boolean' ? (night ? 1 : 0) : night;
+  const water = waterBodyColor(depth);
+  const key = `${place.id}|${waterClock(depth)}|${Math.round(zoom)}|${exaggeration.toFixed(2)}|${map.getCenter().lng.toFixed(2)}|${map.getCenter().lat.toFixed(2)}`;
   if (key === layerKey && layerCache.length) return;
   void loadPlace(place).then((extract) => {
     const terrain = (lng: number, lat: number) => sampleSeatingTerrain(map as never, lng, lat);
@@ -329,7 +530,7 @@ export function syncPlaceLayers(map: { getBounds: () => { getWest: () => number;
       const z = terrain(lng, lat);
       if (z == null) continue;
       const far = zoom < 13 || haversineM([lng, lat], [center.lng, center.lat]) > 1600;
-      const alpha = night ? (far ? 28 : 62) : far ? 36 : 0;
+      const alpha = depth >= 0.35 ? (far ? 28 : 62) : far ? 36 : 0;
       lamps.push({
         position: [lng, lat, z + (far ? 2 : 8)],
         glow: [WARM[0], WARM[1], WARM[2], alpha],
@@ -340,24 +541,62 @@ export function syncPlaceLayers(map: { getBounds: () => { getWest: () => number;
     const waterLines: SeatedPath[] = [];
     for (const way of extract.waterWays) {
       const path = seatPath(way.geom, terrain, 0.6);
-      if (path) waterLines.push({ path, width: waterWidth(way.waterway), color: WATER });
+      if (path) waterLines.push({ path, width: waterwayWidthPx(way.waterway, zoom), color: water.way });
     }
-    const waterRings: SeatedRing[] = [];
-    const pushRing = (ring: LngLat[]) => {
-      const path = seatPath(ring.length >= 2 ? ring : [], terrain, 0.4);
-      if (!path || path.length < 3) return;
-      const closed = path[0][0] === path[path.length - 1][0] ? path : [...path, path[0]];
-      waterRings.push({ ring: closed });
-    };
+    const waterBodies: SeatedWater[] = [];
     for (const area of extract.waterAreas) {
-      if (area.rings) for (const ring of area.rings) pushRing(ring);
-      else if (area.geom) pushRing(area.geom);
+      const rings = area.rings?.length ? area.rings : area.geom ? [area.geom] : [];
+      for (const part of waterParts(rings)) {
+        const outer = part[0];
+        const step = Math.max(1, Math.floor((outer.length - 1) / 48));
+        const samples: (number | null)[] = [];
+        for (let i = 0; i < outer.length - 1; i += step) samples.push(terrain(outer[i][0], outer[i][1]));
+        const shore = shorelineElevation(samples);
+        if (shore == null) continue;
+        const z = shore + WATER_LIFT_M;
+        waterBodies.push({
+          polygon: part.map((ring) => ring.map(([lng, lat]) => [lng, lat, z])),
+        });
+      }
     }
     const power = placePower(extract, null);
+    const distWires: SeatedPath[] = [];
+    const distPoles: SeatedPole[] = [];
+    const poleKey = new Set<string>();
+    for (const span of power.spans) {
+      if (!isDistributionSpan(span)) continue;
+      const seated = seatConductor(span, terrain);
+      if (!seated) continue;
+      const color = voltageRgba(span.voltageKv, 230);
+      for (const path of seated.phases) distWires.push({ path, width: 0.7, color });
+      const ends: [LngLat, LngLat][] = [
+        [span.path[0], span.path[span.path.length - 1]],
+        [span.path[span.path.length - 1], span.path[0]],
+      ];
+      for (const [at, toward] of ends) {
+        const key = `${at[0].toFixed(5)}|${at[1].toFixed(5)}`;
+        if (poleKey.has(key)) continue;
+        const tower = power.towers.find((item) => item.power === 'pole' && Math.abs(item.lng - at[0]) < 1e-5 && Math.abs(item.lat - at[1]) < 1e-5);
+        if (!tower) continue;
+        const z = terrain(at[0], at[1]);
+        if (z == null) continue;
+        poleKey.add(key);
+        distPoles.push({
+          position: [at[0], at[1], z],
+          scale: tower.heightM / POLE_NATIVE_M,
+          heading: -bearingDeg(at, toward),
+        });
+      }
+    }
     const unmapped: SeatedPath[] = [];
+    const unmappedNotes: NoteRow[] = [];
     for (const line of power.unmapped) {
       const path = seatPath(line.path, terrain, 6);
-      if (path) unmapped.push({ path, width: 1.6, color: voltageRgba(line.voltageKv, 150) });
+      if (!path) continue;
+      unmapped.push({ path, width: 1.4, color: UNMAPPED });
+      if (zoom < UNMAPPED_MIN_ZOOM) continue;
+      const at = path[0];
+      unmappedNotes.push({ lng: at[0], lat: at[1], text: UNMAPPED_LABEL, kind: 'unmapped', sort: 1 });
     }
     const buried: SeatedPath[] = [];
     const notes: { position: [number, number, number]; text: string }[] = [];
@@ -366,14 +605,15 @@ export function syncPlaceLayers(map: { getBounds: () => { getWest: () => number;
       const path = seatPath(line.path, terrain, 0.8);
       if (!path) continue;
       buried.push({ path, width: 1.4, color: voltageRgba(line.voltageKv, 90) });
-      const mid = path[Math.floor(path.length / 2)];
-      const cell = `${mid[0].toFixed(3)}|${mid[1].toFixed(3)}`;
+      if (zoom < 14) continue;
+      const at = path[0];
+      const cell = `${at[0].toFixed(2)}|${at[1].toFixed(2)}`;
       if (noted.has(cell)) continue;
       noted.add(cell);
-      notes.push({ position: mid, text: NOTE });
+      notes.push({ position: [at[0], at[1], at[2] + 14], text: NOTE });
     }
     const subs: SeatedRing[] = [];
-    const subLabels: { position: [number, number, number]; text: string }[] = [];
+    const subLabels: NoteRow[] = [];
     for (const sub of extract.substations) {
       const path = seatPath(sub.geom, terrain, 0.5);
       if (!path) continue;
@@ -382,27 +622,75 @@ export function syncPlaceLayers(map: { getBounds: () => { getWest: () => number;
         subs.push({ ring: closed });
       }
       const at = path[0];
-      subLabels.push({ position: [at[0], at[1], at[2] + 2], text: sub.name || 'Substation' });
+      subLabels.push({ lng: at[0], lat: at[1], text: primaryName(sub.name) || 'Substation', kind: 'named', sort: 3 });
     }
-    const utilLabels: { position: [number, number, number]; text: string }[] = [];
+    const utilLabels: NoteRow[] = [];
     for (const site of extract.utilities) {
       const path = seatPath(site.geom, terrain, 1);
       if (!path) continue;
       const at = path[Math.floor(path.length / 2)];
       const kind = site.man_made === 'wastewater_plant' ? 'Wastewater plant' : 'Water works';
-      utilLabels.push({ position: [at[0], at[1], at[2] + 4], text: site.name || kind });
+      utilLabels.push({ lng: at[0], lat: at[1], text: primaryName(site.name) || kind, kind: 'named', sort: 2 });
     }
+    const planning: NoteRow[] = notes.map((row) => ({
+      lng: row.position[0],
+      lat: row.position[1],
+      text: row.text,
+      kind: 'named' as const,
+      sort: 2,
+    }));
+    const labelRows = [...subLabels, ...utilLabels, ...planning, ...unmappedNotes]
+      .filter((row) => row.text.length > 0)
+      .sort((a, b) => b.sort - a.sort || haversineM([a.lng, a.lat], [center.lng, center.lat]) - haversineM([b.lng, b.lat], [center.lng, center.lat]));
+    syncPlaceNoteLayer(map, screenPlaceLabels(map, selectPlaceLabels(labelRows, zoom)));
     const nearLamps = lamps.filter((lamp) => lamp.near);
     const layers: Layer[] = [
-      new PolygonLayer<SeatedRing>({
+      new PolygonLayer<SeatedWater>({
         id: 'tpl-place-water',
-        data: waterRings,
+        data: waterBodies,
+        extruded: false,
+        filled: true,
+        stroked: true,
+        pickable: false,
+        getPolygonOffset: () => [-3, -3],
+        getPolygon: (row) => row.polygon,
+        getFillColor: water.fill,
+        getLineColor: water.edge,
+        getLineWidth: 2.6,
+        lineWidthUnits: 'pixels',
+        lineWidthMinPixels: 1,
+      }),
+      new PolygonLayer<SeatedWater>({
+        id: 'tpl-place-water-sheen',
+        data: waterBodies,
         extruded: false,
         filled: true,
         stroked: false,
         pickable: false,
-        getPolygon: (row) => row.ring,
-        getFillColor: WATER_FILL,
+        getPolygonOffset: () => [-4, -4],
+        getPolygon: (row) => row.polygon,
+        getFillColor: water.sheen,
+      }),
+      new PathLayer<SeatedPath>({
+        id: 'tpl-place-distribution',
+        data: distWires,
+        billboard: true,
+        pickable: false,
+        widthUnits: 'meters',
+        widthMaxPixels: 2.5,
+        getPath: (row) => row.path,
+        getColor: (row) => row.color,
+        getWidth: (row) => row.width,
+      }),
+      new SimpleMeshLayer<SeatedPole>({
+        id: 'tpl-place-distribution-pole',
+        data: distPoles,
+        mesh: crossarmPoleMesh(),
+        pickable: false,
+        getPosition: (row) => row.position,
+        getScale: (row) => [row.scale, row.scale, row.scale],
+        getColor: WOOD,
+        getOrientation: (row) => [0, row.heading, 0],
       }),
       new PathLayer<SeatedPath>({
         id: 'tpl-place-waterway',
@@ -410,7 +698,7 @@ export function syncPlaceLayers(map: { getBounds: () => { getWest: () => number;
         billboard: true,
         pickable: false,
         widthUnits: 'pixels',
-        widthMinPixels: 1,
+        widthMinPixels: 0.45,
         getPath: (row) => row.path,
         getColor: (row) => row.color,
         getWidth: (row) => row.width,
@@ -436,7 +724,7 @@ export function syncPlaceLayers(map: { getBounds: () => { getWest: () => number;
         widthUnits: 'pixels',
         getPath: (row) => row.path,
         getColor: (row) => row.color,
-        getWidth: 1.6,
+        getWidth: 1.4,
       }),
       new PathLayer<SeatedPath>({
         id: 'tpl-place-underground',
@@ -461,21 +749,13 @@ export function syncPlaceLayers(map: { getBounds: () => { getWest: () => number;
         id: 'tpl-place-lamp-glow',
         data: lamps.filter((lamp) => lamp.glow[3] > 0),
         pickable: false,
-        radiusUnits: 'pixels',
-        getPosition: (row) => row.position,
-        getRadius: (row) => (row.near ? 5 : 2.2),
-        getFillColor: (row) => row.glow,
-      }),
-      new TextLayer<{ position: [number, number, number]; text: string }>({
-        id: 'tpl-place-notes',
-        data: [...notes, ...subLabels, ...utilLabels],
         billboard: true,
-        sizeUnits: 'pixels',
+        radiusUnits: 'pixels',
+        radiusMinPixels: 0.8,
+        radiusMaxPixels: 4.5,
         getPosition: (row) => row.position,
-        getText: (row) => row.text,
-        getSize: 11,
-        getColor: [214, 218, 222, 220],
-        fontFamily: 'Inter, sans-serif',
+        getRadius: (row) => (row.near ? 4.2 : 2.2),
+        getFillColor: (row) => row.glow,
       }),
     ];
     layerKey = key;

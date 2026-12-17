@@ -5,6 +5,7 @@ import { perfMark } from '../map/perf';
 import { setHillshadeSun } from './hillshade';
 import { syncCityScene } from './cityScene';
 import { clearNightLayers, syncNightLayers } from './night';
+import { ensureVectorGround } from './groundStyle';
 import {
   duskFactor,
   effectiveDate,
@@ -67,10 +68,10 @@ export function skyFor(altitudeDeg: number, pitch: number): SkySpecification {
     'sky-color': sky,
     'horizon-color': horizon,
     'fog-color': fog,
-    'sky-horizon-blend': 0.58 + night * 0.08,
-    'horizon-fog-blend': 0.36 + pitched * 0.2,
-    'fog-ground-blend': 0.08 + pitched * 0.34 * (1 - night * 0.55),
-    'atmosphere-blend': 0.5 + (1 - night) * 0.18,
+    'sky-horizon-blend': 0.62 + night * 0.06,
+    'horizon-fog-blend': 0.22 + pitched * 0.14,
+    'fog-ground-blend': 0.04 + pitched * 0.14 * (1 - night * 0.4),
+    'atmosphere-blend': 0.38 + (1 - night) * 0.16,
   };
 }
 
@@ -121,11 +122,12 @@ export function applySceneLighting(map: Map): void {
   }
   try {
     syncNightLayers(map, pose, state.cityLights);
+    ensureVectorGround(map, nightFactor(pose.altitudeDeg));
   } catch (err) {
     console.warn('[lighting] night layers', err);
   }
   if (map.getTerrain()) {
-    try { syncCityScene(map, nightFactor(pose.altitudeDeg)); } catch (err) {
+    try { syncCityScene(map, nightFactor(pose.altitudeDeg), true); } catch (err) {
       console.warn('[lighting] city scene', err);
     }
   }

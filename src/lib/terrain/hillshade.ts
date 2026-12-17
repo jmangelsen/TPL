@@ -2,9 +2,19 @@ import type { Map } from 'maplibre-gl';
 import { TX_BAND_DEFS } from '../gridTheme';
 import { WATER_LAYER_IDS } from '../waterLayerConfig';
 import { clampTerrainExaggeration } from './analysis';
-import { ensureTerrainSource, TERRAIN_SOURCE_ID } from './dem';
+import { ensureReliefSource, RELIEF_SOURCE_ID } from './dem';
 
 export const HILLSHADE_LAYER_ID = 'tpl-hillshade';
+/**
+ * Shading only. The mesh exaggeration stays on the relief slider.
+ * Combined hillshade darkens the fall line. The highlight stays nearly
+ * transparent so a sunlit forest slope is not painted white.
+ */
+const RIDGE_SHADE = 0.65;
+const SHADE_METHOD = 'combined';
+export const RIDGE_HIGHLIGHT = 'rgba(236, 230, 216, 0.16)';
+export const RIDGE_SHADOW = 'rgba(22, 28, 36, 0.8)';
+export const RIDGE_ACCENT = 'rgba(72, 66, 56, 0.4)';
 const STORAGE_KEY = 'tpl.map.hillshade';
 
 /** Bottom-most overlay first, so hillshade is inserted underneath the grid. */
@@ -67,25 +77,29 @@ function beforeId(map: Map): string | undefined {
 }
 
 export function syncHillshade(map: Map, on: boolean, relief = false): void {
-  if (!on && !map.getSource(TERRAIN_SOURCE_ID)) return;
-  ensureTerrainSource(map);
+  if (!on && !map.getSource(RELIEF_SOURCE_ID)) return;
+  ensureReliefSource(map);
   const before = beforeId(map);
-  const exaggeration = clampTerrainExaggeration(relief ? 0.32 : 0.55);
+  const exaggeration = clampTerrainExaggeration(relief ? RIDGE_SHADE : 0.42);
+  const existing = map.getLayer(HILLSHADE_LAYER_ID) as { source?: string } | undefined;
+  if (existing && existing.source !== RELIEF_SOURCE_ID) {
+    try { map.removeLayer(HILLSHADE_LAYER_ID); } catch { /* style settling */ }
+  }
   if (!map.getLayer(HILLSHADE_LAYER_ID)) {
     map.addLayer(
       {
         id: HILLSHADE_LAYER_ID,
         type: 'hillshade',
-        source: TERRAIN_SOURCE_ID,
+        source: RELIEF_SOURCE_ID,
         layout: { visibility: on ? 'visible' : 'none' },
         paint: {
-          'hillshade-method': 'combined',
+          'hillshade-method': SHADE_METHOD,
           'hillshade-exaggeration': exaggeration,
           'hillshade-illumination-direction': 315,
-          'hillshade-illumination-altitude': 40,
-          'hillshade-shadow-color': '#02040a',
-          'hillshade-highlight-color': '#e7eef6',
-          'hillshade-accent-color': '#9aa8b8',
+          'hillshade-illumination-altitude': 50,
+          'hillshade-shadow-color': RIDGE_SHADOW,
+          'hillshade-highlight-color': RIDGE_HIGHLIGHT,
+          'hillshade-accent-color': RIDGE_ACCENT,
         },
       },
       before,
@@ -93,7 +107,11 @@ export function syncHillshade(map: Map, on: boolean, relief = false): void {
     return;
   }
   map.setLayoutProperty(HILLSHADE_LAYER_ID, 'visibility', on ? 'visible' : 'none');
+  map.setPaintProperty(HILLSHADE_LAYER_ID, 'hillshade-method', SHADE_METHOD);
   map.setPaintProperty(HILLSHADE_LAYER_ID, 'hillshade-exaggeration', exaggeration);
+  map.setPaintProperty(HILLSHADE_LAYER_ID, 'hillshade-shadow-color', RIDGE_SHADOW);
+  map.setPaintProperty(HILLSHADE_LAYER_ID, 'hillshade-highlight-color', RIDGE_HIGHLIGHT);
+  map.setPaintProperty(HILLSHADE_LAYER_ID, 'hillshade-accent-color', RIDGE_ACCENT);
   if (before) map.moveLayer(HILLSHADE_LAYER_ID, before);
 }
 
@@ -102,9 +120,10 @@ export function setHillshadeSun(map: Map, direction: number, altitude: number, n
   if (!map.getLayer(HILLSHADE_LAYER_ID)) return;
   map.setPaintProperty(HILLSHADE_LAYER_ID, 'hillshade-illumination-direction', ((direction % 360) + 360) % 360);
   const moon = night > 0.55;
-  map.setPaintProperty(HILLSHADE_LAYER_ID, 'hillshade-illumination-altitude', moon ? Math.max(22, Math.min(35, altitude)) : Math.max(0, Math.min(90, altitude)));
-  map.setPaintProperty(HILLSHADE_LAYER_ID, 'hillshade-shadow-color', moon ? '#0c1016' : '#02040a');
-  map.setPaintProperty(HILLSHADE_LAYER_ID, 'hillshade-highlight-color', moon ? '#3e5568' : '#e7eef6');
-  map.setPaintProperty(HILLSHADE_LAYER_ID, 'hillshade-accent-color', moon ? '#243240' : '#9aa8b8');
-  map.setPaintProperty(HILLSHADE_LAYER_ID, 'hillshade-exaggeration', clampTerrainExaggeration(moon ? 0.26 : 0.32));
+  map.setPaintProperty(HILLSHADE_LAYER_ID, 'hillshade-method', SHADE_METHOD);
+  map.setPaintProperty(HILLSHADE_LAYER_ID, 'hillshade-illumination-altitude', moon ? Math.max(28, Math.min(40, altitude)) : Math.max(32, Math.min(48, altitude)));
+  map.setPaintProperty(HILLSHADE_LAYER_ID, 'hillshade-shadow-color', moon ? 'rgba(16, 22, 32, 0.72)' : RIDGE_SHADOW);
+  map.setPaintProperty(HILLSHADE_LAYER_ID, 'hillshade-highlight-color', moon ? 'rgba(120, 132, 144, 0.1)' : RIDGE_HIGHLIGHT);
+  map.setPaintProperty(HILLSHADE_LAYER_ID, 'hillshade-accent-color', moon ? 'rgba(36, 48, 60, 0.36)' : RIDGE_ACCENT);
+  map.setPaintProperty(HILLSHADE_LAYER_ID, 'hillshade-exaggeration', clampTerrainExaggeration(moon ? 0.4 : RIDGE_SHADE));
 }

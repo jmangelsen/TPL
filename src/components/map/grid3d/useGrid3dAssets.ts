@@ -4,7 +4,7 @@ import type { Map } from 'maplibre-gl';
 import type { Layer } from '@deck.gl/core';
 import { isCameraMoving } from '../../../lib/map/cameraMotion';
 import { perfMark } from '../../../lib/map/perf';
-import { sampleSeatingTerrain } from '../../../lib/terrain/drawnElevation';
+import { sampleRenderedTile, sampleSeatingTerrain, subscribeTerrainRevision, terrainRevision, watchTerrainLoads } from '../../../lib/terrain/drawnElevation';
 import { groundBBox, type LngLat } from '../../../lib/grid3d/geo';
 import { detailFade, GRID3D_DETAIL_MIN_ZOOM } from '../../../lib/grid3d/lod';
 import { clearGridRecords } from '../../../lib/grid3d/records';
@@ -109,7 +109,7 @@ export function useGrid3dAssets(opts: {
       const center = live.getCenter();
       const zoom = live.getZoom();
       const exaggeration = live.getTerrain()?.exaggeration || 1;
-      return `${center.lng.toFixed(2)}:${center.lat.toFixed(2)}:${zoom.toFixed(0)}:${exaggeration.toFixed(2)}`;
+      return `${center.lng.toFixed(2)}:${center.lat.toFixed(2)}:${zoom.toFixed(0)}:${exaggeration.toFixed(2)}:${terrainRevision()}`;
     };
 
     const refreshFallback = (live: Map): number => {
@@ -126,7 +126,7 @@ export function useGrid3dAssets(opts: {
       if (key === fallbackKey) return extra.length ? 1 : 0;
       const started = performance.now();
       const terrain = (lng: number, lat: number) => {
-        const drawn = sampleSeatingTerrain(live, lng, lat);
+        const drawn = sampleRenderedTile(live, lng, lat);
         if (drawn == null) return null;
         return drawn / exaggeration;
       };
@@ -216,6 +216,8 @@ export function useGrid3dAssets(opts: {
         return count > 0;
       }
       const seatStarted = performance.now();
+      // Seat on the mesh the camera is looking at. The own-tile sample is null
+      // wherever a parent tile is still standing in, and that dropped spans.
       const terrain = (lng: number, lat: number) => sampleSeatingTerrain(live, lng, lat);
       const center = live.getCenter();
       const bboxKey = `${center.lng.toFixed(3)}:${center.lat.toFixed(3)}:${zoom.toFixed(1)}:${opts.plantsVisible}:${opts.transmissionVisible}`;
@@ -234,7 +236,7 @@ export function useGrid3dAssets(opts: {
         setLinesLive(count > 0);
         setGrid3dDeckLayers(extra);
         try { seatBuildingsUnderLines(live); } catch { /* style still loading */ }
-        setNote('Waiting for terrain tiles…');
+        setNote(count > 0 ? '' : 'Waiting for terrain tiles…');
         return false;
       }
       coveredPaths = scene.coveredPaths;
@@ -308,8 +310,8 @@ export function useGrid3dAssets(opts: {
       }
       if (dead || token !== generation) return false;
       const empty = scene.towers.length + scene.wires.length + scene.turbines.length + scene.solar.length + scene.plants.length === 0;
-      if (!scene.ready && scene.towers.length + scene.wires.length === 0) setNote('Waiting for terrain tiles…');
-      else if (pending && empty) setNote('Loading 3D grid tiles…');
+      if (!scene.ready && scene.towers.length + scene.wires.length === 0) setNote('');
+      else if (pending && empty) setNote('');
       else if (snapshot.errors.length && empty) setNote('3D grid tiles are not available for this view. The flat lines stay.');
       else if (snapshot.errors.length) setNote('Some asset sources did not respond.');
       else setNote('');
@@ -353,7 +355,11 @@ export function useGrid3dAssets(opts: {
       const signal = abort.signal;
       generation += 1;
       sourcesPending = true;
-      setNote('Loading 3D grid tiles…');
+      const stuck = window.setTimeout(() => {
+        if (!signal.aborted) setNote((prev) => (prev.startsWith('Loading 3D') ? '' : prev));
+      }, 6000);
+      const alreadyDrawn = (lastScene?.towers.length ?? 0) + (lastScene?.wires.length ?? 0) > 0;
+      if (!alreadyDrawn) setNote('Loading 3D grid tiles…');
       try {
         await runtime.loadBundle({
           bbox,
@@ -387,7 +393,11 @@ export function useGrid3dAssets(opts: {
         console.warn('[grid3d]', err);
         setNote('3D grid tiles are not available for this view. The flat lines stay.');
       } finally {
-        if (!signal.aborted) coveredBox = boxKey;
+        window.clearTimeout(stuck);
+        if (!signal.aborted) {
+          coveredBox = boxKey;
+          setNote((prev) => (prev.startsWith('Loading 3D') ? '' : prev));
+        }
         if (inflightBox === boxKey) inflightBox = null;
       }
     };
@@ -405,6 +415,13 @@ export function useGrid3dAssets(opts: {
     };
     const onIdle = () => retrySeat();
 
+    watchTerrainLoads(map);
+    const unsubTerrain = subscribeTerrainRevision(() => {
+      awaitingTerrain = true;
+      seatedBucket = '';
+      fallbackKey = '';
+      void seat();
+    });
     const unsubLight = subscribeLighting(() => {
       const live = opts.mapRef.current;
       if (!live || !lastScene || dead) return;
@@ -420,6 +437,7 @@ export function useGrid3dAssets(opts: {
 
     return () => {
       dead = true;
+      unsubTerrain();
       unsubLight();
       window.clearTimeout(timer);
       window.clearInterval(terrainTimer);

@@ -1,4 +1,5 @@
-let contours = true;
+/** Off on load. A 50 ft contour field on the foothills reads as white ripple bands. */
+let contours = false;
 const listeners = new Set<() => void>();
 
 export function readContours(): boolean {

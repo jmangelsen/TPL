@@ -1,6 +1,9 @@
 /* TPL grid-map theme: voltage tiers, fuel palette, bubble sizing, basemap tones.
    Canonical colors and zoom tiers live in gridStyle.ts. */
 import { FUEL_PALETTE, PLANT_CAPACITY_FILTER as PLANT_MW_FILTER, VOLTAGE_TIERS } from './gridStyle';
+import { primaryNameField } from './map/labels';
+import { BASEMAP_WATER, BASEMAP_WATERWAY, basemapWaterwayWidth } from './terrain/cityStyle';
+import { ensureVectorGround } from './terrain/groundStyle';
 
 export const TX_BAND_DEFS = VOLTAGE_TIERS.map((tier) => ({
   id: tier.id,
@@ -185,7 +188,7 @@ export const dcHaloOpacity: any = ['interpolate', ['linear'], ['zoom'], 3, 0.06,
 
 
 // Basemap restyle (applied on top of the OpenFreeMap dark style)
-export const GRID_BASEMAP = { land: '#05070a', water: '#0f151e', border: '#1e293b', road: '#0c1118', label: '#7a8798' };
+export const GRID_BASEMAP = { land: '#05070a', water: BASEMAP_WATER, border: '#1e293b', road: '#6e7884', label: '#7a8798' };
 
 /** Restyle the OpenFreeMap dark basemap to the near-black grid-map look. Safe to call after style load. */
 export function restyleBasemap(map: any) {
@@ -198,29 +201,184 @@ export function restyleBasemap(map: any) {
     const id: string = l.id;
     if (l.type === 'background') set(id, 'background-color', T.land);
     else if (id === 'water') set(id, 'fill-color', T.water);
-    else if (id === 'waterway') {
-      // The land color made every creek disappear. Keep a blue that is not a voltage hue.
-      set(id, 'line-color', '#3A6178');
-      set(id, 'line-opacity', 0.9);
+    else if (id === 'waterway' || id.includes('waterway')) {
+      // Class and zoom set the width. The blue stays clear of the voltage hues.
+      set(id, 'line-color', BASEMAP_WATERWAY);
+      set(id, 'line-width', basemapWaterwayWidth());
+      set(id, 'line-opacity', 0.72);
     }
-    else if (l.type === 'fill' && id.startsWith('landcover')) set(id, 'fill-color', T.land);
-    else if (id === 'landuse_park' || id === 'landcover_wood') set(id, 'fill-color', '#070a0e');
-    else if (id === 'landuse_residential') set(id, 'fill-color', '#06080c');
+    else if (l.type === 'fill' && /pattern|hatch/i.test(id) && !id.startsWith('landcover') && !id.startsWith('landuse')) hide(id);
+    else if (id === 'landcover_wood' || id === 'landcover_grass' || id === 'landcover_ice_shelf' || id === 'landcover_glacier') {
+      try { map.setPaintProperty(id, 'fill-pattern', undefined); } catch { /* solid color instead of a hatch */ }
+      try { map.setLayoutProperty(id, 'visibility', 'none'); } catch { /* tpl-landcover replaces it */ }
+    }
+    else if (id === 'landuse_park' || id === 'landuse_residential') {
+      try { map.setLayoutProperty(id, 'visibility', 'none'); } catch { /* tpl-landuse replaces it */ }
+    }
     else if (id === 'building' || id.startsWith('aeroway') || id.startsWith('road_area')) hide(id);
     else if (id.startsWith('railway') || id.startsWith('road_pier')) hide(id);
     else if (id.startsWith('highway') && l.type === 'line') {
-      set(id, 'line-color', T.road);
-      set(id, 'line-opacity', 0.9);
-      if (id.includes('casing')) hide(id);
+      // One stroke. The style's casing and the subtle copy sit beside the fill.
+      if (id.includes('casing') || id.includes('subtle')) hide(id);
+      else {
+        const major = /motorway|trunk|primary|major/.test(id);
+        set(id, 'line-color', major ? '#8ea0b4' : T.road);
+        set(id, 'line-opacity', 0.95);
+        try { map.setLayoutProperty(id, 'line-join', 'round'); } catch { /* optional */ }
+        try { map.setLayoutProperty(id, 'line-cap', 'round'); } catch { /* optional */ }
+      }
     }
-    else if (id.startsWith('boundary')) { set(id, 'line-color', T.border); set(id, 'line-width', 0.8); set(id, 'line-opacity', 0.9); }
-    else if (id.startsWith('highway_name') || id === 'water_name' || id.startsWith('road_oneway')) hide(id);
-    else if (l.type === 'symbol' && id.startsWith('place')) {
-      set(id, 'text-color', T.label);
+    else if (id.startsWith('boundary') || id.includes('boundary')) tuneBoundary(map, id);
+    else if (l['source-layer'] === 'transportation_name' || id.startsWith('highway_name') || id.startsWith('road_name')) tuneStreetNames(map, id);
+    else if (id === 'water_name') {
+      try { map.setLayerZoomRange(id, 11, 24); } catch { /* optional */ }
+      set(id, 'text-color', '#8eb4c8');
       set(id, 'text-halo-color', '#000000');
-      set(id, 'text-halo-width', 1);
-      // keep only larger places so the network stays the hero
-      if (['place_other', 'place_suburb', 'place_village'].includes(id)) hide(id);
+      set(id, 'text-halo-width', 1.2);
     }
+    else if (id.startsWith('road_oneway')) hide(id);
+    else if (l.type === 'symbol' && /aeroway|airport|poi|housenumber/i.test(id)) {
+      try { map.setLayerZoomRange(id, 12, 24); } catch { /* optional */ }
+      try { map.setLayoutProperty(id, 'text-allow-overlap', false); } catch { /* optional */ }
+      try { map.setLayoutProperty(id, 'text-optional', true); } catch { /* optional */ }
+      try { map.setLayoutProperty(id, 'text-padding', 10); } catch { /* optional */ }
+    }
+    else if (l.type === 'symbol' && id.startsWith('place')) tunePlace(map, id, set);
+  }
+  ensureHighwayShields(map);
+  liftRoadNames(map);
+  keepLabelsInFrame(map);
+  try { ensureVectorGround(map, 0); } catch { /* ground fills are optional until the vector source exists */ }
+}
+
+/** Drop glyphs that would paint past the screen edge, and keep type a constant pixel size when pitched. */
+export function keepLabelsInFrame(map: any): void {
+  const layers = map.getStyle?.()?.layers ?? [];
+  for (const layer of layers) {
+    if (layer.type !== 'symbol') continue;
+    try { map.setLayoutProperty(layer.id, 'symbol-avoid-edges', true); } catch { /* not a text symbol */ }
+    try { map.setLayoutProperty(layer.id, 'text-pitch-alignment', 'viewport'); } catch { /* line placement differs */ }
+  }
+}
+
+const SHIELD_REFS = ['I 25', 'I-25', 'US 287', 'US-287', 'US 36', 'US-36', 'SH 119', 'CO 119', 'I 70', 'I-70'];
+
+/** A transportation_name ref is one of the regional shields this map calls out. */
+export function isRegionalShield(ref: string | null | undefined): boolean {
+  if (!ref) return false;
+  return ref.split(/[;,]/).some((part) => SHIELD_REFS.includes(part.trim()));
+}
+
+function tuneBoundary(map: any, id: string): void {
+  const set = (prop: string, val: any) => { try { map.setPaintProperty(id, prop, val); } catch { /* optional */ } };
+  const hide = () => { try { map.setLayoutProperty(id, 'visibility', 'none'); } catch { /* optional */ } };
+  if (/country|admin[-_]?0|(^|[_-])2$/.test(id)) {
+    try { map.setLayoutProperty(id, 'visibility', 'visible'); } catch { /* optional */ }
+    set('line-color', '#9eb0c8');
+    set('line-width', ['interpolate', ['linear'], ['zoom'], 1, 3.2, 4, 2.2, 7, 1.1]);
+    set('line-blur', ['interpolate', ['linear'], ['zoom'], 1, 7, 5, 3, 8, 0.4]);
+    set('line-opacity', ['interpolate', ['linear'], ['zoom'], 1, 0.9, 6, 0.45, 9, 0.12]);
+    return;
+  }
+  if (/state|admin[-_]?1|(^|[_-])3$/.test(id)) {
+    try { map.setLayoutProperty(id, 'visibility', 'visible'); } catch { /* optional */ }
+    set('line-color', '#243044');
+    set('line-width', 0.7);
+    set('line-blur', 0.3);
+    set('line-opacity', ['interpolate', ['linear'], ['zoom'], 4, 0.2, 7, 0.4, 10, 0.15]);
+    return;
+  }
+  hide();
+}
+
+/** Upright primary name. The ref after a semicolon is not drawn. */
+export function styleRoadNameLayer(map: any, id: string): void {
+  try { map.setLayoutProperty(id, 'visibility', 'visible'); } catch { /* optional */ }
+  try { map.setLayerZoomRange(id, 13, 24); } catch { /* optional */ }
+  try { map.setLayoutProperty(id, 'text-size', ['interpolate', ['linear'], ['zoom'], 13, 11, 15, 13, 19, 13]); } catch { /* optional */ }
+  if (!/shield/.test(id)) {
+    try { map.setLayoutProperty(id, 'text-field', primaryNameField()); } catch { /* optional */ }
+  }
+  try { map.setLayoutProperty(id, 'text-keep-upright', true); } catch { /* optional */ }
+  try { map.setLayoutProperty(id, 'text-rotation-alignment', 'map'); } catch { /* optional */ }
+  try { map.setLayoutProperty(id, 'text-pitch-alignment', 'viewport'); } catch { /* optional */ }
+  try { map.setLayoutProperty(id, 'text-max-angle', 30); } catch { /* optional */ }
+  try { map.setLayoutProperty(id, 'symbol-spacing', 420); } catch { /* optional */ }
+  try { map.setLayoutProperty(id, 'text-allow-overlap', false); } catch { /* optional */ }
+  try { map.setLayoutProperty(id, 'text-ignore-placement', false); } catch { /* optional */ }
+  try { map.setLayoutProperty(id, 'text-padding', 10); } catch { /* optional */ }
+  try { map.setLayoutProperty(id, 'text-optional', true); } catch { /* optional */ }
+  try { map.setPaintProperty(id, 'text-color', '#e7edf4'); } catch { /* optional */ }
+  try { map.setPaintProperty(id, 'text-halo-color', '#0b1016'); } catch { /* optional */ }
+  try { map.setPaintProperty(id, 'text-halo-width', 1.3); } catch { /* optional */ }
+}
+
+function tuneStreetNames(map: any, id: string): void {
+  styleRoadNameLayer(map, id);
+}
+
+/** Road names paint above transmission strokes, including the deck overlay. */
+export function liftRoadNames(map: any): void {
+  const layers = map.getStyle?.()?.layers ?? [];
+  for (const layer of layers) {
+    if (layer.type !== 'symbol') continue;
+    const sourceLayer = (layer as { 'source-layer'?: string })['source-layer'];
+    const id = layer.id as string;
+    if (sourceLayer !== 'transportation_name' && !id.startsWith('highway_name') && !id.startsWith('road_name') && id !== 'tpl-highway-shield') continue;
+    try { map.moveLayer(id); } catch { /* style settling */ }
+  }
+  // moveLayer fires a map error even when the caller catches the throw. The
+  // notes layer is created later, so only move it once it is in the style.
+  if (map.getLayer?.('tpl-place-notes')) {
+    try { map.moveLayer('tpl-place-notes'); } catch { /* notes sit above road names and yield to them */ }
+  }
+}
+
+function tunePlace(map: any, id: string, set: (id: string, prop: string, val: any) => void): void {
+  try { map.setLayoutProperty(id, 'visibility', 'visible'); } catch { /* optional */ }
+  const minor = /suburb|village|other|hamlet|neighbour|neighborhood|locality|island/.test(id);
+  try { map.setLayerZoomRange(id, minor ? 11.5 : 4, 24); } catch { /* optional */ }
+  set(id, 'text-color', '#c5d0dc');
+  set(id, 'text-halo-color', '#000000');
+  set(id, 'text-halo-width', 1.4);
+  try {
+    map.setLayoutProperty(id, 'text-size', ['interpolate', ['linear'], ['zoom'], 4, 12, 7, 14, 11, 16, 14, 15]);
+    map.setLayoutProperty(id, 'text-allow-overlap', false);
+    map.setLayoutProperty(id, 'text-ignore-placement', false);
+    map.setLayoutProperty(id, 'text-padding', minor ? 14 : 10);
+    map.setLayoutProperty(id, 'text-optional', true);
+  } catch { /* symbol layout differs */ }
+}
+
+function ensureHighwayShields(map: any): void {
+  if (!map.getSource?.('openmaptiles') || map.getLayer?.('tpl-highway-shield')) return;
+  try {
+    map.addLayer({
+      id: 'tpl-highway-shield',
+      type: 'symbol',
+      source: 'openmaptiles',
+      'source-layer': 'transportation_name',
+      minzoom: 6,
+      maxzoom: 13,
+      filter: ['any', ...SHIELD_REFS.map((ref) => ['in', ref, ['coalesce', ['get', 'ref'], '']])],
+      layout: {
+        'symbol-placement': 'line',
+        'symbol-spacing': 220,
+        'text-field': ['get', 'ref'],
+        'text-font': ['Noto Sans Regular'],
+        'text-size': 12,
+        'text-allow-overlap': false,
+        'text-ignore-placement': false,
+        'text-padding': 6,
+        'text-optional': true,
+      },
+      paint: {
+        'text-color': '#101418',
+        'text-halo-color': '#d5dde8',
+        'text-halo-width': 5,
+      },
+    });
+  } catch (err) {
+    console.warn('[map] highway shields skipped', err);
   }
 }

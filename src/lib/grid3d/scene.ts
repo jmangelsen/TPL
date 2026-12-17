@@ -6,9 +6,9 @@
 import type { Feature, FeatureCollection, Point } from 'geojson';
 import { plantHex, plantRgba, towerSteelRgba, voltageRgba, voltageShownAtZoom } from './styleAdapter';
 import { plantRecord, solarRecord, towerRecord, turbineRecord, wireRecord } from './cards';
-import { haversineM, polylineLengthM, type LngLat } from './geo';
+import { bearingDeg, haversineM, polylineLengthM, type LngLat } from './geo';
 import { spreadSharedEnds } from './smoothLine';
-import { seatOnTerrain } from '../seating';
+import { seatOnTerrain, towerFootElevation } from '../seating';
 import { seatConductor } from './conductors';
 import { placeStructurePad, placeTurbinePad } from './placePad';
 import { BLADE_NATIVE_RADIUS, MODEL_FOOTPRINT, MODEL_NATIVE_HEIGHT, modelForStructure, type ModelKind } from './gltf';
@@ -16,6 +16,7 @@ import type { PlantDraft, SpanDraft, TowerDraft } from './assemble';
 import type { GridRecord } from './records';
 import type { SolarArray, WindTurbine } from './usgs';
 import { panelsInRing, type SolarPanel } from './solarPanels';
+import { solarLabelPoint, solarLabelText } from './solarLabel';
 import { structuresForPlant, type StructureRole } from './structures';
 import { prepareTransmission } from './towerMerge';
 
@@ -27,6 +28,8 @@ export type SeatedTower = {
   position: [number, number, number];
   model: ModelKind;
   scale: number;
+  /** Deck yaw. 0 keeps model +X east, so the crossarm is perpendicular to a north-south line. */
+  heading: number;
   color: [number, number, number, number];
   record: GridRecord;
 };
@@ -79,6 +82,9 @@ export type DrapePolygon = {
   gid: string;
   rings: LngLat[][];
   color: string;
+  /** Solar arrays carry a name drawn above the panels. */
+  name?: string;
+  label?: [number, number] | null;
 };
 
 export type SeatedScene = {
@@ -98,6 +104,30 @@ export type SeatedScene = {
 };
 
 type EiaPoint = { lng: number; lat: number; name: string; capacityMW: number; plantType: string };
+
+/** Yaw so the model's +X crossarm is perpendicular to the nearest span. */
+function towerHeading(lng: number, lat: number, spans: { path: LngLat[] }[]): number {
+  let best = 0;
+  let bestD = 220;
+  for (const span of spans) {
+    const path = span.path;
+    if (path.length < 2) continue;
+    const ends: [LngLat, LngLat, boolean][] = [
+      [path[0], path[1], true],
+      [path[path.length - 1], path[path.length - 2], false],
+    ];
+    for (const [tip, next, atStart] of ends) {
+      const d = haversineM([lng, lat], tip);
+      if (d >= bestD) continue;
+      bestD = d;
+      const from: LngLat = d < 30 ? [lng, lat] : tip;
+      const to: LngLat = d < 30 ? next : (atStart ? path[path.length - 1] : path[0]);
+      if (from[0] === to[0] && from[1] === to[1]) continue;
+      best = -bearingDeg(from, to);
+    }
+  }
+  return best;
+}
 
 export function seatScene(opts: {
   towers: TowerDraft[];
@@ -137,7 +167,8 @@ export function seatScene(opts: {
     for (const tower of prepared.towers) {
       if (opts.zoom != null && !voltageShownAtZoom(tower.voltageKv, opts.zoom)) continue;
       attempted += 1;
-      const z = opts.terrain(tower.lng, tower.lat);
+      const half = Math.max(5, (4.2 * tower.heightM) / MODEL_NATIVE_HEIGHT.lattice);
+      const z = towerFootElevation(tower.lng, tower.lat, opts.terrain, half);
       if (z == null) {
         missed += 1;
         continue;
@@ -149,6 +180,7 @@ export function seatScene(opts: {
         position: [tower.lng, tower.lat, z],
         model: tower.kind,
         scale: tower.heightM / native,
+        heading: towerHeading(tower.lng, tower.lat, seatedSpans),
         color: tower.power === 'pole' ? [140, 112, 78, 255] : towerSteelRgba(tower.voltageKv),
         record,
       });
@@ -170,7 +202,7 @@ export function seatScene(opts: {
       const lat = span.path[0]?.[1] ?? 39;
       const mpp = (156543.03392 * Math.cos((lat * Math.PI) / 180)) / 2 ** (opts.zoom ?? 16);
       // Three phases only when the spacing is wide enough to read as separate lines.
-      if (span.spacingM / mpp >= 7) {
+      if (span.spacingM / mpp >= 1.5) {
         for (const path of built.phases) wires.push({ path, color, glow, width: 2.6, voltageKv: span.voltageKv, record });
         if (built.shield) wires.push({ path: built.shield, color, glow, width: 2.2, voltageKv: span.voltageKv, record });
       } else {
@@ -211,7 +243,14 @@ export function seatScene(opts: {
     for (const array of opts.solar) {
       const record = solarRecord(array);
       records.push(record);
-      solar.push({ gid: record.id, rings: array.rings, color: '#1a2430' });
+      const labelText = solarLabelText(array.name, array.acMw);
+      solar.push({
+        gid: record.id,
+        rings: array.rings,
+        color: '#1a2430',
+        name: labelText,
+        label: labelText ? solarLabelPoint(array.rings) : null,
+      });
       const outer = array.rings.find((ring) => ring.length >= 4);
       if (outer) panels.push(...panelsInRing(outer, opts.terrain));
     }
@@ -241,6 +280,7 @@ export function seatScene(opts: {
         depthM: plant.depthM,
       }, plant.structures || []);
       for (const structure of structures) {
+        if (structure.role === 'coal') continue;
         const seated = placeStructurePad(structure, opts.terrain, structureColor(structure.role, null));
         if (!seated) continue;
         const model = modelForStructure({

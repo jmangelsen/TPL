@@ -70,8 +70,18 @@ test('an OSM height tag is kept and a design tag overrides the voltage kind', ()
   assert.equal(tagged?.kind, 'monopole');
   assert.equal(tagged?.heightEstimated, false);
   assert.equal(tagged?.heightM, 47);
-  assert.equal(pole?.kind, 'monopole');
-  assert.equal(pole?.heightEstimated, true);
+  assert.equal(pole, undefined);
+  assert.equal(grid.spans.length, 0);
+});
+
+test('a wood pole is kept only when the OSM span is longer than 1.5 km', () => {
+  const grid = assembleOsm(extract(
+    [node(1, -105, 40, 'pole'), node(2, -105.02, 40, 'pole')],
+    [way(9, [1, 2], { power: 'line', voltage: '69000' })],
+  ), null);
+  assert.equal(grid.towers.length, 2);
+  assert.equal(grid.spans.length, 1);
+  assert.ok(grid.spans[0].lengthM > 1500);
 });
 
 test('a plant polygon becomes a cooling-tower model only when the source says so', () => {

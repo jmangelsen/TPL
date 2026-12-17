@@ -7,6 +7,9 @@ import {
   maxDrawnGrade,
   maxGradeForClass,
   ribbonQuads,
+  bridgeDeck,
+  coveredRoadRuns,
+  overlapEnds,
   smoothRoadProfile,
 } from './roadGrade.ts';
 import { setRoadEdgeSeats, snapRoadEdge } from './roadSeat.ts';
@@ -31,6 +34,20 @@ function eastLine(lng: number, lat: number, count: number, stepM: number): [numb
   assert(maxGradeForClass('motorway') === HIGHWAY_MAX_GRADE, 'highways are the tighter grade');
   assert(maxGradeForClass('primary') === HIGHWAY_MAX_GRADE, 'primary arterials share the highway grade');
   assert(maxGradeForClass('residential') === STREET_MAX_GRADE, 'a residential street can be a bit steeper');
+  const deck = bridgeDeck([
+    { lng: 0, lat: 0, z: 100 },
+    { lng: 0.001, lat: 0, z: 40 },
+    { lng: 0.002, lat: 0, z: 110 },
+  ]);
+  near(deck[0].z, 100.5, 1e-6, 'the low abutment is the start of the chord, not the higher end');
+  near(deck[1].z, 105.5, 1e-6, 'the sagging middle is lifted onto the chord');
+  near(deck[2].z, 110.5, 1e-6, 'the far abutment keeps its grade plus clearance');
+  assert(deck[1].z < 110.5, 'the deck does not float at the higher abutment');
+  const seam = overlapEnds([[-105.1, 40.15], [-105.09, 40.15]], 1.6);
+  const grown = groundMeters(seam[0][0], seam[0][1], seam[1][0], seam[1][1]);
+  const original = groundMeters(-105.1, 40.15, -105.09, 40.15);
+  near(grown, original + 3.2, 0.4, 'each end overlaps the next tile by the seam length');
+  assert(Math.abs(seam[0][1] - 40.15) < 1e-6 && seam[0][0] < -105.1, 'the overlap stays on the end tangent');
 
   const lat = 39.75;
   const line = eastLine(-105.21, lat, 21, 15);
@@ -192,7 +209,7 @@ function eastLine(lng: number, lat: number, count: number, stepM: number): [numb
       assert(best < half * 1.75, `a corner quad stays near the centerline, got ${best.toFixed(1)} m`);
     }
     const z0 = quad[0][2];
-    assert(Math.abs(z0 - (1600 * 5 + 0.55)) < 0.01, 'quad height is true elevation times relief');
+    assert(Math.abs(z0 - (1600 * 5 + 0.3)) < 0.01, 'quad height is true elevation times relief');
   }
   const flat = ribbonQuads(line, half, 1);
   const wide = ribbonQuads(line, half, 5);
@@ -202,6 +219,15 @@ function eastLine(lng: number, lat: number, count: number, stepM: number): [numb
   };
   near(span(flat), half * 2, 0.4, 'a quad is the meter width');
   near(span(wide), span(flat), 0.05, 'relief does not change the meter width');
+}
+
+{
+  const line = eastLine(-105.05, 40.55, 12, 20);
+  const hole = (lng: number): number | null => (lng > line[4][0] && lng < line[7][0] ? null : 1520);
+  const runs = coveredRoadRuns(line, hole, 20);
+  assert(runs.length === 2, 'a DEM hole splits the road instead of dropping it');
+  const across = runs.some((run) => run[0].lng < line[4][0] && run[run.length - 1].lng > line[7][0]);
+  assert(!across, 'the hole is not bridged');
 }
 
 console.log('road grade tests passed');

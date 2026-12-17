@@ -13,6 +13,14 @@ export function haversineM(a: LngLat, b: LngLat): number {
   return Math.hypot(dx, dy);
 }
 
+/** Clockwise degrees from north. East is 90. Deck yaw 0 points model +X east, so a crossarm along +X uses `-bearingDeg`. */
+export function bearingDeg(a: LngLat, b: LngLat): number {
+  const lat = ((a[1] + b[1]) / 2) * Math.PI / 180;
+  const east = (b[0] - a[0]) * (111320 * Math.cos(lat));
+  const north = (b[1] - a[1]) * METERS_PER_DEG_LAT;
+  return (Math.atan2(east, north) * 180) / Math.PI;
+}
+
 export function offsetMeters(lng: number, lat: number, eastM: number, northM: number): LngLat {
   return [lng + eastM / metersPerDegLng(lat), lat + northM / METERS_PER_DEG_LAT];
 }

@@ -3,6 +3,7 @@ import type { IControl, Map } from 'maplibre-gl';
 import type { FeatureCollection, Point } from 'geojson';
 import { MapboxOverlay } from '@deck.gl/mapbox';
 import { isCameraMoving } from '../../../lib/map/cameraMotion';
+import { attachPerfFrames } from '../../../lib/map/perf';
 import { offsetMeters } from '../../../lib/terrain/analysis';
 import { getLighting, sceneEffects, subscribeLighting } from '../../../lib/terrain/lighting';
 import { applyCamera3d, syncContextLines, syncVoltageLift } from '../../../lib/terrain/mode3d';
@@ -22,6 +23,7 @@ import { getDc3dDeckLayers, subscribeDc3dDeckLayers } from '../dc3d/bridge';
 import { getCityDeckLayers, subscribeCityDeckLayers } from '../../../lib/terrain/cityBridge';
 import { getPlaceDeckLayers, subscribePlaceDeckLayers } from '../../../lib/places/localExtract';
 import { getNightDeckLayers, subscribeNightDeckLayers } from '../../../lib/terrain/nightBridge';
+import { getXrayDeckLayers, subscribeXrayDeckLayers } from '../../../lib/map/xrayBridge';
 
 type MapRef = RefObject<Map | null>;
 
@@ -148,7 +150,7 @@ export function usePlantColumns(
           interleaved: true,
           layers: [],
           beforeId,
-          useDevicePixels: Math.min(2, window.devicePixelRatio || 1),
+          useDevicePixels: 1,
         } as ConstructorParameters<typeof MapboxOverlay>[0]);
         map.addControl(overlay as unknown as IControl);
         deckRef.current = overlay;
@@ -166,6 +168,7 @@ export function usePlantColumns(
 
     const overlay = ensure();
     if (!overlay) return;
+    attachPerfFrames();
     let lightKey = '';
     let lights = sceneEffects(map);
     const paint = (layers: unknown[]) => {
@@ -179,7 +182,7 @@ export function usePlantColumns(
       overlay.setProps({
         layers: layers as never,
         effects: lights,
-        useDevicePixels: Math.min(2, window.devicePixelRatio || 1),
+        useDevicePixels: isCameraMoving() ? 1 : Math.min(1.25, window.devicePixelRatio || 1),
       });
     };
     let data: ColumnDatum[] = [];
@@ -222,7 +225,7 @@ export function usePlantColumns(
           seatVersion += 1;
           // Terrain tiles are still loading. Keep the previous columns rather than planting them at sea level.
           if (missed >= data.length * 0.45) {
-            if (seatVersion === 1) paint([...getCityDeckLayers(), ...getNightDeckLayers(), ...getPlaceDeckLayers(), ...getGrid3dDeckLayers(), ...getDc3dDeckLayers()]);
+            if (seatVersion === 1) paint([...getCityDeckLayers(), ...getNightDeckLayers(), ...getPlaceDeckLayers(), ...getGrid3dDeckLayers(), ...getDc3dDeckLayers(), ...getXrayDeckLayers()]);
             return;
           }
           seatKey = key;
@@ -233,7 +236,7 @@ export function usePlantColumns(
       const columns = columnsRef.current && data.length
         ? [plantColumnLayer(data, columnElevationScale(zoom, lat), seatVersion)]
         : [];
-      paint([...getCityDeckLayers(), ...getNightDeckLayers(), ...columns, ...getPlaceDeckLayers(), ...getGrid3dDeckLayers(), ...getDc3dDeckLayers()]);
+      paint([...getCityDeckLayers(), ...getNightDeckLayers(), ...columns, ...getPlaceDeckLayers(), ...getGrid3dDeckLayers(), ...getDc3dDeckLayers(), ...getXrayDeckLayers()]);
     };
 
     const onMove = () => {
@@ -259,6 +262,7 @@ export function usePlantColumns(
     const unsubNight = subscribeNightDeckLayers(() => push(false));
     const unsubCity = subscribeCityDeckLayers(() => push(false));
     const unsubPlace = subscribePlaceDeckLayers(() => push(false));
+    const unsubXray = subscribeXrayDeckLayers(() => push(false));
     const unsubLight = subscribeLighting(() => {
       lightKey = '';
       push(false);
@@ -284,6 +288,7 @@ export function usePlantColumns(
       unsubNight();
       unsubCity();
       unsubPlace();
+      unsubXray();
       unsubLight();
       if (raf) window.cancelAnimationFrame(raf);
       map.off('move', onMove);

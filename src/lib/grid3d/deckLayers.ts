@@ -10,10 +10,10 @@ import { STANDARD_MATERIAL } from '../seating';
 
 /** Phong response for plant meshes. Ambient is above the campus default so a low sun still shows the wall color. */
 const PLANT_MATERIAL = {
-  ambient: 2.35,
-  diffuse: 0.58,
-  shininess: 10,
-  specularColor: [90, 96, 104] as [number, number, number],
+  ambient: 0.46,
+  diffuse: 0.72,
+  shininess: 22,
+  specularColor: [180, 186, 194] as [number, number, number],
 };
 import { panelMesh } from './solarPanels';
 import type { GridRecord } from './records';
@@ -81,9 +81,10 @@ export function conductorPixels(widthM: number, lat: number, zoom: number): numb
 const towerPosition = (row: SeatedTower) => row.position;
 const towerScale = (row: SeatedTower) => [row.scale, row.scale, row.scale] as [number, number, number];
 const towerColor = (row: SeatedTower) => row.color;
-const TOWER_FLAT: [number, number, number] = [0, 0, 0];
+const towerOrientation = (row: SeatedTower): [number, number, number] => [0, row.heading, 0];
 const wirePath = (row: SeatedWire) => row.path;
-const wireWidth = (row: SeatedWire) => Math.min(4, Math.max(2, row.width));
+/** Meters. A pixel floor made the joint arch at the horizon. */
+const wireWidth = (row: SeatedWire) => Math.min(2.2, Math.max(1.35, row.width * 0.7));
 const wireColor = (row: SeatedWire) => voltageRgba(row.voltageKv, 255);
 
 export function staticGridLayers(scene: SeatedScene, zoom = 16): Layer[] {
@@ -122,7 +123,7 @@ export function staticGridLayers(scene: SeatedScene, zoom = 16): Layer[] {
       getPosition: towerPosition,
       getScale: towerScale,
       getColor: towerColor,
-      getOrientation: TOWER_FLAT,
+      getOrientation: towerOrientation,
       opacity: fade,
     }));
   }
@@ -136,10 +137,9 @@ export function staticGridLayers(scene: SeatedScene, zoom = 16): Layer[] {
       billboard: true,
       jointRounded: true,
       capRounded: true,
-      widthUnits: 'pixels',
-      widthMinPixels: 2,
-      widthMaxPixels: 4,
-      opacity: fade * (night ? 0.84 : 0.59),
+      widthUnits: 'meters',
+      widthMaxPixels: 3,
+      opacity: fade * (night ? 0.92 : 0.88),
       getPath: wirePath,
       getColor: wireColor,
       getWidth: wireWidth,
@@ -153,10 +153,15 @@ export function staticGridLayers(scene: SeatedScene, zoom = 16): Layer[] {
       data: scene.panels,
       mesh: PANEL_MESH,
       pickable: false,
-      material: STANDARD_MATERIAL,
+      material: {
+        ambient: 0.62,
+        diffuse: 0.55,
+        shininess: 46,
+        specularColor: [160, 178, 196],
+      },
       getPosition: (row) => row.position,
       getScale: (row) => [row.lengthM, 1, 1],
-      getColor: [24, 34, 46, 255],
+      getColor: [52, 68, 84, 255],
       getOrientation: [0, 0, 0],
     }));
   }
