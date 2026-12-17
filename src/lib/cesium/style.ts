@@ -200,16 +200,47 @@ export function hexRgb(hex: string): [number, number, number] {
 }
 
 /**
- * Black Marble stays on through the regional view, then yields to draped
- * road glow. It never snaps off at zoom 10 the way the old flat drape did.
+ * Black Marble stays fully on through the regional view (zoom ≤ 9.5, camera
+ * above about 35 km) and eases off between zoom 10 and 12.5 (about 25 km down
+ * to 4 km). At city zoom the vector road glow lights the streets, and a bright
+ * VIIRS tile would paint yards olive.
  */
 export function marbleContinuity(zoom: number, night: number, on: boolean): number {
   if (!on || night <= 0.04) return 0;
   let presence = 1;
-  if (zoom > 11 && zoom < 14) presence = 1 - ((zoom - 11) / 3) * 0.78;
-  else if (zoom >= 16) presence = 0.1;
-  else if (zoom >= 14) presence = 0.2;
+  if (zoom >= 12.5) presence = 0;
+  else if (zoom > 10) presence = 1 - smoothstep(10, 12.5, zoom);
   return Math.max(0, Math.min(1, presence * Math.min(1, night)));
+}
+
+/**
+ * HDR writes this dome into a linear buffer and the tonemap applies
+ * pow(c, 1/2.2) on the way out. czm_gammaCorrect is pow(c, 2.2) under HDR,
+ * which puts #08101d and #16243a back on screen. Skipping it lifts the sky
+ * to steel blue.
+ */
+export const NIGHT_SKY_FABRIC = `
+czm_material czm_getMaterial(czm_materialInput materialInput) {
+  czm_material material = czm_getDefaultMaterial(materialInput);
+  vec3 toEye = (czm_inverseView * vec4(materialInput.positionToEyeEC, 0.0)).xyz;
+  vec3 viewDir = normalize(-toEye);
+  vec3 up = normalize(czm_viewerPositionWC);
+  float elev = clamp(dot(viewDir, up), 0.0, 1.0);
+  float t = smoothstep(0.0, 0.7, elev);
+  vec3 sky = mix(horizonColor.rgb, zenithColor.rgb, t);
+  sky = czm_gammaCorrect(sky);
+  material.diffuse = sky;
+  material.emission = vec3(0.0);
+  material.alpha = 1.0;
+  return material;
+}
+`;
+
+/** Screen byte after the HDR tonemap. linearized matches czm_gammaCorrect. */
+export function hdrDisplayedByte(byte: number, linearized: boolean): number {
+  const s = Math.min(1, Math.max(0, byte / 255));
+  const linear = linearized ? s ** 2.2 : s;
+  return Math.round((linear ** (1 / 2.2)) * 255);
 }
 
 export function imageryTone(night: number, realistic: boolean): {

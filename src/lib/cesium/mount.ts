@@ -30,9 +30,13 @@ import {
 } from './camera';
 import {
   ROAD_DRAPE_M,
+  ROAD_FAR_M,
+  ROAD_GLOW_FADE_M,
+  ROAD_NEAR_M,
   clipRoadLine,
   planRoads,
   roadDistance,
+  roadGlowAlpha,
   roadPixelScale,
 } from './glow';
 import {
@@ -70,6 +74,7 @@ import {
   imageryTone,
   lineColor,
   marbleContinuity,
+  NIGHT_SKY_FABRIC,
   paintViirsAmber,
   sealViirsEdges,
   plantColumnM,
@@ -645,28 +650,33 @@ export function mountCesium(
     const camLng = Cesium.Math.toDegrees(carto.longitude);
     const camLat = Cesium.Math.toDegrees(carto.latitude);
     for (const run of planned.runs) {
-      const pieces = clipRoadLine(run.line, camLng, camLat);
+      const pieces = [
+        ...clipRoadLine(run.line, camLng, camLat, ROAD_NEAR_M, ROAD_GLOW_FADE_M),
+        ...clipRoadLine(run.line, camLng, camLat, ROAD_GLOW_FADE_M, ROAD_FAR_M),
+      ];
       for (const piece of pieces) {
         const flat = flatDegrees(piece);
         const dist = roadDistance(piece, camLng, camLat);
         const scale = roadPixelScale(dist);
+        const fade = nightRoads ? roadGlowAlpha(dist) : 1;
+        if (fade < 0.04) continue;
         if (!nightRoads) {
           const width = Math.max(2.2, (run.corePx + 1.2) * scale);
           const key = `${run.asphalt}:${width.toFixed(2)}`;
           asphalt.set(key, [...(asphalt.get(key) ?? []), flat]);
           continue;
         }
-        if (run.haloAlpha > 0.02) {
-          const width = Math.max(1.4, run.haloPx * scale);
-          const key = `${width.toFixed(2)}:${run.haloAlpha.toFixed(3)}`;
-          const bag = halo.get(key) ?? { width, color: unitColor(AMBER_HALO, run.haloAlpha), lines: [] };
+        if (run.haloAlpha * fade > 0.02) {
+          const width = Math.max(1.15, run.haloPx * scale);
+          const key = `${width.toFixed(2)}:${(run.haloAlpha * fade).toFixed(3)}`;
+          const bag = halo.get(key) ?? { width, color: unitColor(AMBER_HALO, run.haloAlpha * fade), lines: [] };
           bag.lines.push(flat);
           halo.set(key, bag);
         }
-        if (run.coreAlpha > 0.02) {
+        if (run.coreAlpha * fade > 0.02) {
           const width = Math.max(1.15, run.corePx * scale);
-          const key = `${width.toFixed(2)}:${run.coreAlpha.toFixed(3)}`;
-          const bag = core.get(key) ?? { width, color: unitColor(AMBER_CORE, Math.min(0.95, run.coreAlpha)), lines: [] };
+          const key = `${width.toFixed(2)}:${(run.coreAlpha * fade).toFixed(3)}`;
+          const bag = core.get(key) ?? { width, color: unitColor(AMBER_CORE, Math.min(0.95, run.coreAlpha * fade)), lines: [] };
           bag.lines.push(flat);
           core.set(key, bag);
         }
@@ -682,13 +692,14 @@ export function mountCesium(
     if (nightRoads) {
       for (const joint of planned.joints) {
         const jointDist = haversineM([camLng, camLat], [joint.lng, joint.lat]);
-        if (jointDist < 160 || jointDist > 22000) continue;
+        const jointFade = roadGlowAlpha(jointDist);
+        if (jointDist < ROAD_NEAR_M || jointDist > ROAD_FAR_M || jointFade < 0.05) continue;
         city.entities.add({
           position: Cesium.Cartesian3.fromDegrees(joint.lng, joint.lat),
           ellipse: {
             semiMajorAxis: joint.radiusM,
             semiMinorAxis: joint.radiusM,
-            material: unitColor(AMBER_CORE, joint.alpha * Math.min(1, lights)),
+            material: unitColor(AMBER_CORE, joint.alpha * jointFade * Math.min(1, lights)),
             height: 0,
             classificationType: Cesium.ClassificationType.TERRAIN,
             heightReference: Cesium.HeightReference.CLAMP_TO_GROUND,
@@ -1460,21 +1471,7 @@ function buildNightSky(): Cesium.Primitive {
             zenithColor: Cesium.Color.fromCssColorString(NIGHT_SKY),
             horizonColor: Cesium.Color.fromCssColorString(NIGHT_HORIZON),
           },
-          source: `
-            czm_material czm_getMaterial(czm_materialInput materialInput) {
-              czm_material material = czm_getDefaultMaterial(materialInput);
-              vec3 toEye = (czm_inverseView * vec4(materialInput.positionToEyeEC, 0.0)).xyz;
-              vec3 viewDir = normalize(-toEye);
-              vec3 up = normalize(czm_viewerPositionWC);
-              float elev = clamp(dot(viewDir, up), 0.0, 1.0);
-              float t = smoothstep(0.0, 0.7, elev);
-              vec3 sky = mix(horizonColor.rgb, zenithColor.rgb, t);
-              material.diffuse = sky;
-              material.emission = vec3(0.0);
-              material.alpha = 1.0;
-              return material;
-            }
-          `,
+          source: NIGHT_SKY_FABRIC,
         },
       }),
       renderState: {

@@ -6,7 +6,7 @@ import * as Cesium from 'cesium';
 import PrimitivePipeline from '@cesium/engine/Source/Scene/PrimitivePipeline.js';
 import ApproximateTerrainHeights from '@cesium/engine/Source/Core/ApproximateTerrainHeights.js';
 import { cesiumDegreesToMapPitch, cesiumPitchRadians, horizonSkyFraction, mapPitchToCesiumDegrees, poseToView, viewToPose } from './camera';
-import { glowBucket, planRoads, USES_BILLBOARD_LAMPS, jointsFor, clipRoadLine, ROAD_DRAPE_M, roadPixelScale, type GlowRun } from './glow';
+import { glowBucket, planRoads, USES_BILLBOARD_LAMPS, jointsFor, clipRoadLine, ROAD_DRAPE_M, ROAD_GLOW_FADE_M, roadGlowAlpha, roadPixelScale, type GlowRun } from './glow';
 import {
   AMBER_CORE,
   BLOOM,
@@ -34,6 +34,9 @@ import {
   clearUnlitMarble,
   farLineOpacity,
   flipImageRows,
+  hdrDisplayedByte,
+  hexRgb,
+  NIGHT_SKY_FABRIC,
   sealViirsEdges,
   fogDensity,
   globeLighting,
@@ -217,11 +220,25 @@ test('night water, marble continuity, and voltage stay distinct', () => {
   assert.equal(waterHex(0.4), '#1e4254');
   assert.notEqual(waterHex(0).toLowerCase(), '#0c2230');
   assert.notEqual(waterHex(1).toLowerCase(), AMBER_CORE);
+  assert.equal(marbleContinuity(8.5, 1, true), 1);
+  assert.equal(marbleContinuity(9.5, 1, true), 1);
   assert.equal(marbleContinuity(10, 1, true), 1);
-  assert.ok(marbleContinuity(12.5, 1, true) > 0.2 && marbleContinuity(12.5, 1, true) < 1);
-  assert.equal(marbleContinuity(14, 1, true), 0.2);
-  assert.equal(marbleContinuity(16, 1, true), 0.1);
+  const midTown = marbleContinuity(11.25, 1, true);
+  assert.ok(midTown > 0.35 && midTown < 0.65);
+  assert.ok(marbleContinuity(12, 1, true) < 0.15);
+  assert.equal(marbleContinuity(12.5, 1, true), 0);
+  assert.equal(marbleContinuity(13.4, 1, true), 0);
+  assert.equal(marbleContinuity(16, 1, true), 0);
   assert.equal(marbleContinuity(10, 1, false), 0);
+  assert.ok(NIGHT_SKY_FABRIC.includes('czm_gammaCorrect'));
+  const zenith = hexRgb(NIGHT_SKY);
+  const horizon = hexRgb(NIGHT_HORIZON);
+  for (const byte of [...zenith, ...horizon]) {
+    assert.ok(hdrDisplayedByte(byte, false) > byte + 30);
+    assert.ok(Math.abs(hdrDisplayedByte(byte, true) - byte) <= 1);
+  }
+  const lifted = zenith.map((byte) => hdrDisplayedByte(byte, false));
+  assert.ok(lifted[2] > 80);
   assert.equal(cleanVoltage(-999999), null);
   assert.ok(farLineOpacity(3, 9, 1) >= 0.14);
   assert.ok(transmissionWidthM(345) > transmissionWidthM(69));
@@ -405,7 +422,13 @@ test('building, road, and sky geometry survive combineGeometry', () => {
 
 test('road drapes stay off the near plane and short of the horizon', () => {
   assert.ok(ROAD_DRAPE_M < 200);
+  assert.equal(ROAD_GLOW_FADE_M, 280);
   assert.ok(roadPixelScale(12000) < roadPixelScale(1000));
+  assert.ok(roadPixelScale(160) < 0.5);
+  assert.ok(roadPixelScale(160) < roadPixelScale(ROAD_GLOW_FADE_M));
+  assert.ok(roadGlowAlpha(160) < 0.4);
+  assert.equal(roadGlowAlpha(ROAD_GLOW_FADE_M), 1);
+  assert.equal(roadGlowAlpha(2000), 1);
   const line: [number, number][] = [[-105.1, 40.16], [-105.1, 40.5]];
   const parts = clipRoadLine(line, -105.1, 40.16);
   assert.ok(parts.length >= 1);

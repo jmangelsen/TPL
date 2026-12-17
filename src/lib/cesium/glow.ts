@@ -142,12 +142,22 @@ export function jointsFor(runs: GlowRun[]): GlowJoint[] {
   return joints.slice(0, 240);
 }
 
+/** Inside this distance a road under the camera thins out instead of filling the bottom edge. */
+export const ROAD_GLOW_FADE_M = 280;
+
+/** Alpha of night road glow. 1 past {@link ROAD_GLOW_FADE_M}, easing to nothing at the camera. */
+export function roadGlowAlpha(distM: number): number {
+  if (distM >= ROAD_GLOW_FADE_M) return 1;
+  const t = Math.max(0, distM / ROAD_GLOW_FADE_M);
+  return t * t;
+}
+
 /** Distant halos stay thin. A constant 18 px halo reads as a band across the view. */
 export function roadPixelScale(distM: number): number {
-  if (distM < 400) return 0.7;
-  if (distM < 2800) return 1;
-  if (distM < 8000) return 0.55;
-  return 0.32;
+  const far = distM < 2800 ? 1 : distM < 8000 ? 0.55 : 0.32;
+  if (distM >= ROAD_GLOW_FADE_M) return far;
+  const t = Math.max(0, distM / ROAD_GLOW_FADE_M);
+  return (0.15 + 0.85 * t * t) * far;
 }
 
 /**
