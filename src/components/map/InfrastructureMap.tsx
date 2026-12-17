@@ -1364,6 +1364,7 @@ const txColorExpr = (): ExpressionSpecification => [
       <ClashMarkers mapRef={mapRef} ready={mapLoaded} />
       <MapContextMenu
         mapRef={mapRef}
+        mapReady={mapLoaded}
         layerVis={{
           plants: plantsVisible,
           transmission: transmissionVisible,

@@ -3,6 +3,8 @@ import { gradedTerrainTiles, installGradedDemProtocol } from './gradeDem';
 
 /** AWS Open Data copy of the Mapzen / Tilezen terrarium tiles. No key. */
 export const TERRAIN_SOURCE_ID = 'tpl-terrarium';
+/** Hillshade and hypsometry. Separate from the mesh so the two do not share one DEM texture. */
+export const RELIEF_SOURCE_ID = 'tpl-terrarium-relief';
 
 export const TERRAIN_TILES =
   'https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png';
@@ -65,6 +67,30 @@ export function ensureTerrainSource(map: Map): boolean {
 
 /**
  * The 3D view calls map.setTerrain({ source: TERRAIN_SOURCE_ID }) on this
- * same keyless raster-dem. Hillshade and the mesh share one tileset.
- * No API key and no env var. See src/lib/terrain/mode3d.ts.
+ * keyless raster-dem. Hillshade and hypsometry use {@link RELIEF_SOURCE_ID}
+ * so they do not share the mesh texture. No API key and no env var.
  */
+export function ensureReliefSource(map: Map): boolean {
+  installGradedDemProtocol();
+  try {
+    if (map.getSource(RELIEF_SOURCE_ID)) return true;
+  } catch {
+    return false;
+  }
+  try {
+    map.addSource(RELIEF_SOURCE_ID, {
+      type: 'raster-dem',
+      tiles: [gradedTerrainTiles()],
+      encoding: 'terrarium',
+      tileSize: 256,
+      minzoom: 0,
+      maxzoom: TERRAIN_MAX_ZOOM,
+      attribution: TERRAIN_ATTRIBUTION,
+    });
+    return true;
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    if (!/not done loading/i.test(message)) console.warn('[terrain] relief source skipped', err);
+    return false;
+  }
+}

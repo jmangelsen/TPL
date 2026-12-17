@@ -328,6 +328,40 @@ export function lampPoolScale(zoom: number): number {
   return 1.2 + ((zoom - 11.5) / 3) * 0.65;
 }
 
+/**
+ * Screen-pixel ceiling for a lamp sprite. City overview stays a pinpoint.
+ * A close street may open a small pool. This is what stops a foreground
+ * facility light from drawing as a block-sized disc.
+ */
+export function lampRadiusCap(zoom: number): number {
+  if (zoom <= 11) return 4.5;
+  // Street zoom packs a lamp every few pixels. A pool that keeps growing
+  // there joins into a white band and hides the asphalt. Shrink back to a pinpoint.
+  if (zoom >= 14.2) return 4;
+  const overview = 4.5 + ((Math.min(zoom, 13.5) - 11) / 4.2) * 6.5;
+  if (zoom <= 13.5) return overview;
+  const t = (zoom - 13.5) / 0.7;
+  return overview + (4 - overview) * t;
+}
+
+export function capLampRadius(zoom: number, px: number): number {
+  const cap = lampRadiusCap(zoom);
+  return px > cap ? cap : px;
+}
+
+/**
+ * Near the camera the pool is the zoom cap. A few kilometers out it shrinks
+ * to a pinpoint. On a pitched view the horizon compresses a whole road into
+ * a few pixels, and a full-size sprite there merges into a tan sheet.
+ */
+export function lampSpriteRadius(zoom: number, meters: number, px: number): number {
+  const cap = capLampRadius(zoom, px);
+  if (!(meters > 1800)) return cap;
+  const t = Math.min(1, (meters - 1800) / 6500);
+  const far = Math.min(2.2, cap);
+  return cap + (far - cap) * t;
+}
+
 /** Tiny warm core plus a wide soft pool. Town light stays below the line color. */
 export function styleLamp(
   lng: number,
@@ -339,7 +373,7 @@ export function styleLamp(
   const roleGain = role === 'residential' ? 0.62 : role === 'downtown' || role === 'industrial' ? 0.9 : 0.75;
   const g = Math.max(0.2, Math.min(1, gain * jitter * roleGain));
   const coreA = Math.round(Math.min(150, 88 * g));
-  const haloA = Math.round(Math.min(140, 96 * g));
+  const haloA = Math.round(Math.min(150, 118 * g));
   const haloPx = (role === 'downtown' || role === 'industrial' ? 14 : role === 'arterial' ? 12 : 10) * jitter;
   return {
     core: [WARM_WHITE[0], WARM_WHITE[1], WARM_WHITE[2], coreA],
@@ -381,7 +415,7 @@ export function roadLights(
     const unit = radiance(lng, lat);
     if (!keepLamp(lng, lat, unit, zoom, style.priority)) continue;
     const look = styleLamp(lng, lat, style.role, lampGain(unit, zoom));
-    look.haloPx *= lampPoolScale(zoom);
+    look.haloPx = lampSpriteRadius(zoom, dist, look.haloPx * lampPoolScale(zoom));
     const farDim = lod > 1.05 ? 1 / lod : 1;
     const opacity = (field ? distanceOpacity(dist, field.fullM, field.outerM) : 1) * midZoomDim(zoom) * farDim;
     if (opacity < 0.02) continue;
@@ -422,7 +456,7 @@ export function siteLight(
   if (zoom < minZoom) return null;
   const gain = Math.max(kind === 'building' ? 0 : 0.85, lampGain(unit, zoom));
   const look = styleLamp(lng, lat, role, gain);
-  look.haloPx *= lampPoolScale(zoom);
+  look.haloPx = capLampRadius(zoom, look.haloPx * lampPoolScale(zoom));
   return fadeLamp({
     lng,
     lat,

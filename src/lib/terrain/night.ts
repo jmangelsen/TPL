@@ -1,4 +1,4 @@
-import type { ImageSource, Map } from 'maplibre-gl';
+import type { Map } from 'maplibre-gl';
 import { GRID_BASEMAP, TX_BAND_DEFS } from '../gridTheme';
 import {
   emissiveLineColor,
@@ -135,58 +135,22 @@ function ensureViirs(map: Map): void {
   }
 }
 
-const HORIZON_FALLBACK: [[number, number], [number, number], [number, number], [number, number]] = [
-  [-105.2, 39.9],
-  [-104.7, 39.9],
-  [-104.7, 39.5],
-  [-105.2, 39.5],
-];
-
-function ensureHorizon(map: Map): void {
-  if (!map.getSource(HORIZON_SOURCE)) {
-    map.addSource(HORIZON_SOURCE, {
-      type: 'image',
-      coordinates: HORIZON_FALLBACK,
-    });
-  }
-  if (map.getLayer(HORIZON_LAYER)) return;
-  map.addLayer({
-    id: HORIZON_LAYER,
-    type: 'raster',
-    source: HORIZON_SOURCE,
-    paint: {
-      'raster-opacity': 0,
-      'raster-fade-duration': 0,
-      'raster-resampling': 'linear',
-      'raster-layer-blend': 'plus-lighter',
-    },
-  }, drapeAnchor(map));
-}
-
-/** Distance-masked Black Marble for the ground past the street lamps. Hidden at regional zooms. */
+/**
+ * The far city-light plate was an image source: two triangles at one altitude.
+ * On a pitched mesh one triangle smears white across the upper corner.
+ * Point lights already cover that ground and fade with distance, so the plate
+ * stays off. The arguments remain so callers do not have to change.
+ */
 export function syncHorizonMarble(
   map: Map,
-  coordinates: [[number, number], [number, number], [number, number], [number, number]] | null,
-  image?: ImageBitmap,
+  _coordinates?: [[number, number], [number, number], [number, number], [number, number]] | null,
+  _image?: ImageBitmap,
 ): void {
   try {
-    ensureHorizon(map);
-    stackDrape(map);
+    if (map.getLayer(HORIZON_LAYER)) map.removeLayer(HORIZON_LAYER);
+    if (map.getSource(HORIZON_SOURCE)) map.removeSource(HORIZON_SOURCE);
   } catch {
-    return;
-  }
-  if (!map.getLayer(HORIZON_LAYER)) return;
-  if (!coordinates || !image) {
-    try { map.setPaintProperty(HORIZON_LAYER, 'raster-opacity', 0); } catch { /* layer gone */ }
-    return;
-  }
-  const source = map.getSource(HORIZON_SOURCE) as ImageSource | undefined;
-  try {
-    source?.updateImage({ image, coordinates });
-    map.setPaintProperty(HORIZON_LAYER, 'raster-opacity', 1);
-    map.setPaintProperty(HORIZON_LAYER, 'raster-layer-blend', 'plus-lighter');
-  } catch {
-    /* image source is optional */
+    /* the map is going away */
   }
 }
 
@@ -253,7 +217,7 @@ export function syncNightLayers(map: Map, pose: SunPose, cityLights: boolean): v
   const zoom = map.getZoom();
   ensureVeil(map);
   ensureViirs(map);
-  ensureHorizon(map);
+  syncHorizonMarble(map, null);
   stackDrape(map);
   if (map.getLayer(VEIL_LAYER)) map.setPaintProperty(VEIL_LAYER, 'fill-opacity', nightVeilOpacity(night));
   if (map.getLayer(VIIRS_LAYER)) {

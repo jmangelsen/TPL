@@ -1,7 +1,7 @@
 import React, { useEffect, useState, useSyncExternalStore } from 'react';
 import type { Map as MaplibreMap } from 'maplibre-gl';
 import { TX_BAND_DEFS } from '../../lib/gridTheme';
-import { CONTEXT_DRAG_PX, CONTEXT_HOLD_MS, contextGesture } from '../../lib/map/contextMenu';
+import { bindContextMenu, menuTargets } from '../../lib/map/contextMenu';
 import { setXray, subscribeXray, XRAY_MODE_LABEL, xrayOn } from '../../lib/map/xray';
 import { cityFilters, setCityBuildings, setCityLabels, setCityRoads, subscribeCityFilters } from '../../lib/terrain/cityScene';
 import { getLighting, setLighting, subscribeLighting } from '../../lib/terrain/lighting';
@@ -12,67 +12,29 @@ type Point = { x: number; y: number };
 
 interface MapContextMenuProps {
   mapRef: React.RefObject<MaplibreMap | null>;
+  /** False until the map has loaded. The effect must re-run when this flips. */
+  mapReady: boolean;
   layerVis: LayerVisibility;
   onToggleLayer: (key: keyof LayerVisibility) => void;
   txBands: TxBandFilter;
   onToggleTxBand: (band: string) => void;
 }
 
-export function MapContextMenu({ mapRef, layerVis, onToggleLayer, txBands, onToggleTxBand }: MapContextMenuProps) {
+export function MapContextMenu({ mapRef, mapReady, layerVis, onToggleLayer, txBands, onToggleTxBand }: MapContextMenuProps) {
   const [at, setAt] = useState<Point | null>(null);
   const xray = useSyncExternalStore(subscribeXray, xrayOn, () => false);
   const light = useSyncExternalStore(subscribeLighting, getLighting, getLighting);
   const city = useSyncExternalStore(subscribeCityFilters, cityFilters, cityFilters);
 
   useEffect(() => {
-    const map = mapRef.current;
-    const canvas = map?.getCanvas();
-    if (!map || !canvas) return;
-    let originX = 0;
-    let originY = 0;
-    let moved = 0;
-    let downAt = 0;
-    let holding = 0;
-    const onDown = (event: PointerEvent) => {
-      const mouseRight = event.pointerType === 'mouse' && event.button === 2;
-      const touch = event.pointerType === 'touch';
-      if (!mouseRight && !touch) return;
-      originX = event.clientX;
-      originY = event.clientY;
-      moved = 0;
-      downAt = performance.now();
-      window.clearTimeout(holding);
-      if (touch) {
-        holding = window.setTimeout(() => {
-          if (contextGesture(moved, 'touch', CONTEXT_HOLD_MS) === 'menu') {
-            setAt({ x: originX, y: originY });
-          }
-        }, CONTEXT_HOLD_MS);
-      }
-    };
-    const onMove = (event: PointerEvent) => {
-      moved = Math.max(moved, Math.hypot(event.clientX - originX, event.clientY - originY));
-      if (moved >= CONTEXT_DRAG_PX) window.clearTimeout(holding);
-    };
-    const onContext = (event: MouseEvent) => {
-      const gesture = contextGesture(moved, 'mouse', performance.now() - downAt);
-      if (gesture !== 'menu') return;
-      event.preventDefault();
-      setAt({ x: event.clientX, y: event.clientY });
-    };
-    const onUp = () => window.clearTimeout(holding);
-    canvas.addEventListener('pointerdown', onDown);
-    canvas.addEventListener('pointermove', onMove);
-    window.addEventListener('pointerup', onUp);
-    canvas.addEventListener('contextmenu', onContext);
+    const targets = menuTargets(mapReady, mapRef.current);
+    if (!targets.length) return;
+    const open = (point: Point) => setAt(point);
+    const stops = targets.map((target) => bindContextMenu(target, open));
     return () => {
-      canvas.removeEventListener('pointerdown', onDown);
-      canvas.removeEventListener('pointermove', onMove);
-      window.removeEventListener('pointerup', onUp);
-      canvas.removeEventListener('contextmenu', onContext);
-      window.clearTimeout(holding);
+      for (const stop of stops) stop?.();
     };
-  }, [mapRef]);
+  }, [mapRef, mapReady]);
 
   useEffect(() => {
     if (!at) return;

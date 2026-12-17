@@ -52,8 +52,8 @@ export const GROUND_PAINT: Record<GroundClock, GroundPaint> = {
   },
   dusk: {
     background: '#16141a',
-    water: '#2a4554',
-    waterway: '#4a6e7c',
+    water: '#1e4254',
+    waterway: '#406878',
     wood: '#1c2822',
     grass: '#243028',
     wetland: '#1c3036',
@@ -65,8 +65,8 @@ export const GROUND_PAINT: Record<GroundClock, GroundPaint> = {
   },
   night: {
     background: '#07090c',
-    water: '#1a4050',
-    waterway: '#245868',
+    water: '#0c2230',
+    waterway: '#244858',
     wood: '#16281c',
     grass: '#18241a',
     wetland: '#143038',
@@ -154,7 +154,7 @@ export function ensureVectorGround(map: MaplibreMap, night = 0): void {
       'source-layer': 'landcover',
       paint: {
         'fill-color': landcoverColor(paint) as never,
-        'fill-opacity': 0.92,
+        'fill-opacity': 1,
         'fill-antialias': true,
       },
     }, before);
@@ -169,7 +169,7 @@ export function ensureVectorGround(map: MaplibreMap, night = 0): void {
       'source-layer': 'landuse',
       paint: {
         'fill-color': landuseColor(paint) as never,
-        'fill-opacity': 0.88,
+        'fill-opacity': 1,
         'fill-antialias': true,
       },
     }, before);
@@ -184,24 +184,49 @@ export function ensureVectorGround(map: MaplibreMap, night = 0): void {
   if (map.getLayer('waterway')) map.setPaintProperty('waterway', 'line-color', paint.waterway);
   if (map.getLayer('water-lakes-fill')) {
     map.setPaintProperty('water-lakes-fill', 'fill-color', paint.water);
-    map.setPaintProperty('water-lakes-fill', 'fill-opacity', groundClock(night) === 'night' ? 0.8 : 0.72);
+    map.setPaintProperty('water-lakes-fill', 'fill-opacity', groundClock(night) === 'night' ? 0.92 : groundClock(night) === 'dusk' ? 0.84 : 0.78);
   }
+  if (map.getLayer('water-lakes-outline')) map.setPaintProperty('water-lakes-outline', 'line-color', paint.waterway);
+  if (map.getLayer('water-rivers')) map.setPaintProperty('water-rivers', 'line-color', paint.waterway);
+  if (map.getLayer(LANDCOVER_ID)) map.setPaintProperty(LANDCOVER_ID, 'fill-opacity', 1);
+  if (map.getLayer(LANDUSE_ID)) map.setPaintProperty(LANDUSE_ID, 'fill-opacity', 1);
   for (const layer of map.getStyle()?.layers ?? []) {
     if (layer.type !== 'line' || !layer.id.startsWith('highway_')) continue;
     if (layer.id.includes('casing') || layer.id.includes('subtle') || layer.id.includes('name')) continue;
     try { map.setPaintProperty(layer.id, 'line-color', paint.road); } catch { /* optional */ }
   }
   if (map.getLayer(HYPSO_LAYER_ID) && !xrayOn()) {
-    const fade = groundClock(night) === 'night' ? 0.5 : groundClock(night) === 'dusk' ? 0.72 : 1;
+    const fade = reliefOpacity(night, map.getPitch?.() ?? 0);
     try { map.setPaintProperty(HYPSO_LAYER_ID, 'color-relief-opacity', fade); } catch { /* optional */ }
   }
   (map as Host).__tplGroundClock = groundClock(night);
 }
 
 /**
- * Keep the draped ground within two zoom steps of the camera on a desktop
- * view, and three on a phone, so a pitched horizon does not stair-step into
- * a blurry tile. The drape texture is one step finer on a wide screen.
+ * MapLibre's default pitched tile decay. A cap of two zoom levels makes the
+ * pitch curve negative, so the horizon tile jumps several zooms at once.
+ * With skirts off, that step is a bright band. Null means leave the decay
+ * alone and let fog dim the far mesh instead of dropping it.
+ */
+export function terrainLodOverride(): { levels: number; ratio: number } | null {
+  return null;
+}
+
+/**
+ * Hypsometry stays on the mesh. A pitched view dims it so a far ridge is
+ * quieter. The terrain itself is not culled.
+ */
+export function reliefOpacity(night: number, pitch: number): number {
+  const clock = groundClock(night);
+  const base = clock === 'night' ? 0.5 : clock === 'dusk' ? 0.72 : 1;
+  const far = Math.min(0.32, Math.max(0, pitch) / 70 * 0.32);
+  return base * (1 - far);
+}
+
+/**
+ * The drape texture is one step finer on a wide screen so land polygons stay
+ * sharp. Tile zoom follows MapLibre, which fades toward the horizon without
+ * a single LOD step.
  */
 export function sharpenTerrainDrape(map: MaplibreMap): void {
   const host = map as MaplibreMap & {
@@ -221,7 +246,13 @@ export function sharpenTerrainDrape(map: MaplibreMap): void {
       try { terrain.tileManager.releaseAllRTT?.(); } catch { /* pool is optional */ }
     }
   }
-  const levels = mobile ? 3 : 2;
-  const ratio = mobile ? 2 : 3.5;
-  try { host.setSourceTileLodParams?.(levels, ratio); } catch { /* style still loading */ }
+  const marked = host as typeof host & { __tplLod?: boolean };
+  if (!marked.__tplLod) {
+    marked.__tplLod = true;
+    const lod = terrainLodOverride();
+    // Defaults match MapLibre. This also clears a two-level cap left on the map.
+    const levels = lod?.levels ?? 9.314;
+    const ratio = lod?.ratio ?? 3;
+    try { host.setSourceTileLodParams?.(levels, ratio); } catch { /* style still loading */ }
+  }
 }

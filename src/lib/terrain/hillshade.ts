@@ -2,7 +2,7 @@ import type { Map } from 'maplibre-gl';
 import { TX_BAND_DEFS } from '../gridTheme';
 import { WATER_LAYER_IDS } from '../waterLayerConfig';
 import { clampTerrainExaggeration } from './analysis';
-import { ensureTerrainSource, TERRAIN_SOURCE_ID } from './dem';
+import { ensureReliefSource, RELIEF_SOURCE_ID } from './dem';
 
 export const HILLSHADE_LAYER_ID = 'tpl-hillshade';
 /**
@@ -77,16 +77,20 @@ function beforeId(map: Map): string | undefined {
 }
 
 export function syncHillshade(map: Map, on: boolean, relief = false): void {
-  if (!on && !map.getSource(TERRAIN_SOURCE_ID)) return;
-  ensureTerrainSource(map);
+  if (!on && !map.getSource(RELIEF_SOURCE_ID)) return;
+  ensureReliefSource(map);
   const before = beforeId(map);
   const exaggeration = clampTerrainExaggeration(relief ? RIDGE_SHADE : 0.42);
+  const existing = map.getLayer(HILLSHADE_LAYER_ID) as { source?: string } | undefined;
+  if (existing && existing.source !== RELIEF_SOURCE_ID) {
+    try { map.removeLayer(HILLSHADE_LAYER_ID); } catch { /* style settling */ }
+  }
   if (!map.getLayer(HILLSHADE_LAYER_ID)) {
     map.addLayer(
       {
         id: HILLSHADE_LAYER_ID,
         type: 'hillshade',
-        source: TERRAIN_SOURCE_ID,
+        source: RELIEF_SOURCE_ID,
         layout: { visibility: on ? 'visible' : 'none' },
         paint: {
           'hillshade-method': SHADE_METHOD,
@@ -119,7 +123,7 @@ export function setHillshadeSun(map: Map, direction: number, altitude: number, n
   map.setPaintProperty(HILLSHADE_LAYER_ID, 'hillshade-method', SHADE_METHOD);
   map.setPaintProperty(HILLSHADE_LAYER_ID, 'hillshade-illumination-altitude', moon ? Math.max(28, Math.min(40, altitude)) : Math.max(32, Math.min(48, altitude)));
   map.setPaintProperty(HILLSHADE_LAYER_ID, 'hillshade-shadow-color', moon ? 'rgba(16, 22, 32, 0.72)' : RIDGE_SHADOW);
-  map.setPaintProperty(HILLSHADE_LAYER_ID, 'hillshade-highlight-color', moon ? 'rgba(148, 164, 176, 0.32)' : RIDGE_HIGHLIGHT);
+  map.setPaintProperty(HILLSHADE_LAYER_ID, 'hillshade-highlight-color', moon ? 'rgba(120, 132, 144, 0.1)' : RIDGE_HIGHLIGHT);
   map.setPaintProperty(HILLSHADE_LAYER_ID, 'hillshade-accent-color', moon ? 'rgba(36, 48, 60, 0.36)' : RIDGE_ACCENT);
   map.setPaintProperty(HILLSHADE_LAYER_ID, 'hillshade-exaggeration', clampTerrainExaggeration(moon ? 0.4 : RIDGE_SHADE));
 }
