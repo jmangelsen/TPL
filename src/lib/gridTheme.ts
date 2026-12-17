@@ -187,7 +187,7 @@ export const dcHaloOpacity: any = ['interpolate', ['linear'], ['zoom'], 3, 0.06,
 
 
 // Basemap restyle (applied on top of the OpenFreeMap dark style)
-export const GRID_BASEMAP = { land: '#05070a', water: BASEMAP_WATER, border: '#1e293b', road: '#0c1118', label: '#7a8798' };
+export const GRID_BASEMAP = { land: '#05070a', water: BASEMAP_WATER, border: '#1e293b', road: '#6e7884', label: '#7a8798' };
 
 /** Restyle the OpenFreeMap dark basemap to the near-black grid-map look. Safe to call after style load. */
 export function restyleBasemap(map: any) {
@@ -213,9 +213,15 @@ export function restyleBasemap(map: any) {
     else if (id === 'building' || id.startsWith('aeroway') || id.startsWith('road_area')) hide(id);
     else if (id.startsWith('railway') || id.startsWith('road_pier')) hide(id);
     else if (id.startsWith('highway') && l.type === 'line') {
-      set(id, 'line-color', T.road);
-      set(id, 'line-opacity', 0.9);
-      if (id.includes('casing')) hide(id);
+      // One stroke. The style's casing and the subtle copy sit beside the fill.
+      if (id.includes('casing') || id.includes('subtle')) hide(id);
+      else {
+        const major = /motorway|trunk|primary|major/.test(id);
+        set(id, 'line-color', major ? '#8ea0b4' : T.road);
+        set(id, 'line-opacity', 0.95);
+        try { map.setLayoutProperty(id, 'line-join', 'round'); } catch { /* optional */ }
+        try { map.setLayoutProperty(id, 'line-cap', 'round'); } catch { /* optional */ }
+      }
     }
     else if (id.startsWith('boundary') || id.includes('boundary')) tuneBoundary(map, id);
     else if (l['source-layer'] === 'transportation_name' || id.startsWith('highway_name') || id.startsWith('road_name')) tuneStreetNames(map, id);

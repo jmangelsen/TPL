@@ -1,6 +1,8 @@
 import {
   BUILDING_FACADE_TEXTURE,
   asphaltColor,
+  laneCount,
+  roadCasingColor,
   buildingMaterial,
   farBuildingColor,
   farBuildingMaterial,
@@ -21,6 +23,7 @@ import {
   roadWidthMeters,
   visibleMassRadiusM,
   conflictsWithVoltage,
+  nightRoadRgb,
   roofColor,
   streetColor,
   wallBands,
@@ -58,6 +61,12 @@ function near(actual: number, expected: number, tol: number, msg: string): void 
   assert(ribbonWidthM('residential', 18, 5) === ribbonWidthM('residential', 14, 1), 'width ignores zoom and relief');
   assert(ribbonWidthM('motorway', 16.4, 5) === 13, 'a motorway stays 13 m at 5× relief');
   assert(ribbonWidthM('primary', 12, 1) === 14, 'an arterial stays in meters when the camera is close');
+  assert(laneCount('2;3') === 3 && laneCount(2) === 2 && laneCount('') === null, 'a split lane tag keeps the wider carriageway');
+  assert(roadWidthMeters('primary', 4) > roadWidthMeters('residential'), 'a four-lane arterial is wider than a residential street');
+  assert((roadWidthMeters('motorway', 2) ?? 0) >= 11, 'a divided motorway carriageway stays a highway width');
+  assert((roadWidthMeters('primary', 2) ?? 0) > (roadWidthMeters('residential') ?? 0), 'a two-lane primary stays wider than a neighborhood street');
+  assert(!conflictsWithVoltage(roadCasingColor(0)) && !conflictsWithVoltage(roadCasingColor(1)), 'the casing is not a voltage color');
+  assert(roadCasingColor(1) !== roadCasingColor(0), 'night casing is the day casing, darkened');
   near(curbOffsetMeters(8), 6, 1e-9, 'the curb sits 2 m outside an 8 m street');
   const px = ribbonPixels(8, 39.75, 14);
   near(px, 8 / (156543.03392 * Math.cos(39.75 * Math.PI / 180) / 2 ** 14), 1e-6, 'nadir pixels match meters');
@@ -128,6 +137,13 @@ function near(actual: number, expected: number, tol: number, msg: string): void 
   assert(waterwayWidthPx('canal', 13) < 2.2, 'a canal at city zoom is a thin line');
   assert(waterwayWidthPx('river', 13) < 3.4, 'a river at city zoom is not a band');
   assert(asphaltColor(1) !== asphaltColor(0), 'night asphalt is the day street, darkened');
+  const nightPrimary = nightRoadRgb('primary');
+  const nightStreet = nightRoadRgb('residential');
+  assert(streetColor('primary', 1) === `#${nightPrimary.map((n) => n.toString(16).padStart(2, '0')).join('')}`, 'a night arterial is the lit asphalt, not the day gray');
+  assert(nightPrimary[0] > nightStreet[0] && nightStreet[0] > 110, 'night arterials stay wider-looking and the grid stays pale enough to read');
+  assert(nightPrimary[0] > nightPrimary[2] && nightPrimary[2] > 120, 'night asphalt is warm-neutral, not a voltage yellow or a cool day gray');
+  assert(!conflictsWithVoltage(streetColor('primary', 1)) && !conflictsWithVoltage(streetColor('residential', 1)), 'lit roads are not a voltage color');
+  assert(streetColor('primary', 0) !== streetColor('residential', 0), 'day arterials stay a different gray from neighborhood streets');
   for (const cls of ['motorway', 'trunk', 'primary', 'secondary', 'tertiary', 'residential']) {
     assert(!conflictsWithVoltage(streetColor(cls, 0)), `${cls} is not a voltage yellow or orange`);
   }

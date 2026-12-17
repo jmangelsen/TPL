@@ -7,6 +7,8 @@ import {
   maxDrawnGrade,
   maxGradeForClass,
   ribbonQuads,
+  bridgeDeck,
+  overlapEnds,
   smoothRoadProfile,
 } from './roadGrade.ts';
 import { setRoadEdgeSeats, snapRoadEdge } from './roadSeat.ts';
@@ -31,6 +33,20 @@ function eastLine(lng: number, lat: number, count: number, stepM: number): [numb
   assert(maxGradeForClass('motorway') === HIGHWAY_MAX_GRADE, 'highways are the tighter grade');
   assert(maxGradeForClass('primary') === HIGHWAY_MAX_GRADE, 'primary arterials share the highway grade');
   assert(maxGradeForClass('residential') === STREET_MAX_GRADE, 'a residential street can be a bit steeper');
+  const deck = bridgeDeck([
+    { lng: 0, lat: 0, z: 100 },
+    { lng: 0.001, lat: 0, z: 40 },
+    { lng: 0.002, lat: 0, z: 110 },
+  ]);
+  near(deck[0].z, 100.5, 1e-6, 'the low abutment is the start of the chord, not the higher end');
+  near(deck[1].z, 105.5, 1e-6, 'the sagging middle is lifted onto the chord');
+  near(deck[2].z, 110.5, 1e-6, 'the far abutment keeps its grade plus clearance');
+  assert(deck[1].z < 110.5, 'the deck does not float at the higher abutment');
+  const seam = overlapEnds([[-105.1, 40.15], [-105.09, 40.15]], 1.6);
+  const grown = groundMeters(seam[0][0], seam[0][1], seam[1][0], seam[1][1]);
+  const original = groundMeters(-105.1, 40.15, -105.09, 40.15);
+  near(grown, original + 3.2, 0.4, 'each end overlaps the next tile by the seam length');
+  assert(Math.abs(seam[0][1] - 40.15) < 1e-6 && seam[0][0] < -105.1, 'the overlap stays on the end tangent');
 
   const lat = 39.75;
   const line = eastLine(-105.21, lat, 21, 15);

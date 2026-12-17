@@ -1,24 +1,24 @@
 /**
- * Longmont pavement, baked once from OSM. Width is the width tag, otherwise
- * lanes × 3.6 m, otherwise the class default. A dual carriageway is two ways,
- * so the gap between them is the median. Sidewalks are footway=sidewalk ways
- * only. Parking lots are amenity=parking polygons.
+ * Longmont parking lots, baked once from OSM. The driving surface is the
+ * class-width ribbon in the city scene, not these polygons: the bake buffered
+ * each way on its own width tag, so arterials varied from a few meters to
+ * nearly 40 and the corners spiked. Lots stay, because they are not centerlines.
  *
  * Colors stay cool gray. Yellow and orange belong to voltage.
  */
 import type { Layer } from '@deck.gl/core';
-import { PathLayer, PolygonLayer } from '@deck.gl/layers';
-import { ribbonWidthScale } from '../terrain/cityStyle';
+import { PolygonLayer } from '@deck.gl/layers';
+import { STREET_MIN_ZOOM, nightRoadRgb } from '../terrain/cityStyle';
 import { sampleSeatingTerrain } from '../terrain/drawnElevation';
 import { drapeElevations, median, solidPolygonRings } from '../terrain/surfaceHeights';
 
 /**
- * Day fill is the asphalt gray (#7a8490) pulled toward the night asphalt so it
- * stays cool gray and separates from the pale draped ground. The casing is the
- * same polygon's stroke, darker than the fill. Yellow and orange stay off roads.
+ * Day fill is the cool analysis gray. Night fill is the lit asphalt the ribbons
+ * draw (warm-neutral, not the crushed [46,50,56] that never reached the screen).
+ * Yellow and orange stay off roads.
  */
 export const PAVEMENT_DAY: [number, number, number, number] = [78, 86, 96, 255];
-export const PAVEMENT_NIGHT: [number, number, number, number] = [46, 50, 56, 255];
+export const PAVEMENT_NIGHT: [number, number, number, number] = [...nightRoadRgb('primary'), 255];
 export const CURB_DAY: [number, number, number, number] = [42, 48, 56, 255];
 export const CURB_NIGHT: [number, number, number, number] = [24, 28, 34, 255];
 export const WALK_DAY: [number, number, number, number] = [186, 180, 170, 235];
@@ -29,8 +29,6 @@ export const PAINT_DAY: [number, number, number, number] = [214, 220, 226, 230];
 
 /** Just clear of the mesh. Depth offset, not extra height, separates paint from pavement. */
 const SURFACE_LIFT_M = 0.3;
-const PAINT_LIFT_M = 0.08;
-const PAINT_ZOOM = 16;
 
 export interface RoadPack {
   ground: number[][];
@@ -91,7 +89,7 @@ let pack: RoadPack | null = null;
 let loading = false;
 let onReady: (() => void) | null = null;
 let seatedCache: { exKey: string; seated: Seated } | null = null;
-let layerCache: { key: string; base: Layer[]; paint: Layer } | null = null;
+let layerCache: { key: string; base: Layer[] } | null = null;
 
 export function whenRoadSurfaceReady(fn: () => void): void {
   onReady = fn;
@@ -130,9 +128,6 @@ function demReady(map: TerrainMap): boolean {
   return hits >= 3;
 }
 
-/** How far a known sample may hold the pavement so a short nodata hole does not open a gap. */
-const PAVEMENT_HOLD_M = 160;
-
 function seatFlat(flat: number[], map: TerrainMap, deck: boolean, minCount = 3, holdM = 40): Ring[] {
   const n = flat.length / 2;
   if (n < 2) return [];
@@ -170,25 +165,10 @@ function seatFlat(flat: number[], map: TerrainMap, deck: boolean, minCount = 3, 
 
 function seatAll(map: TerrainMap): Seated | null {
   if (!pack) return null;
-  const pavement: Ring[] = [];
-  for (const flat of pack.ground) {
-    pavement.push(...seatFlat(flat, map, false, 3, PAVEMENT_HOLD_M));
-  }
-  if (pavement.length < pack.ground.length * 0.4) return null;
-  for (const flat of pack.deck) {
-    pavement.push(...seatFlat(flat, map, true, 3, PAVEMENT_HOLD_M));
-  }
-  const walk: Ring[] = [];
-  for (const flat of pack.walk) walk.push(...seatFlat(flat, map, false));
   const lot: Ring[] = [];
   for (const flat of pack.lot) lot.push(...seatFlat(flat, map, false));
-  const paint: Ring[] = [];
-  for (const flat of pack.paint) {
-    for (const ring of seatFlat(flat, map, false, 2)) {
-      paint.push(ring.map((p) => [p[0], p[1], p[2] + PAINT_LIFT_M]));
-    }
-  }
-  return { pavement, walk, lot, paint };
+  if (lot.length < Math.min(8, pack.lot.length)) return null;
+  return { pavement: [], walk: [], lot, paint: [] };
 }
 
 function polygonLayer(
@@ -204,68 +184,27 @@ function polygonLayer(
     stroked: false,
     extruded: false,
     pickable: false,
-    material: false,
+    // `material: false` still lights the polygon, and a constant getFillColor
+    // is not uploaded again when the seated rings are cached. Unlit plus a
+    // trigger is what makes the night fill the color on screen.
+    material: { unlit: true } as unknown as { ambient?: number },
+    updateTriggers: { getFillColor: color },
+    parameters: { depthCompare: 'less-equal', depthWriteEnabled: false },
     getPolygonOffset: () => offset,
     getPolygon: (ring) => ring,
     getFillColor: color,
   });
 }
 
-function pavementLayer(
-  data: Ring[],
-  fill: [number, number, number, number],
-  casing: [number, number, number, number],
-): PolygonLayer<Ring> {
-  return new PolygonLayer<Ring>({
-    id: 'tpl-lm-pavement',
-    data,
-    filled: true,
-    stroked: true,
-    extruded: false,
-    pickable: false,
-    material: false,
-    lineWidthUnits: 'pixels',
-    lineWidthMinPixels: 1,
-    getLineWidth: 1.5,
-    getPolygonOffset: () => [-2, -4],
-    getPolygon: (ring) => ring,
-    getFillColor: fill,
-    getLineColor: casing,
-  });
-}
-
 function buildLayers(seated: Seated, night: boolean): Layer[] {
-  const walk = night ? WALK_NIGHT : WALK_DAY;
   const lot = night ? LOT_NIGHT : LOT_DAY;
-  const casing = night ? CURB_NIGHT : CURB_DAY;
-  const pave = night ? PAVEMENT_NIGHT : PAVEMENT_DAY;
-  return [
-    polygonLayer('tpl-lm-lot', seated.lot, lot, [-1, -1]),
-    polygonLayer('tpl-lm-walk', seated.walk, walk, [-1, -2]),
-    pavementLayer(seated.pavement, pave, casing),
-  ];
-}
-
-function buildPaint(seated: Seated): Layer {
-  return new PathLayer<Ring>({
-    id: 'tpl-lm-paint',
-    data: seated.paint,
-    pickable: false,
-    widthUnits: 'meters',
-    widthScale: ribbonWidthScale(40.17),
-    widthMinPixels: 0,
-    widthMaxPixels: 1.4,
-    getPolygonOffset: () => [-4, -4],
-    getPath: (ring) => ring,
-    getWidth: 0.16,
-    getColor: PAINT_DAY,
-  });
+  return [polygonLayer('tpl-lm-lot', seated.lot, lot, [-1, -1])];
 }
 
 /**
- * Pavement layers for a camera inside Longmont. Null when the camera is outside
- * the baked bbox (the caller keeps the ordinary ribbons). Pending means the
- * pack or the DEM is not ready yet: keep the stock streets, do not build ribbons.
+ * Lot layers for a camera inside Longmont. Null is not used: an empty list
+ * means the lots are not ready or the zoom is still regional, where an opaque
+ * pad would cover the city-lights drape. The driving surface is the ribbon.
  */
 export function longmontPavementLayers(
   map: TerrainMap,
@@ -286,8 +225,8 @@ export function longmontPavementLayers(
       seatedCache = { exKey, seated };
     }
     const dark = night >= 0.35;
-    layerCache = { key, base: buildLayers(seatedCache.seated, dark), paint: buildPaint(seatedCache.seated) };
+    layerCache = { key, base: buildLayers(seatedCache.seated, dark) };
   }
-  const layers = zoom >= PAINT_ZOOM ? [...layerCache.base, layerCache.paint] : layerCache.base;
-  return { layers, pending: false };
+  if (zoom < STREET_MIN_ZOOM) return { layers: [], pending: false };
+  return { layers: layerCache.base, pending: false };
 }

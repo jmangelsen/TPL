@@ -90,7 +90,8 @@ export function lampReach(zoom: number, pitch: number, lat: number, farM: number
  */
 export function distanceOpacity(meters: number, fullM: number, outerM: number): number {
   if (outerM <= fullM) return meters >= outerM ? 0 : 1;
-  const depth = 1 - 0.24 * Math.min(1, Math.max(0, meters) / outerM);
+  // A light falloff, not a hole. The far band of a pitched city has to stay lit.
+  const depth = 1 - 0.08 * Math.min(1, Math.max(0, meters) / outerM);
   if (meters <= fullM) return depth;
   if (meters >= outerM) return 0;
   const t = (meters - fullM) / (outerM - fullM);
@@ -326,9 +327,9 @@ export function styleLamp(
   const jitter = 0.9 + hash01(lng * 8.1, lat * 3.7) * 0.2;
   const roleGain = role === 'residential' ? 0.62 : role === 'downtown' || role === 'industrial' ? 0.9 : 0.75;
   const g = Math.max(0.2, Math.min(1, gain * jitter * roleGain));
-  const coreA = Math.round(Math.min(120, 70 * g));
-  const haloA = Math.round(Math.min(22, 16 * g));
-  const haloPx = (role === 'downtown' || role === 'industrial' ? 4.4 : role === 'arterial' ? 3.8 : 3.2) * jitter;
+  const coreA = Math.round(Math.min(136, 80 * g));
+  const haloA = Math.round(Math.min(30, 22 * g));
+  const haloPx = (role === 'downtown' || role === 'industrial' ? 5.4 : role === 'arterial' ? 4.6 : 3.9) * jitter;
   return {
     core: [WARM_WHITE[0], WARM_WHITE[1], WARM_WHITE[2], coreA],
     halo: [255, 214, 176, haloA],
