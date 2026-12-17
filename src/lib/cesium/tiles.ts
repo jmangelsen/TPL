@@ -96,7 +96,8 @@ function clamp(n: number, lo: number, hi: number): number {
 /** Vector-tile zoom for draped roads. 0 means marble only. */
 export function roadTileZoom(zoom: number): number {
   if (zoom < 11) return 0;
-  if (zoom >= 15.5) return 15;
+  // OpenFreeMap's planet snapshot ends at zoom 14. Zoom 15 tiles are empty,
+  // which drops both roads and building footprints.
   if (zoom >= 14) return 14;
   if (zoom >= 12.4) return 13;
   return 12;

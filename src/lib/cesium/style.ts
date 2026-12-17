@@ -22,35 +22,47 @@ export const VIIRS_CREDIT = 'Night lights: NASA VIIRS Black Marble';
  */
 export const ANALYSIS_IMAGERY = 'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}';
 export const ANALYSIS_DAY = 'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}';
-export const NIGHT_GROUND = '#141e2c';
+/** Unloaded night tiles. Matches the moon-tinted dark gray, about RGB (26, 32, 42). */
+export const NIGHT_GROUND = '#1a202a';
 /** Zenith of the night sky. The horizon band is {@link NIGHT_HORIZON}. */
 export const NIGHT_SKY = '#08101d';
-export const NIGHT_HORIZON = '#16243a';
+/** Horizon fog. Deep indigo, not the cyan Rayleigh sky. */
+export const NIGHT_HORIZON = '#0f192b';
 export const DAY_GROUND = '#9aa3ab';
 /**
- * Night ESRI World Dark Gray. Brightness near 1 and contrast under 1 keep the
- * dark canvas in a readable blue-slate (about RGB 14–26, 20–34, 30–48) after
- * the moon tint. 0.22 crushed that same canvas to (0, 0, 0) on the 2080 Ti.
+ * Night ESRI World Dark Gray. Brightness stays near 1 so the canvas is not
+ * crushed to black. The moon color, not this multiplier, sets the blue-slate.
  */
-export const NIGHT_IMAGERY = { brightness: 0.95, contrast: 0.96, saturation: 0.35 };
-/** Cool elevated moonlight. Intensity stays near 1 so the tint does not multiply the ground back to black. */
-export const MOON_LIGHT = { color: '#d5e2f4', intensity: 1.05 };
+export const NIGHT_IMAGERY = { brightness: 0.95, contrast: 1, saturation: 0.35 };
+/**
+ * Moonlight tint. `#708ab5` takes the measured night ground (50, 53, 56)
+ * down to about (26, 32, 42) without lowering imagery brightness.
+ */
+export const MOON_LIGHT = { color: '#708ab5', intensity: 1.05 };
 export const NIGHT_EXPOSURE = 1;
 /**
- * SkyAtmosphere and ground-atmosphere shifts. A large negative brightness
- * (the old -0.42) flattened the horizon to black.
+ * Night hides SkyAtmosphere. These coefficients only feed the ground-horizon
+ * fog, and they are indigo-weighted. Cesium's default Rayleigh (5.5, 13, 28.4)
+ * is what paints the sky neon cyan.
  */
 export const NIGHT_ATMOSPHERE = {
-  skyBrightness: -0.05,
-  skySaturation: 0.32,
-  skyHue: -0.07,
-  groundBrightness: -0.18,
-  groundSaturation: 0.3,
-  groundHue: -0.06,
-  lightIntensity: 5.5,
+  skyBrightness: 0,
+  skySaturation: 0,
+  skyHue: 0,
+  groundBrightness: 0,
+  groundSaturation: 0,
+  groundHue: 0,
+  lightIntensity: 1.6,
+  rayleigh: [2.0e-6, 3.2e-6, 5.4e-6] as const,
+  mie: [1.2e-6, 1.4e-6, 1.8e-6] as const,
 };
-/** Day analysis imagery. Dims the light-gray canvas so it is slate, not white. */
-export const DAY_IMAGERY = { brightness: 0.58, contrast: 1.05, saturation: 0.22 };
+/** Cesium's daytime scatter, restored when Night is off. */
+export const DAY_RAYLEIGH = [5.5e-6, 13.0e-6, 28.4e-6] as const;
+export const DAY_MIE = [21.0e-6, 21.0e-6, 21.0e-6] as const;
+/** Day analysis imagery. Neutral light gray. Bloom stays off, so this is not a white veil. */
+export const DAY_IMAGERY = { brightness: 0.88, contrast: 1.05, saturation: 1 };
+/** Day mode does not bloom. Night keeps bloom so the amber streets glow. */
+export const DAY_BLOOM_ENABLED = false;
 export const DAY_ASPHALT = '#5b626b';
 export const DAY_ASPHALT_DARK = '#4a5058';
 export const DAY_ASPHALT_LIGHT = '#636a73';
@@ -118,6 +130,31 @@ export function paintViirsAmber(rgba: Uint8ClampedArray): void {
     rgba[i + 1] = px[1];
     rgba[i + 2] = px[2];
     rgba[i + 3] = px[3];
+  }
+}
+
+/**
+ * A transparent edge texel next to a lit one becomes a dark crack once the
+ * tile is sampled with linear filtering. Copy the lit neighbor into that
+ * single edge pixel. A genuinely dark edge stays clear.
+ */
+export function sealViirsEdges(rgba: Uint8ClampedArray, width: number, height: number): void {
+  if (width < 2 || height < 2) return;
+  const at = (x: number, y: number) => (y * width + x) * 4;
+  const copyIfEmpty = (dest: number, src: number) => {
+    if (rgba[dest + 3] > 8 || rgba[src + 3] < 16) return;
+    rgba[dest] = rgba[src];
+    rgba[dest + 1] = rgba[src + 1];
+    rgba[dest + 2] = rgba[src + 2];
+    rgba[dest + 3] = rgba[src + 3];
+  };
+  for (let x = 0; x < width; x++) {
+    copyIfEmpty(at(x, 0), at(x, 1));
+    copyIfEmpty(at(x, height - 1), at(x, height - 2));
+  }
+  for (let y = 0; y < height; y++) {
+    copyIfEmpty(at(0, y), at(1, y));
+    copyIfEmpty(at(width - 1, y), at(width - 2, y));
   }
 }
 

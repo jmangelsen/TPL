@@ -12,7 +12,8 @@ import { voltageAllowed } from '../grid3d/voltage';
 import { FUEL_TYPES, plantMinMw } from '../gridStyle';
 import { loadDc3dGeometry } from '../dc3d/load';
 import { loadMapData } from '../mapData';
-import { dedupeLabels } from '../map/labels';
+import { keepVisibleLabels } from '../map/labelCollision';
+import { dedupeLabels, streetLabelVisible } from '../map/labels';
 import { XRAY_GAS_HEX, XRAY_PLANT_HEX, XRAY_POWER_HEX, xrayOn, subscribeXray } from '../map/xray';
 import { getLighting, subscribeLighting } from '../terrain/lighting';
 import { effectiveDate, nightFactor, sunPose } from '../terrain/sun';
@@ -38,8 +39,11 @@ import {
   ANALYSIS_IMAGERY,
   BLOOM,
   CESIUM_ION_TOKEN,
+  DAY_BLOOM_ENABLED,
   DAY_GROUND,
   DAY_IMAGERY,
+  DAY_MIE,
+  DAY_RAYLEIGH,
   MOON_LIGHT,
   NIGHT_ATMOSPHERE,
   NIGHT_EXPOSURE,
@@ -62,6 +66,7 @@ import {
   lineColor,
   marbleContinuity,
   paintViirsAmber,
+  sealViirsEdges,
   plantColumnM,
   substationSizeM,
   tierMinZoom,
@@ -505,17 +510,27 @@ export function mountCesium(
       scene.globe.lambertDiffuseMultiplier = 0.9;
       scene.globe.vertexShadowDarkness = 0.3;
     }
-    scene.fog.density = /fog|mist|haze|smoke|blizzard|snow|drizzle/i.test(headlines.join(' ')) ? fogDensity(sun, headlines) : 0.000012;
-    scene.fog.minimumBrightness = night ? 0.015 : 0;
+    const weather = /fog|mist|haze|smoke|blizzard|snow|drizzle/i.test(headlines.join(' '));
+    scene.fog.density = weather ? fogDensity(sun, headlines) : (night ? 0.000045 : 0.000012);
+    scene.fog.minimumBrightness = night ? 0.012 : 0;
     scene.globe.showGroundAtmosphere = true;
     scene.globe.baseColor = Cesium.Color.fromCssColorString(night ? NIGHT_GROUND : DAY_GROUND);
     scene.backgroundColor = Cesium.Color.fromCssColorString(night ? NIGHT_SKY : '#d5dde6');
+    const scatter = night ? NIGHT_ATMOSPHERE.rayleigh : DAY_RAYLEIGH;
+    const mie = night ? NIGHT_ATMOSPHERE.mie : DAY_MIE;
+    writeScatter(scene.globe.atmosphereRayleighCoefficient, scatter);
+    writeScatter(scene.globe.atmosphereMieCoefficient, mie);
     scene.globe.atmosphereLightIntensity = night ? NIGHT_ATMOSPHERE.lightIntensity : 10;
     scene.globe.atmosphereBrightnessShift = night ? NIGHT_ATMOSPHERE.groundBrightness : 0;
     scene.globe.atmosphereSaturationShift = night ? NIGHT_ATMOSPHERE.groundSaturation : 0;
     scene.globe.atmosphereHueShift = night ? NIGHT_ATMOSPHERE.groundHue : 0;
     scene.postProcessStages.exposure = night ? NIGHT_EXPOSURE : 1;
+    scene.postProcessStages.bloom.enabled = night || DAY_BLOOM_ENABLED;
     if (scene.skyAtmosphere) {
+      scene.skyAtmosphere.show = !night;
+      writeScatter(scene.skyAtmosphere.atmosphereRayleighCoefficient, scatter);
+      writeScatter(scene.skyAtmosphere.atmosphereMieCoefficient, mie);
+      scene.skyAtmosphere.atmosphereLightIntensity = night ? NIGHT_ATMOSPHERE.lightIntensity : 50;
       scene.skyAtmosphere.brightnessShift = night ? NIGHT_ATMOSPHERE.skyBrightness : -0.04;
       scene.skyAtmosphere.saturationShift = night ? NIGHT_ATMOSPHERE.skySaturation : 0.06;
       scene.skyAtmosphere.hueShift = night ? NIGHT_ATMOSPHERE.skyHue : 0;
@@ -694,41 +709,60 @@ export function mountCesium(
       .slice(0, 420);
     ranked.forEach(({ item }, index) => {
       const ring = item.lines[0];
-      const flat = flatDegrees(ring);
+      const flat = ccwFlat(flatDegrees(ring));
       if (flat.length < 6) return;
       const height = Math.max(4, item.heightM);
-      const hierarchy = new Cesium.PolygonHierarchy(Cesium.Cartesian3.fromDegreesArray(flat));
-      city.entities.add({
-        polygon: {
-          hierarchy,
+      let lng = 0;
+      let lat = 0;
+      for (const pair of ring) {
+        lng += pair[0];
+        lat += pair[1];
+      }
+      lng /= ring.length;
+      lat /= ring.length;
+      const ground = groundHeight(lng, lat);
+      const seated = ground > 80 && ground < 9000;
+      // Absolute heights once terrain is sampled. Relative extrusion with the
+      // log depth buffer stays invisible, which is why the town had no masses.
+      const wallPolygon: Cesium.PolygonGraphics.ConstructorOptions = seated
+        ? {
+          hierarchy: new Cesium.PolygonHierarchy(Cesium.Cartesian3.fromDegreesArray(flat)),
           material: wall,
-          extrudedHeight: height,
+          height: ground,
+          extrudedHeight: ground + height,
+          outline: false,
+          closeTop: true,
+          closeBottom: false,
+        }
+        : {
+          hierarchy: new Cesium.PolygonHierarchy(Cesium.Cartesian3.fromDegreesArray(flat)),
+          material: wall,
           height: 0,
+          extrudedHeight: height,
           heightReference: Cesium.HeightReference.RELATIVE_TO_GROUND,
           extrudedHeightReference: Cesium.HeightReference.RELATIVE_TO_GROUND,
           outline: false,
-          closeTop: false,
+          closeTop: true,
           closeBottom: false,
-        },
-      });
+        };
+      city.entities.add({ polygon: wallPolygon });
       city.entities.add({
-        polygon: {
-          hierarchy,
-          material: roof,
-          height: height,
-          heightReference: Cesium.HeightReference.RELATIVE_TO_GROUND,
-          outline: false,
-        },
+        polygon: seated
+          ? {
+            hierarchy: new Cesium.PolygonHierarchy(Cesium.Cartesian3.fromDegreesArray(flat)),
+            material: roof,
+            height: ground + height + 0.35,
+            outline: false,
+          }
+          : {
+            hierarchy: new Cesium.PolygonHierarchy(Cesium.Cartesian3.fromDegreesArray(flat)),
+            material: roof,
+            height: height + 0.35,
+            heightReference: Cesium.HeightReference.RELATIVE_TO_GROUND,
+            outline: false,
+          },
       });
       if (lights > 0.5 && view.zoom >= 14.5 && index < 120) {
-        let lng = 0;
-        let lat = 0;
-        for (const pair of ring) {
-          lng += pair[0];
-          lat += pair[1];
-        }
-        lng /= ring.length;
-        lat /= ring.length;
         city.entities.add({
           position: Cesium.Cartesian3.fromDegrees(lng, lat),
           ellipse: {
@@ -763,10 +797,30 @@ export function mountCesium(
         if (mid) rows.push({ lng: mid[0], lat: mid[1], text: item.name, kind: 'road' });
       }
     }
-    const kept = dedupeLabels(rows, view.zoom >= 14 ? 180 : 900, 70).slice(0, 40);
-    for (const row of kept) {
+    const kept = dedupeLabels(rows, view.zoom >= 14 ? 180 : 900, 70);
+    const camera = viewer.camera.position;
+    const ranked = kept
+      .map((row) => {
+        const position = Cesium.Cartesian3.fromDegrees(row.lng, row.lat, groundHeight(row.lng, row.lat) + 8);
+        return { ...row, position, dist: Cesium.Cartesian3.distance(camera, position) };
+      })
+      .filter((row) => streetLabelVisible(row.dist, row.kind))
+      .sort((a, b) => a.dist - b.dist);
+    const canvas = viewer.canvas;
+    const projected = ranked.flatMap((row) => {
+      const win = Cesium.SceneTransforms.worldToWindowCoordinates(scene, row.position);
+      if (!win) return [];
+      return [{ ...row, x: win.x, y: win.y, sizePx: row.kind === 'place' ? 13 : 12 }];
+    });
+    const places = projected.filter((row) => row.kind !== 'road');
+    const roads = keepVisibleLabels(
+      projected.filter((row) => row.kind === 'road'),
+      canvas.clientWidth || 1280,
+      canvas.clientHeight || 800,
+    );
+    for (const row of [...places, ...roads].slice(0, 48)) {
       labels.add({
-        position: Cesium.Cartesian3.fromDegrees(row.lng, row.lat, groundHeight(row.lng, row.lat) + 8),
+        position: row.position,
         text: row.text,
         font: row.kind === 'place' ? '600 13px sans-serif' : '12px sans-serif',
         fillColor: Cesium.Color.fromCssColorString('#d5dde6'),
@@ -774,8 +828,13 @@ export function mountCesium(
         outlineWidth: 3,
         style: Cesium.LabelStyle.FILL_AND_OUTLINE,
         verticalOrigin: Cesium.VerticalOrigin.BOTTOM,
-        scaleByDistance: new Cesium.NearFarScalar(400, 1.05, 90000, 0.42),
-        disableDepthTestDistance: 1200,
+        scaleByDistance: row.kind === 'road'
+          ? new Cesium.NearFarScalar(200, 1, 1800, 0.62)
+          : new Cesium.NearFarScalar(400, 1.05, 90000, 0.42),
+        distanceDisplayCondition: row.kind === 'road'
+          ? new Cesium.DistanceDisplayCondition(0, 1800)
+          : undefined,
+        disableDepthTestDistance: row.kind === 'road' ? 700 : 1200,
       });
     }
   }
@@ -1156,6 +1215,7 @@ export function mountCesium(
   const stopLight = subscribeLighting(() => { applyLight(); schedule(); });
   const stopXray = subscribeXray(() => schedule());
 
+  applyLight(options.view);
   applyLook(options.view, false);
   options.onReady();
 
@@ -1307,8 +1367,15 @@ export function mountCesium(
     const patched = provider as unknown as { requestImage: typeof provider.requestImage };
     patched.requestImage = (x, y, level, request) => {
       const pending = inner(x, y, level, request);
-      if (!pending) return pending;
-      return Promise.resolve(pending).then((image) => toneTile(image as CanvasImageSource)).catch(() => emptyTile());
+      if (!pending) return undefined;
+      // A resolved transparent canvas is a successful tile, so Cesium drops
+      // the parent and leaves a hard hole. Failures and cancellations reject
+      // and the coarser tile keeps showing until this one arrives.
+      return Promise.resolve(pending).then((image) => {
+        if (!image) return undefined;
+        if (request && request.state === Cesium.RequestState.CANCELLED) return undefined;
+        return toneTile(image as CanvasImageSource);
+      });
     };
     return target.imageryLayers.addImageryProvider(provider);
   }
@@ -1320,13 +1387,6 @@ function cleanKv(value: unknown): number | null {
   return n;
 }
 
-function emptyTile(): HTMLCanvasElement {
-  const canvas = document.createElement('canvas');
-  canvas.width = 256;
-  canvas.height = 256;
-  return canvas;
-}
-
 function toneTile(source: CanvasImageSource): HTMLCanvasElement {
   const width = 'width' in source ? Number(source.width) : 256;
   const height = 'height' in source ? Number(source.height) : 256;
@@ -1334,12 +1394,37 @@ function toneTile(source: CanvasImageSource): HTMLCanvasElement {
   canvas.width = Math.max(1, width);
   canvas.height = Math.max(1, height);
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
-  if (!ctx) return canvas;
+  if (!ctx) throw new Error('VIIRS canvas unavailable');
+  // The bitmap is already the orientation Cesium uploaded. Flipping it here
+  // would mirror the tile and open a dark band on the Denver side of 40°N.
   ctx.drawImage(source, 0, 0, canvas.width, canvas.height);
   const image = ctx.getImageData(0, 0, canvas.width, canvas.height);
   paintViirsAmber(image.data);
+  sealViirsEdges(image.data, canvas.width, canvas.height);
   ctx.putImageData(image, 0, 0);
   return canvas;
+}
+
+function writeScatter(target: Cesium.Cartesian3 | undefined, rgb: readonly [number, number, number]): void {
+  if (!target) return;
+  target.x = rgb[0];
+  target.y = rgb[1];
+  target.z = rgb[2];
+}
+
+/** Cesium drops clockwise footprints. GeoJSON outers are already CCW; this covers the rest. */
+function ccwFlat(flat: number[]): number[] {
+  const n = Math.floor(flat.length / 2);
+  if (n < 3) return flat;
+  let sum = 0;
+  for (let i = 0; i < n; i++) {
+    const j = (i + 1) % n;
+    sum += flat[i * 2] * flat[j * 2 + 1] - flat[j * 2] * flat[i * 2 + 1];
+  }
+  if (sum >= 0) return flat;
+  const rev: number[] = [];
+  for (let i = n - 1; i >= 0; i--) rev.push(flat[i * 2], flat[i * 2 + 1]);
+  return rev;
 }
 
 /** Light travels down and from the east, about 50° above the horizon. */
@@ -1358,14 +1443,11 @@ function shiftMeters(lng: number, lat: number, eastM: number, northM: number): [
   ];
 }
 
-async function loadVectors(box: BBox, view: CameraView, signal: AbortSignal): Promise<VectorItem[]> {
-  const z = roadTileZoom(view.zoom);
-  const placeZ = z === 0 && view.zoom >= 4 ? Math.min(8, Math.max(4, Math.round(view.zoom))) : 0;
-  const useZ = z || placeZ;
-  if (!useZ) return [];
-  const template = await vectorTemplate();
-  const aim = headingAim(view.lon, view.lat, view.bearing, box);
-  const tiles = coveringTiles(box.west, box.south, box.east, box.north, useZ, aim.lon, aim.lat, z >= 13 ? 64 : z ? 24 : 8);
+async function fetchVectorTiles(
+  template: string,
+  tiles: { z: number; x: number; y: number }[],
+  signal: AbortSignal,
+): Promise<VectorItem[]> {
   const items: VectorItem[] = [];
   await Promise.all(tiles.map(async (tile) => {
     if (signal.aborted) return;
@@ -1374,10 +1456,35 @@ async function loadVectors(box: BBox, view: CameraView, signal: AbortSignal): Pr
       const res = await fetch(url, { signal });
       if (!res.ok) return;
       const buf = new Uint8Array(await res.arrayBuffer());
+      if (buf.length < 8) return;
       items.push(...readVectorTile(buf, tile.z, tile.x, tile.y));
     } catch {
       /* a missed tile leaves a gap, not a crash */
     }
   }));
+  return items;
+}
+
+async function loadVectors(box: BBox, view: CameraView, signal: AbortSignal): Promise<VectorItem[]> {
+  const z = roadTileZoom(view.zoom);
+  const placeZ = z === 0 && view.zoom >= 4 ? Math.min(8, Math.max(4, Math.round(view.zoom))) : 0;
+  const useZ = z || placeZ;
+  if (!useZ) return [];
+  const template = await vectorTemplate();
+  const aim = headingAim(view.lon, view.lat, view.bearing, box);
+  const tiles = coveringTiles(box.west, box.south, box.east, box.north, useZ, aim.lon, aim.lat, z >= 13 ? 64 : z ? 24 : 8);
+  const items = await fetchVectorTiles(template, tiles, signal);
+  // The building layer at zoom 13 is a thin subset. Footprints live at 14,
+  // in a disk around the camera rather than out at the horizon.
+  if (view.zoom >= 13 && useZ < 14) {
+    const radius = 1800;
+    const dLat = radius / 110540;
+    const dLng = radius / (111320 * Math.max(0.2, Math.cos((view.lat * Math.PI) / 180)));
+    const extra = coveringTiles(view.lon - dLng, view.lat - dLat, view.lon + dLng, view.lat + dLat, 14, view.lon, view.lat, 9);
+    const footprints = (await fetchVectorTiles(template, extra, signal)).filter((item) => item.kind === 'building');
+    if (footprints.length) {
+      return items.filter((item) => item.kind !== 'building').concat(footprints);
+    }
+  }
   return items;
 }

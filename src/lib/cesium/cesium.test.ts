@@ -9,7 +9,13 @@ import {
   DAY_ASPHALT,
   DAY_ASPHALT_DARK,
   DAY_ASPHALT_LIGHT,
+  DAY_BLOOM_ENABLED,
+  DAY_IMAGERY,
   EXAGGERATION_DEFAULT,
+  MOON_LIGHT,
+  NIGHT_ATMOSPHERE,
+  NIGHT_EXPOSURE,
+  NIGHT_GROUND,
   NIGHT_HORIZON,
   NIGHT_IMAGERY,
   NIGHT_ROOF,
@@ -17,9 +23,12 @@ import {
   NIGHT_ROOF_LIGHT,
   NIGHT_SKY,
   NIGHT_WALL,
+  VIIRS_MAX_LEVEL,
+  VIIRS_URL,
   cleanVoltage,
   clearUnlitMarble,
   farLineOpacity,
+  sealViirsEdges,
   fogDensity,
   globeLighting,
   lineColor,
@@ -30,7 +39,7 @@ import {
   viirsAmberRgba,
   waterHex,
 } from './style';
-import { padBoxTowardHeading } from './tiles';
+import { lngLatToTile, padBoxTowardHeading, roadTileZoom, tileBounds } from './tiles';
 import { cropHeights, decodeTerrarium, parentSample, terrariumHeight } from './terrarium';
 import { paintSpill, valleySpill } from './valley';
 import { acceptedWaterMains, buildXrayGeometry } from './xrayGeom';
@@ -155,8 +164,17 @@ test('night water, marble continuity, and voltage stay distinct', () => {
   assert.ok(NIGHT_IMAGERY.brightness >= 0.8 && NIGHT_IMAGERY.brightness <= 1.35);
   assert.ok(NIGHT_IMAGERY.contrast <= 1.05);
   assert.ok(BLOOM.brightness >= -0.04 && BLOOM.brightness <= 0);
+  assert.equal(DAY_BLOOM_ENABLED, false);
+  assert.ok(DAY_IMAGERY.brightness >= 0.85 && DAY_IMAGERY.brightness <= 0.9);
+  assert.equal(DAY_IMAGERY.contrast, 1.05);
+  assert.equal(NIGHT_EXPOSURE, 1);
   assert.equal(NIGHT_SKY.toLowerCase(), '#08101d');
-  assert.equal(NIGHT_HORIZON.toLowerCase(), '#16243a');
+  assert.equal(NIGHT_HORIZON.toLowerCase(), '#0f192b');
+  assert.equal(NIGHT_GROUND.toLowerCase(), '#1a202a');
+  assert.equal(MOON_LIGHT.color.toLowerCase(), '#708ab5');
+  assert.equal(NIGHT_ATMOSPHERE.skySaturation, 0);
+  assert.ok(NIGHT_ATMOSPHERE.lightIntensity <= 2.5);
+  assert.ok(NIGHT_ATMOSPHERE.rayleigh[2] / NIGHT_ATMOSPHERE.rayleigh[0] < 3.5);
   const marble = new Uint8ClampedArray([8, 8, 10, 30, 255, 148, 48, 90]);
   clearUnlitMarble(marble);
   assert.equal(marble[3], 0);
@@ -167,6 +185,17 @@ test('night water, marble continuity, and voltage stay distinct', () => {
   assert.ok(cyan[3] > 180 && cyan[3] <= 217);
   const dim = viirsAmberRgba(4, 4, 6);
   assert.equal(dim[3], 0);
+  const seam = new Uint8ClampedArray(8 * 4);
+  seam[4] = 255;
+  seam[5] = 174;
+  seam[6] = 66;
+  seam[7] = 200;
+  sealViirsEdges(seam, 2, 2);
+  assert.equal(seam[3], 200);
+  assert.equal(seam[0], 255);
+  const darkEdge = new Uint8ClampedArray(8 * 4);
+  sealViirsEdges(darkEdge, 2, 2);
+  assert.equal(darkEdge[3], 0);
   const bright = viirsAmberRgba(255, 255, 255);
   assert.equal(bright[0], 255);
   assert.equal(bright[1], 174);
@@ -205,6 +234,29 @@ test('night water, marble continuity, and voltage stay distinct', () => {
   assert.equal(padded.east, box.east);
   assert.equal(padded.north, box.north);
   assert.equal(padded.south, box.south);
+});
+
+test('VIIRS level 8 meets across Denver and the Longmont row', () => {
+  assert.equal(VIIRS_MAX_LEVEL, 8);
+  assert.ok(VIIRS_URL.includes('VIIRS_Black_Marble'));
+  assert.ok(VIIRS_URL.includes('GoogleMapsCompatible_Level8/{z}/{y}/{x}.png'));
+  const boulder = lngLatToTile(-105, 40, 8);
+  const denver = lngLatToTile(-105, 39.75, 8);
+  assert.equal(boulder.x, 53);
+  assert.equal(denver.x, 53);
+  assert.equal(boulder.y + 1, denver.y);
+  const upper = tileBounds(8, boulder.x, boulder.y);
+  const lower = tileBounds(8, denver.x, denver.y);
+  assert.ok(Math.abs(upper.south - lower.north) < 1e-9);
+  assert.ok(upper.south > 39.85 && upper.south < 40.05);
+  assert.ok(upper.north > 40.3);
+  const parentNorth = lngLatToTile(-105, 40, 7);
+  const parentSouth = lngLatToTile(-105, 39.75, 7);
+  assert.equal(parentNorth.x, parentSouth.x);
+  assert.equal(parentNorth.y, parentSouth.y);
+  assert.equal(parentNorth.x, 26);
+  assert.equal(roadTileZoom(13.4), 13);
+  assert.equal(roadTileZoom(15.8), 14);
 });
 
 test('x-ray keeps buried planning notes and drops mains without a source and date', () => {

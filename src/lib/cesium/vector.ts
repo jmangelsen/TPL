@@ -39,13 +39,22 @@ export function readVectorTile(buffer: Uint8Array, z: number, x: number, y: numb
       if (!kind) continue;
       const lines = linesOf(geometry);
       if (!lines.length) continue;
-      out.push({
+      const item = {
         kind,
         cls: String(props.class ?? props.subclass ?? ''),
         name: primaryName(String(props.name ?? props['name:latin'] ?? '')),
-        lines,
         heightM: buildingHeight(props),
-      });
+      };
+      // OpenMapTiles stores a whole neighborhood as one MultiPolygon.
+      // One item per ring, or the drawer only extrudes the first footprint.
+      if (kind === 'building') {
+        if (props.hide_3d === true || props.hide_3d === 'true') continue;
+        for (const line of lines) {
+          if (line.length >= 3) out.push({ ...item, lines: [line] });
+        }
+        continue;
+      }
+      out.push({ ...item, lines });
     }
   };
   take('transportation', (props, geom) => {
