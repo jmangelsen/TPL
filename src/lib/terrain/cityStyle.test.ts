@@ -11,6 +11,8 @@ import {
   WATER_EDGE,
   WATER_FILL,
   WATERWAY_COLOR,
+  waterBodyColor,
+  waterClock,
   basemapWaterwayWidth,
   waterwayWidthPx,
   edgeColor,
@@ -125,6 +127,12 @@ function near(actual: number, expected: number, tol: number, msg: string): void 
   const hex = (c: [number, number, number, number]) => `#${c.slice(0, 3).map((n) => n.toString(16).padStart(2, '0')).join('')}`;
   assert(!conflictsWithVoltage(hex(WATER_FILL)) && !conflictsWithVoltage(hex(WATERWAY_COLOR)), 'water stays out of the voltage yellow and orange');
   assert(WATER_FILL[2] > WATER_FILL[0] + 50 && WATER_FILL[0] > 60 && WATER_FILL[3] > 180 && WATER_FILL[3] < 235, 'lakes are a light natural blue, not an opaque navy slab');
+  assert(waterClock(0) === 'day' && waterClock(0.4) === 'dusk' && waterClock(1) === 'night', 'water follows day, dusk, and night');
+  const duskLake = waterBodyColor(0.4).fill;
+  const nightLake = waterBodyColor(1).fill;
+  assert(nightLake[2] < 70 && nightLake[0] < 30 && nightLake[2] > nightLake[0] + 20, 'night water is a dark blue');
+  assert(duskLake[2] < WATER_FILL[2] && duskLake[2] > nightLake[2], 'dusk water sits between day and night');
+  assert(!conflictsWithVoltage(hex(duskLake)) && !conflictsWithVoltage(hex(nightLake)), 'dusk and night water stay off the voltage hues');
   assert(!conflictsWithVoltage(BASEMAP_WATER) && !conflictsWithVoltage(BASEMAP_WATERWAY), 'basemap water stays out of the voltage yellow and orange');
   const basemapLake = Number.parseInt(BASEMAP_WATER.slice(1), 16);
   assert(((basemapLake >> 16) & 255) > 40 && (basemapLake & 255) > 100, 'basemap lakes are a lighter blue, not the near-black navy');

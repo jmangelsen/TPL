@@ -121,6 +121,8 @@ test('hypsometry leaves the plains clear and snows only the highest peaks', () =
   assert.ok(forest && /34,\s*68,\s*38/.test(forest[1]));
   assert.ok(rock && !/228|246/.test(rock[1]));
   assert.ok(snow && /228|246/.test(snow[1]));
+  const voidStop = HYPSO_STOPS.find(([stop]) => stop >= 5000);
+  assert.ok(voidStop && /,\s*0\)$/.test(voidStop[1]), 'a void elevation does not paint snow');
   const expr = hypsometricExpression();
   assert.equal(expr[0], 'interpolate');
   assert.ok(expr.includes(3950));

@@ -10,6 +10,7 @@ import { CORRIDOR_BLEND_MAX_M, CORRIDOR_SHOULDER_M, STREET_MAX_GRADE } from './r
 
 /** Same ids as src/lib/terrain/dem.ts. Kept here so the two modules do not import each other. */
 const TERRAIN_SOURCE_ID = 'tpl-terrarium';
+const RELIEF_SOURCE_ID = 'tpl-terrarium-relief';
 const TERRAIN_TILES = 'https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png';
 
 export type TerrainPad = {
@@ -118,11 +119,15 @@ export function reloadGradedTerrain(map: MapLibreMap): void {
     reloadTimer = null;
     const live = reloadMap;
     if (!live) return;
-    const source = live.getSource(TERRAIN_SOURCE_ID) as { setTiles?: (tiles: string[]) => void } | undefined;
-    if (source?.setTiles) {
-      source.setTiles([`${gradedTerrainTiles()}?r=${revision}`]);
-      return;
+    const tiles = [`${gradedTerrainTiles()}?r=${revision}`];
+    let refreshed = false;
+    for (const id of [TERRAIN_SOURCE_ID, RELIEF_SOURCE_ID]) {
+      const source = live.getSource(id) as { setTiles?: (tiles: string[]) => void } | undefined;
+      if (!source?.setTiles) continue;
+      source.setTiles(tiles);
+      refreshed = true;
     }
+    if (refreshed) return;
     const style = live.style as unknown as { sourceCaches?: Record<string, { clearTiles?: () => void }> };
     style?.sourceCaches?.[TERRAIN_SOURCE_ID]?.clearTiles?.();
     live.triggerRepaint();

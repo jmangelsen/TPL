@@ -1152,7 +1152,7 @@ function refresh(map: MapLibreMap): void {
     const center = map.getCenter();
     requestHorizon(center.lng, center.lat, () => schedule(map, 80));
     try { syncRangeRelief(map); } catch { /* DEM source still settling */ }
-    syncPlaceLayers(map, nightT > 0.35);
+    syncPlaceLayers(map, nightT);
     try { syncPeakLayer(map); } catch { /* peak labels follow the next settle */ }
     publishMasses(map, nightT);
   } catch (err) {

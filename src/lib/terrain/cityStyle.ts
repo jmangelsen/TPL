@@ -70,6 +70,41 @@ export const WATER_FILL: [number, number, number, number] = [88, 154, 176, 214];
 export const WATER_SHEEN: [number, number, number, number] = [214, 232, 236, 40];
 export const WATER_EDGE: [number, number, number, number] = [198, 222, 228, 128];
 export const WATERWAY_COLOR: [number, number, number, number] = [112, 148, 160, 186];
+
+export type WaterClock = 'day' | 'dusk' | 'night';
+
+export function waterClock(night: number): WaterClock {
+  if (night >= 0.72) return 'night';
+  if (night >= 0.28) return 'dusk';
+  return 'day';
+}
+
+/** Day stays a light natural blue. Dusk and night step down so a pond is not a day plate. */
+export function waterBodyColor(night: number): {
+  fill: [number, number, number, number];
+  sheen: [number, number, number, number];
+  edge: [number, number, number, number];
+  way: [number, number, number, number];
+} {
+  const clock = waterClock(night);
+  if (clock === 'night') {
+    return {
+      fill: [12, 34, 48, 220],
+      sheen: [28, 52, 64, 24],
+      edge: [48, 82, 96, 120],
+      way: [36, 72, 86, 200],
+    };
+  }
+  if (clock === 'dusk') {
+    return {
+      fill: [30, 66, 84, 214],
+      sheen: [80, 112, 124, 30],
+      edge: [90, 124, 136, 120],
+      way: [64, 104, 120, 190],
+    };
+  }
+  return { fill: WATER_FILL, sheen: WATER_SHEEN, edge: WATER_EDGE, way: WATERWAY_COLOR };
+}
 /** Basemap lakes. Lighter than the old near-black navy, still clear of the voltage hues. */
 export const BASEMAP_WATER = '#3f7386';
 export const BASEMAP_WATERWAY = '#7094a0';

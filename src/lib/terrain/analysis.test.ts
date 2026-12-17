@@ -24,11 +24,14 @@ import {
 } from './blackMarble.ts';
 import {
   capByTile,
+  capLampRadius,
   cityRadianceFromLuma,
   distanceOpacity,
   horizonSeam,
   keepLamp,
   lampPoolScale,
+  lampRadiusCap,
+  lampSpriteRadius,
   midZoomDim,
   lampGain,
   lampReach,
@@ -39,6 +42,7 @@ import {
   radianceUnitFromLuma,
   roadLights,
   roadTileCovered,
+  siteLight,
   styleLamp,
   type NightPoint,
 } from './nightPoints.ts';
@@ -321,6 +325,20 @@ function near(actual: number, expected: number, tol: number, msg: string): void 
   const mid = roadLights('residential', line, 13.4, 39.74, () => 0.6);
   assert(close.length >= mid.length && mid.length > 0, 'zooming from z13 to z15 does not drop lamps');
   assert(styleLamp(-104.99, 39.74, 'arterial', 1).haloPx * lampPoolScale(15.2) >= 8, 'a z15 pool covers enough ground to read');
+  assert(lampRadiusCap(13.4) <= 9 && lampRadiusCap(13.4) >= 6, 'z13 lamps stay a small pool');
+  assert(capLampRadius(13.4, 40) === lampRadiusCap(13.4), 'a 40 px halo is cut down to the cap');
+  const capped = roadLights('residential', line, 13.4, 39.74, () => 0.6);
+  assert(capped.length > 0 && capped.every((point) => point.haloPx <= lampRadiusCap(13.4) + 0.01), 'street halos respect the pixel cap');
+  const yard = siteLight('substation', -105.11, 40.16, 13.4, () => 0.9);
+  assert(yard != null && yard.haloPx <= lampRadiusCap(13.4) + 0.01, 'a facility light is not a block-sized disc');
+  const nearField = { lng: -104.98, lat: 39.74, nearM: 2000, fullM: 8000, outerM: 14000 };
+  const farField = { lng: -105.08, lat: 39.74, nearM: 2000, fullM: 8000, outerM: 14000 };
+  const beside = roadLights('residential', line, 13.4, 39.74, () => 0.9, undefined, nearField);
+  const distant = roadLights('residential', line, 13.4, 39.74, () => 0.9, undefined, farField);
+  assert(beside.some((point) => point.haloPx > 6), 'a lamp next to the camera keeps a small pool');
+  assert(distant.length > 0 && distant.every((point) => point.haloPx <= 4), 'lamps a few kilometers out stay pinpoints');
+  assert(lampSpriteRadius(13.4, 500, 40) === lampRadiusCap(13.4), 'a near halo still hits the zoom cap');
+  assert(lampRadiusCap(14.6) <= 4.5 && lampRadiusCap(15.2) <= 4.5, 'street zoom shrinks the pool so it does not paint the asphalt');
   assert(streetColor('primary', settledRoadNight(0, true)) === streetColor('primary', 1), 'night color survives a day-factor follow-up');
   const covered = [
     'highway_minor',

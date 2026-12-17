@@ -1,4 +1,5 @@
 import type { Map as MaplibreMap } from 'maplibre-gl';
+import { ensureVectorGround, groundClock } from '../../../lib/terrain/groundStyle';
 import { firstOverlayId } from './order';
 
 const COVER_SOURCE = 'tpl-worldcover';
@@ -22,6 +23,18 @@ const NAIP_TILES = [
  */
 export function groundPlateOpacity(_night = 0): number {
   return 0;
+}
+
+/**
+ * Realistic night keeps the photo as a dim hint. A white NAIP road at full
+ * brightness is the wide band. The vector asphalt, same colors as Analysis,
+ * is what reads as the road.
+ */
+export function aerialDrapePaint(night: number): { opacity: number; brightnessMax: number; saturation: number; contrast: number } {
+  const clock = groundClock(night);
+  if (clock === 'night') return { opacity: 0.22, brightnessMax: 0.14, saturation: -0.85, contrast: -0.35 };
+  if (clock === 'dusk') return { opacity: 0.55, brightnessMax: 0.48, saturation: -0.4, contrast: -0.1 };
+  return { opacity: 0.9, brightnessMax: 1, saturation: 0, contrast: 0 };
 }
 
 function dropPlate(map: MaplibreMap): void {
@@ -64,13 +77,21 @@ export function syncLongmontGround(
   }
   const night = opts.night ?? 0;
   // Realistic drapes the public USGS / NAIP imagery. Analysis stays on the vector ground.
-  // Night pulls the photo down so it follows the clock instead of staying a day plate.
+  // Night pulls the photo down so a concrete road cannot outshine the asphalt ribbons.
   const showAerial = opts.rich && !opts.satellite;
   map.setLayoutProperty(NAIP_LAYER, 'visibility', showAerial ? 'visible' : 'none');
+  try { ensureVectorGround(map, night); } catch { /* vector source still loading */ }
   if (!showAerial) return;
-  const dusk = night >= 0.28 && night < 0.72;
-  map.setPaintProperty(NAIP_LAYER, 'raster-opacity', night >= 0.72 ? 0.34 : dusk ? 0.62 : 0.9);
-  map.setPaintProperty(NAIP_LAYER, 'raster-saturation', night >= 0.28 ? -0.55 : 0);
-  map.setPaintProperty(NAIP_LAYER, 'raster-brightness-max', night >= 0.72 ? 0.28 : dusk ? 0.62 : 1);
+  const paint = aerialDrapePaint(night);
+  map.setPaintProperty(NAIP_LAYER, 'raster-opacity', paint.opacity);
+  map.setPaintProperty(NAIP_LAYER, 'raster-saturation', paint.saturation);
+  map.setPaintProperty(NAIP_LAYER, 'raster-contrast', paint.contrast);
+  map.setPaintProperty(NAIP_LAYER, 'raster-brightness-max', paint.brightnessMax);
   map.setPaintProperty(NAIP_LAYER, 'raster-brightness-min', 0);
+  const firstRoad = (map.getStyle()?.layers ?? []).find((layer) =>
+    layer.type === 'line' && layer.id.startsWith('highway_') && !layer.id.includes('name'),
+  );
+  if (firstRoad) {
+    try { map.moveLayer(NAIP_LAYER, firstRoad.id); } catch { /* style settling */ }
+  }
 }

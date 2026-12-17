@@ -33,7 +33,7 @@ import { keepVisibleLabels, labelBox, setPlaceLabelBoxes } from '../map/labelCol
 import { PLACE_NOTE_HALO_PX, PLACE_NOTE_LIFT_M, PLACE_NOTE_MAX_WIDTH_EM, PLACE_NOTE_OFFSET, PLANNING_NOTE, placeNoteAnchor, primaryName, selectPlaceLabels, showsPlanningTag, UNMAPPED_MIN_ZOOM } from '../map/labels';
 import { cssLabelSize, projectLabel, type StreetView } from '../terrain/streetLabels';
 import { sampleSeatingTerrain } from '../terrain/drawnElevation';
-import { WATER_EDGE, WATER_FILL, WATER_SHEEN, WATERWAY_COLOR, waterwayWidthPx } from '../terrain/cityStyle';
+import { waterBodyColor, waterClock, waterwayWidthPx } from '../terrain/cityStyle';
 import { cleanLineElevations, shorelineElevation, waterParts } from '../terrain/surfaceHeights';
 
 export type PlaceBBox = { id: string; west: number; south: number; east: number; north: number };
@@ -507,7 +507,7 @@ function publish(next: Layer[]): void {
 }
 
 /** Lamps, local water, substations, and lines that have no mapped structures. */
-export function syncPlaceLayers(map: { getBounds: () => { getWest: () => number; getSouth: () => number; getEast: () => number; getNorth: () => number }; getCenter: () => { lng: number; lat: number }; getZoom: () => number; getTerrain?: () => { exaggeration?: number } | null; queryTerrainElevation?: (lngLat: [number, number]) => number | null }, night = false): void {
+export function syncPlaceLayers(map: { getBounds: () => { getWest: () => number; getSouth: () => number; getEast: () => number; getNorth: () => number }; getCenter: () => { lng: number; lat: number }; getZoom: () => number; getTerrain?: () => { exaggeration?: number } | null; queryTerrainElevation?: (lngLat: [number, number]) => number | null }, night: number | boolean = false): void {
   const bounds = map.getBounds();
   const bbox: BBox = { west: bounds.getWest(), south: bounds.getSouth(), east: bounds.getEast(), north: bounds.getNorth() };
   const place = placeHits(bbox);
@@ -518,7 +518,9 @@ export function syncPlaceLayers(map: { getBounds: () => { getWest: () => number;
   }
   const zoom = map.getZoom();
   const exaggeration = map.getTerrain?.()?.exaggeration ?? 1;
-  const key = `${place.id}|${night ? 1 : 0}|${Math.round(zoom)}|${exaggeration.toFixed(2)}|${map.getCenter().lng.toFixed(2)}|${map.getCenter().lat.toFixed(2)}`;
+  const depth = typeof night === 'boolean' ? (night ? 1 : 0) : night;
+  const water = waterBodyColor(depth);
+  const key = `${place.id}|${waterClock(depth)}|${Math.round(zoom)}|${exaggeration.toFixed(2)}|${map.getCenter().lng.toFixed(2)}|${map.getCenter().lat.toFixed(2)}`;
   if (key === layerKey && layerCache.length) return;
   void loadPlace(place).then((extract) => {
     const terrain = (lng: number, lat: number) => sampleSeatingTerrain(map as never, lng, lat);
@@ -528,7 +530,7 @@ export function syncPlaceLayers(map: { getBounds: () => { getWest: () => number;
       const z = terrain(lng, lat);
       if (z == null) continue;
       const far = zoom < 13 || haversineM([lng, lat], [center.lng, center.lat]) > 1600;
-      const alpha = night ? (far ? 28 : 62) : far ? 36 : 0;
+      const alpha = depth >= 0.35 ? (far ? 28 : 62) : far ? 36 : 0;
       lamps.push({
         position: [lng, lat, z + (far ? 2 : 8)],
         glow: [WARM[0], WARM[1], WARM[2], alpha],
@@ -539,7 +541,7 @@ export function syncPlaceLayers(map: { getBounds: () => { getWest: () => number;
     const waterLines: SeatedPath[] = [];
     for (const way of extract.waterWays) {
       const path = seatPath(way.geom, terrain, 0.6);
-      if (path) waterLines.push({ path, width: waterwayWidthPx(way.waterway, zoom), color: WATERWAY_COLOR });
+      if (path) waterLines.push({ path, width: waterwayWidthPx(way.waterway, zoom), color: water.way });
     }
     const waterBodies: SeatedWater[] = [];
     for (const area of extract.waterAreas) {
@@ -652,8 +654,8 @@ export function syncPlaceLayers(map: { getBounds: () => { getWest: () => number;
         pickable: false,
         getPolygonOffset: () => [-3, -3],
         getPolygon: (row) => row.polygon,
-        getFillColor: WATER_FILL,
-        getLineColor: WATER_EDGE,
+        getFillColor: water.fill,
+        getLineColor: water.edge,
         getLineWidth: 2.6,
         lineWidthUnits: 'pixels',
         lineWidthMinPixels: 1,
@@ -667,7 +669,7 @@ export function syncPlaceLayers(map: { getBounds: () => { getWest: () => number;
         pickable: false,
         getPolygonOffset: () => [-4, -4],
         getPolygon: (row) => row.polygon,
-        getFillColor: WATER_SHEEN,
+        getFillColor: water.sheen,
       }),
       new PathLayer<SeatedPath>({
         id: 'tpl-place-distribution',
@@ -747,9 +749,12 @@ export function syncPlaceLayers(map: { getBounds: () => { getWest: () => number;
         id: 'tpl-place-lamp-glow',
         data: lamps.filter((lamp) => lamp.glow[3] > 0),
         pickable: false,
+        billboard: true,
         radiusUnits: 'pixels',
+        radiusMinPixels: 0.8,
+        radiusMaxPixels: 4.5,
         getPosition: (row) => row.position,
-        getRadius: (row) => (row.near ? 5 : 2.2),
+        getRadius: (row) => (row.near ? 4.2 : 2.2),
         getFillColor: (row) => row.glow,
       }),
     ];

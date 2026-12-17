@@ -3,7 +3,6 @@ import { ScatterplotLayer } from '@deck.gl/layers';
 import type { Map } from 'maplibre-gl';
 import { PbfReader } from 'pbf';
 import { DC3D_CAMPUSES } from '../../data/dc3d/campuses';
-import { toneFromUnit } from './blackMarble';
 import { insideMappedLamps } from '../places/localExtract';
 import { sampleSeatingTerrain } from './drawnElevation';
 import { snapRoadEdge } from './roadSeat';
@@ -14,7 +13,6 @@ import {
   lightsPerTile,
   pointLightsOn,
   cityRadianceFromLuma,
-  radianceUnitFromLuma,
   ringCentroid,
   roadKind,
   roadLights,
@@ -25,9 +23,10 @@ import {
   horizonSeam,
   roadTileCovered,
   horizonTileZoom,
+  lampRadiusCap,
+  lampSpriteRadius,
   lampReach,
   lngLatToTile,
-  marbleBeyondLamps,
   distanceOpacity,
   LAMP_HARD_CAP,
   lampChunkSize,
@@ -426,15 +425,6 @@ async function radianceFor(box: LineBounds): Promise<(lng: number, lat: number) 
   };
 }
 
-function sampleLuma(lng: number, lat: number): number {
-  const { x, y, u, v } = z8(lng, lat);
-  const tile = lumaTiles.get(`${x}/${y}`);
-  if (!tile) return 0;
-  const px = Math.min(tile.width - 1, Math.max(0, Math.floor(u * tile.width)));
-  const py = Math.min(tile.height - 1, Math.max(0, Math.floor(v * tile.height)));
-  return tile.luma[py * tile.width + px];
-}
-
 function visiblePoints(
   zoom: number,
   box: LineBounds,
@@ -462,6 +452,7 @@ function visiblePoints(
     const light = siteLight(item.site, item.lng, item.lat, zoom, radiance);
     if (!light) continue;
     const dist = groundMeters(field.lng, field.lat, light.lng, light.lat);
+    light.haloPx = lampSpriteRadius(zoom, dist, light.haloPx);
     const opacity = distanceOpacity(dist, field.fullM, field.outerM);
     if (opacity < 0.04) continue;
     place(fadeLamp(light, opacity), false);
@@ -469,45 +460,9 @@ function visiblePoints(
   return capByTile(gathered, lightsPerTile(zoom));
 }
 
-function paintHorizon(map: Map, box: LineBounds, field: LampField, night: number): void {
-  const size = 160;
-  const canvas = document.createElement('canvas');
-  canvas.width = size;
-  canvas.height = size;
-  const ctx = canvas.getContext('2d', { willReadFrequently: true });
-  if (!ctx) return;
-  const image = ctx.createImageData(size, size);
-  const spanLng = box.east - box.west;
-  const spanLat = box.north - box.south;
-  if (spanLng <= 0 || spanLat <= 0) return;
-  for (let y = 0; y < size; y++) {
-    const lat = box.north - (y / (size - 1)) * spanLat;
-    for (let x = 0; x < size; x++) {
-      const lng = box.west + (x / (size - 1)) * spanLng;
-      const mask = marbleBeyondLamps(groundMeters(field.lng, field.lat, lng, lat), field.fullM, field.outerM) * night;
-      if (mask < 0.03) continue;
-      const tone = toneFromUnit(radianceUnitFromLuma(sampleLuma(lng, lat)));
-      const i = (y * size + x) * 4;
-      image.data[i] = tone[0];
-      image.data[i + 1] = tone[1];
-      image.data[i + 2] = tone[2];
-      image.data[i + 3] = Math.round(tone[3] * mask);
-    }
-  }
-  ctx.putImageData(image, 0, 0);
-  const token = generation;
-  void createImageBitmap(canvas).then((bitmap) => {
-    if (token !== generation || !wasOn) {
-      bitmap.close();
-      return;
-    }
-    syncHorizonMarble(map, [
-      [box.west, box.north],
-      [box.east, box.north],
-      [box.east, box.south],
-      [box.west, box.south],
-    ], bitmap);
-  }).catch(() => { /* the next rebuild paints again */ });
+function paintHorizon(map: Map): void {
+  // The image plate is gone. This only clears one a hot session may still hold.
+  syncHorizonMarble(map);
 }
 
 function drawnAt(map: Map, lng: number, lat: number): number | null {
@@ -587,20 +542,25 @@ function publish(map: Map, data: Seated[], note: string): void {
     return;
   }
   const chunks = chunkPairs(data, lampChunkSize(elementLimit(map)));
+  const cap = lampRadiusCap(map.getZoom());
   try {
     setNightDeckLayers(chunks.map((rows, index) => {
       // Scatterplot's prop type omits material. Pass it in the constructor so the
       // frozen props object already carries unlit. Assigning it afterwards throws.
+      // Billboard keeps the radius in screen pixels. Flat on the ground, a pixel
+      // radius becomes a disc that grows in the foreground (the tan blocks).
       return new ScatterplotLayer<Seated>({
         id: `tpl-night-points-${index}`,
         data: rows,
         pickable: false,
         stroked: false,
+        billboard: true,
         radiusUnits: 'pixels',
-        radiusMinPixels: 1.8,
+        radiusMinPixels: 0.8,
+        radiusMaxPixels: cap,
         getPosition: (d) => d.position,
         getFillColor: (d) => premultiplyLamp(d.color),
-        getRadius: (d) => d.radius,
+        getRadius: (d) => (d.radius > cap ? cap : d.radius),
         parameters: LAMP_BLEND,
         material: {
           unlit: true,
@@ -700,7 +660,7 @@ async function rebuild(map: Map): Promise<void> {
     const loaded = loadedRoadTiles(map);
     // Paint from tiles already on the map before any network fetch, so N shows lamps within a frame.
     const quick = emit(map, zoom, box, field, loaded, cachedRadiance(box), 'quick');
-    paintHorizon(map, box, field, 1);
+    paintHorizon(map);
     if (quick.lamps > 0 && quick.missed < Math.max(8, quick.lamps * 0.45) && quick.fallbacks < quick.lamps * 0.5) {
       seatTries = 0;
       needsSeat = false;
@@ -716,7 +676,7 @@ async function rebuild(map: Map): Promise<void> {
     const radiance = await radianceFor(box);
     if (token !== generation || !wasOn) return;
     const full = emit(map, zoom, box, field, loadedRoadTiles(map), radiance, ready);
-    paintHorizon(map, box, field, 1);
+    paintHorizon(map);
     if (full.lamps > 0 && full.missed < Math.max(8, full.lamps * 0.45)) {
       seatTries = 0;
       needsSeat = full.fallbacks > full.lamps * 0.5;

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { GROUND_PAINT, groundClock, groundPaintConflicts } from './groundStyle.ts';
+import { GROUND_PAINT, groundClock, groundPaintConflicts, reliefOpacity, terrainLodOverride } from './groundStyle.ts';
 
 assert.equal(groundClock(0), 'day');
 assert.equal(groundClock(0.4), 'dusk');
@@ -19,8 +19,13 @@ for (const clock of ['day', 'dusk', 'night'] as const) {
 }
 
 const dayWater = Number.parseInt(GROUND_PAINT.day.water.slice(1), 16) & 255;
+const duskWater = Number.parseInt(GROUND_PAINT.dusk.water.slice(1), 16) & 255;
 const nightWater = Number.parseInt(GROUND_PAINT.night.water.slice(1), 16) & 255;
-assert.ok(nightWater < dayWater, 'night water is darker than day water');
+assert.ok(nightWater < duskWater && duskWater < dayWater, 'dusk sits between day and night water');
 assert.notEqual(GROUND_PAINT.day.background, GROUND_PAINT.night.background);
+assert.equal(terrainLodOverride(), null);
+assert.equal(reliefOpacity(0, 0), 1);
+assert.ok(reliefOpacity(0, 68) < 0.8 && reliefOpacity(0, 68) > 0.6, 'a pitched view dims the far tint and keeps the mesh');
+assert.ok(reliefOpacity(1, 68) < reliefOpacity(1, 0));
 
 console.log('ground style tests passed');
