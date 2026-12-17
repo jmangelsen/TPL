@@ -30,14 +30,11 @@ import {
 } from './camera';
 import {
   ROAD_DRAPE_M,
-  ROAD_FAR_M,
-  ROAD_GLOW_FADE_M,
-  ROAD_NEAR_M,
   clipRoadLine,
   planRoads,
   roadDistance,
-  roadGlowAlpha,
-  roadPixelScale,
+  roadFarM,
+  roadWidthPx,
 } from './glow';
 import {
   AMBER_CORE,
@@ -68,15 +65,16 @@ import {
   buildingRoof,
   buildingWall,
   farLineOpacity,
-  fogDensity,
   flipImageRows,
   globeLighting,
   imageryTone,
   lineColor,
   marbleContinuity,
   NIGHT_SKY_FABRIC,
+  nightGroundHaze,
   paintViirsAmber,
   sealViirsEdges,
+  toneNightBasemap,
   plantColumnM,
   substationSizeM,
   tierMinZoom,
@@ -85,7 +83,7 @@ import {
   transmissionPixels,
   waterHex,
 } from './style';
-import { buildingTiles, coveringTiles, headingAim, padBoxTowardHeading, roadTileZoom } from './tiles';
+import { buildingTiles, coveringTiles, padBoxTowardHeading, roadTileLimit, roadTileZoom } from './tiles';
 import { createMassGeometry } from './massGeometry';
 import { appendFootprint, buildingFade, emptyMesh, footprintDistance, massBucket, type MeshDraft } from './masses';
 import { createTerrariumTerrain } from './terrain';
@@ -311,12 +309,14 @@ export function mountCesium(
   control.enableCollisionDetection = false;
   const mercator = new Cesium.WebMercatorTilingScheme();
 
-  const analysisNight = viewer.imageryLayers.addImageryProvider(new Cesium.UrlTemplateImageryProvider({
+  const nightProvider = new Cesium.UrlTemplateImageryProvider({
     url: ANALYSIS_IMAGERY,
     credit: 'Basemap: Esri, HERE, Garmin, USGS, EPA',
     maximumLevel: 16,
     tilingScheme: mercator,
-  }));
+  });
+  retoneProvider(nightProvider, toneBasemapTile);
+  const analysisNight = viewer.imageryLayers.addImageryProvider(nightProvider);
   const analysisDay = viewer.imageryLayers.addImageryProvider(new Cesium.UrlTemplateImageryProvider({
     url: ANALYSIS_DAY,
     credit: 'Basemap: Esri, HERE, Garmin, USGS, EPA',
@@ -450,11 +450,14 @@ export function mountCesium(
       view.bearing,
       distanceForZoom(view.zoom, view.lat, Math.max(640, h)),
     );
+    const cam = viewer.camera.positionCartographic;
+    const camLng = Cesium.Math.toDegrees(cam.longitude);
+    const camLat = Cesium.Math.toDegrees(cam.latitude);
     box = {
-      west: Math.min(box.west, far.lng),
-      east: Math.max(box.east, far.lng),
-      south: Math.min(box.south, far.lat),
-      north: Math.max(box.north, far.lat),
+      west: Math.min(box.west, far.lng, camLng),
+      east: Math.max(box.east, far.lng, camLng),
+      south: Math.min(box.south, far.lat, camLat),
+      north: Math.max(box.north, far.lat, camLat),
     };
     return padBoxTowardHeading(box, view.lon, view.lat, view.bearing, 2.5);
   }
@@ -526,9 +529,10 @@ export function mountCesium(
       scene.globe.vertexShadowDarkness = 0.3;
     }
     const weather = /fog|mist|haze|smoke|blizzard|snow|drizzle/i.test(headlines.join(' '));
-    scene.fog.density = weather ? fogDensity(sun, headlines) : (night ? 0.000045 : 0.000012);
-    scene.fog.minimumBrightness = night ? 0.012 : 0;
-    scene.globe.showGroundAtmosphere = true;
+    const haze = nightGroundHaze(night, weather, headlines);
+    scene.fog.density = haze.density;
+    scene.fog.minimumBrightness = 0;
+    scene.globe.showGroundAtmosphere = haze.groundAtmosphere;
     scene.globe.baseColor = Cesium.Color.fromCssColorString(night ? NIGHT_GROUND : DAY_GROUND);
     scene.backgroundColor = Cesium.Color.fromCssColorString(night ? NIGHT_SKY : '#d5dde6');
     const scatter = night ? NIGHT_ATMOSPHERE.rayleigh : DAY_RAYLEIGH;
@@ -649,34 +653,33 @@ export function mountCesium(
     const carto = viewer.camera.positionCartographic;
     const camLng = Cesium.Math.toDegrees(carto.longitude);
     const camLat = Cesium.Math.toDegrees(carto.latitude);
+    const farM = roadFarM(view.zoom);
     for (const run of planned.runs) {
       const pieces = [
-        ...clipRoadLine(run.line, camLng, camLat, ROAD_NEAR_M, ROAD_GLOW_FADE_M),
-        ...clipRoadLine(run.line, camLng, camLat, ROAD_GLOW_FADE_M, ROAD_FAR_M),
+        ...clipRoadLine(run.line, camLng, camLat, 0, 500),
+        ...clipRoadLine(run.line, camLng, camLat, 500, farM),
       ];
       for (const piece of pieces) {
         const flat = flatDegrees(piece);
         const dist = roadDistance(piece, camLng, camLat);
-        const scale = roadPixelScale(dist);
-        const fade = nightRoads ? roadGlowAlpha(dist) : 1;
-        if (fade < 0.04) continue;
+        const px = roadWidthPx(dist, run.haloPx, run.corePx);
         if (!nightRoads) {
-          const width = Math.max(2.2, (run.corePx + 1.2) * scale);
+          const width = Math.max(2.2, px.core);
           const key = `${run.asphalt}:${width.toFixed(2)}`;
           asphalt.set(key, [...(asphalt.get(key) ?? []), flat]);
           continue;
         }
-        if (run.haloAlpha * fade > 0.02) {
-          const width = Math.max(1.15, run.haloPx * scale);
-          const key = `${width.toFixed(2)}:${(run.haloAlpha * fade).toFixed(3)}`;
-          const bag = halo.get(key) ?? { width, color: unitColor(AMBER_HALO, run.haloAlpha * fade), lines: [] };
+        if (run.haloAlpha > 0.02) {
+          const width = Math.max(1.15, px.halo);
+          const key = `${width.toFixed(2)}:${run.haloAlpha.toFixed(3)}`;
+          const bag = halo.get(key) ?? { width, color: unitColor(AMBER_HALO, run.haloAlpha), lines: [] };
           bag.lines.push(flat);
           halo.set(key, bag);
         }
-        if (run.coreAlpha * fade > 0.02) {
-          const width = Math.max(1.15, run.corePx * scale);
-          const key = `${width.toFixed(2)}:${(run.coreAlpha * fade).toFixed(3)}`;
-          const bag = core.get(key) ?? { width, color: unitColor(AMBER_CORE, Math.min(0.95, run.coreAlpha * fade)), lines: [] };
+        if (run.coreAlpha > 0.02) {
+          const width = Math.max(1.15, px.core);
+          const key = `${width.toFixed(2)}:${run.coreAlpha.toFixed(3)}`;
+          const bag = core.get(key) ?? { width, color: unitColor(AMBER_CORE, Math.min(0.95, run.coreAlpha)), lines: [] };
           bag.lines.push(flat);
           core.set(key, bag);
         }
@@ -689,24 +692,6 @@ export function mountCesium(
     }
     for (const bag of halo.values()) addPolylines(bag.lines, bag.width, bag.color);
     for (const bag of core.values()) addPolylines(bag.lines, bag.width, bag.color);
-    if (nightRoads) {
-      for (const joint of planned.joints) {
-        const jointDist = haversineM([camLng, camLat], [joint.lng, joint.lat]);
-        const jointFade = roadGlowAlpha(jointDist);
-        if (jointDist < ROAD_NEAR_M || jointDist > ROAD_FAR_M || jointFade < 0.05) continue;
-        city.entities.add({
-          position: Cesium.Cartesian3.fromDegrees(joint.lng, joint.lat),
-          ellipse: {
-            semiMajorAxis: joint.radiusM,
-            semiMinorAxis: joint.radiusM,
-            material: unitColor(AMBER_CORE, joint.alpha * jointFade * Math.min(1, lights)),
-            height: 0,
-            classificationType: Cesium.ClassificationType.TERRAIN,
-            heightReference: Cesium.HeightReference.CLAMP_TO_GROUND,
-          },
-        });
-      }
-    }
     if (view.zoom >= 11) {
       const rails = items.filter((item) => item.kind === 'rail').flatMap((item) => item.lines.map(flatDegrees));
       addPolylines(rails, 1.8, unitColor(nightRoads ? '#6e675f' : '#8a8178', 0.9));
@@ -1209,6 +1194,11 @@ export function mountCesium(
     emit('idle');
     schedule();
   };
+  const onCameraChanged = () => {
+    if (applying) return;
+    userMoved = true;
+    schedule();
+  };
   function reseat() {
     if (destroyed || reseats > 10) return;
     const measured = viewer.canvas.clientHeight || host.clientHeight || 0;
@@ -1230,6 +1220,7 @@ export function mountCesium(
   const onTiles = (queued: number) => { if (queued === 0) reseat(); };
   viewer.camera.moveStart.addEventListener(onMoveStart);
   viewer.camera.moveEnd.addEventListener(onMoveEnd);
+  viewer.camera.changed.addEventListener(onCameraChanged);
   scene.globe.tileLoadProgressEvent.addEventListener(onTiles);
   const seatTimer = window.setInterval(reseat, 900);
   const stopLight = subscribeLighting(() => { applyLight(); schedule(); });
@@ -1308,6 +1299,7 @@ export function mountCesium(
       handler.destroy();
       viewer.camera.moveStart.removeEventListener(onMoveStart);
       viewer.camera.moveEnd.removeEventListener(onMoveEnd);
+      viewer.camera.changed.removeEventListener(onCameraChanged);
       scene.globe.tileLoadProgressEvent.removeEventListener(onTiles);
       if (!viewer.isDestroyed()) viewer.destroy();
     },
@@ -1407,12 +1399,48 @@ function cleanKv(value: unknown): number | null {
   return n;
 }
 
-function toneTile(source: CanvasImageSource): HTMLCanvasElement {
+function retoneProvider(
+  provider: Cesium.ImageryProvider,
+  paint: (source: CanvasImageSource) => HTMLCanvasElement,
+): void {
+  const inner = provider.requestImage.bind(provider);
+  const patched = provider as unknown as { requestImage: typeof provider.requestImage };
+  patched.requestImage = (x, y, level, request) => {
+    const pending = inner(x, y, level, request);
+    if (!pending) return undefined;
+    return Promise.resolve(pending).then((image) => {
+      if (!image) return undefined;
+      if (request && request.state === Cesium.RequestState.CANCELLED) return undefined;
+      return paint(image as CanvasImageSource);
+    });
+  };
+}
+
+function toneBasemapTile(source: CanvasImageSource): HTMLCanvasElement {
+  const canvas = imageCanvas(source);
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  if (!ctx) throw new Error('basemap canvas unavailable');
+  ctx.drawImage(source, 0, 0, canvas.width, canvas.height);
+  const image = ctx.getImageData(0, 0, canvas.width, canvas.height);
+  if (typeof ImageBitmap !== 'undefined' && source instanceof ImageBitmap) {
+    flipImageRows(image.data, canvas.width, canvas.height);
+  }
+  toneNightBasemap(image.data);
+  ctx.putImageData(image, 0, 0);
+  return canvas;
+}
+
+function imageCanvas(source: CanvasImageSource): HTMLCanvasElement {
   const width = 'width' in source ? Number(source.width) : 256;
   const height = 'height' in source ? Number(source.height) : 256;
   const canvas = document.createElement('canvas');
   canvas.width = Math.max(1, width);
   canvas.height = Math.max(1, height);
+  return canvas;
+}
+
+function toneTile(source: CanvasImageSource): HTMLCanvasElement {
+  const canvas = imageCanvas(source);
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
   if (!ctx) throw new Error('VIIRS canvas unavailable');
   // ImageBitmap from fetchImage is already flipY'd (south in row 0) and the
@@ -1552,8 +1580,10 @@ async function loadVectors(box: BBox, view: CameraView, signal: AbortSignal): Pr
   const useZ = z || placeZ;
   if (!useZ) return [];
   const template = await vectorTemplate();
-  const aim = headingAim(view.lon, view.lat, view.bearing, box);
-  const tiles = coveringTiles(box.west, box.south, box.east, box.north, useZ, aim.lon, aim.lat, z >= 13 ? 64 : z ? 24 : 8);
+  const tiles = coveringTiles(
+    box.west, box.south, box.east, box.north,
+    useZ, view.lon, view.lat, roadTileLimit(view.zoom),
+  );
   const items = await fetchVectorTiles(template, tiles, signal);
   // Zoom-14 footprints across the same padded frustum the roads use.
   // A fixed downtown radius left every surrounding neighborhood empty.

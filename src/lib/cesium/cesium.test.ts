@@ -6,7 +6,7 @@ import * as Cesium from 'cesium';
 import PrimitivePipeline from '@cesium/engine/Source/Scene/PrimitivePipeline.js';
 import ApproximateTerrainHeights from '@cesium/engine/Source/Core/ApproximateTerrainHeights.js';
 import { cesiumDegreesToMapPitch, cesiumPitchRadians, horizonSkyFraction, mapPitchToCesiumDegrees, poseToView, viewToPose } from './camera';
-import { glowBucket, planRoads, USES_BILLBOARD_LAMPS, jointsFor, clipRoadLine, ROAD_DRAPE_M, ROAD_GLOW_FADE_M, roadGlowAlpha, roadPixelScale, type GlowRun } from './glow';
+import { glowBucket, planRoads, USES_BILLBOARD_LAMPS, USES_INTERSECTION_DISCS, jointsFor, clipRoadLine, ROAD_DRAPE_M, ROAD_GLOW_FADE_M, roadGlowAlpha, roadPixelScale, roadWidthPx, roadFarM, type GlowRun } from './glow';
 import {
   AMBER_CORE,
   BLOOM,
@@ -42,13 +42,15 @@ import {
   globeLighting,
   lineColor,
   marbleContinuity,
+  nightGroundHaze,
+  toneNightBasemap,
   towerCrossarmM,
   towerFootprintM,
   transmissionWidthM,
   viirsAmberRgba,
   waterHex,
 } from './style';
-import { BUILDING_TILE_LIMIT, buildingTiles, lngLatToTile, padBoxTowardHeading, roadTileZoom, tileBounds } from './tiles';
+import { BUILDING_TILE_LIMIT, buildingTiles, lngLatToTile, padBoxTowardHeading, roadTileLimit, roadTileZoom, tileBounds } from './tiles';
 import { appendFootprint, buildingFade, emptyMesh, triangulateRing, usableRing } from './masses';
 import { createMassGeometry } from './massGeometry';
 import { haversineM } from '../grid3d/geo';
@@ -103,6 +105,7 @@ test('terrarium decode and parent crop stay north-up', () => {
 
 test('road light is draped amber, never a billboard, and rural stays dim', () => {
   assert.equal(USES_BILLBOARD_LAMPS, false);
+  assert.equal(USES_INTERSECTION_DISCS, false);
   const line = [[-105.1, 40.16], [-105.09, 40.17]] as [number, number][];
   const night = planRoads([
     { cls: 'primary', name: 'Main', line, distM: 10 },
@@ -134,6 +137,18 @@ test('road light is draped amber, never a billboard, and rural stays dim', () =>
   assert.ok(asphalt >= parseInt(DAY_ASPHALT_DARK.slice(1), 16));
   assert.ok(asphalt <= parseInt(DAY_ASPHALT_LIGHT.slice(1), 16));
   assert.equal(day.joints.length, 0);
+  assert.equal(night.joints.length, 0);
+  const metro = planRoads([
+    { cls: 'primary', name: 'I-25', line, distM: 400 },
+    { cls: 'secondary', name: 'SH-119', line, distM: 800 },
+    { cls: 'residential', name: 'Oak', line, distM: 100 },
+  ], 10, 1);
+  assert.equal(metro.runs.filter((run) => run.bucket === 'arterial').length, 1);
+  assert.equal(metro.runs.filter((run) => run.bucket === 'collector').length, 1);
+  assert.equal(metro.runs.filter((run) => run.bucket === 'neighborhood').length, 0);
+  assert.ok(metro.runs[0].corePx < night.runs[0].corePx);
+  assert.equal(metro.joints.length, 0);
+  assert.equal(planRoads([{ cls: 'motorway', name: 'I-25', line, distM: 1 }], 8.4, 1).runs.length, 0);
   const shared: GlowRun[] = ['a', 'b', 'c'].map((name, index) => ({
     bucket: 'arterial' as const,
     line: [[-105.1, 40.16], [-105.1 + index * 0.01, 40.17]],
@@ -193,9 +208,9 @@ test('night water, marble continuity, and voltage stay distinct', () => {
   assert.equal(marble[3], 0);
   assert.equal(marble[0], 0);
   assert.equal(marble[7], 90);
-  const cyan = viirsAmberRgba(0, 220, 220);
-  assert.deepEqual(cyan.slice(0, 3), [255, 174, 66]);
-  assert.ok(cyan[3] > 180 && cyan[3] <= 217);
+  const suburb = viirsAmberRgba(40, 36, 28);
+  assert.ok(suburb[3] < 20);
+  assert.ok(suburb[0] !== 255 || suburb[1] !== 174 || suburb[2] !== 66);
   const dim = viirsAmberRgba(4, 4, 6);
   assert.equal(dim[3], 0);
   const seam = new Uint8ClampedArray(8 * 4);
@@ -210,26 +225,40 @@ test('night water, marble continuity, and voltage stay distinct', () => {
   sealViirsEdges(darkEdge, 2, 2);
   assert.equal(darkEdge[3], 0);
   const bright = viirsAmberRgba(255, 255, 255);
-  assert.equal(bright[0], 255);
-  assert.equal(bright[1], 174);
-  assert.equal(bright[2], 66);
-  assert.ok(bright[3] >= 210 && bright[3] <= 217);
+  assert.deepEqual(bright, [255, 210, 122, 255]);
+  const mid = viirsAmberRgba(192, 192, 192);
+  assert.ok(Math.abs(mid[0] - 217) < 18);
+  assert.ok(Math.abs(mid[1] - 122) < 18);
+  assert.ok(Math.abs(mid[3] - Math.round(0.5 * 255)) < 30);
   assert.equal(globeLighting(0.9), true);
   assert.equal(globeLighting(0.2), true);
   assert.equal(waterHex(1), '#0c2230');
   assert.equal(waterHex(0.4), '#1e4254');
   assert.notEqual(waterHex(0).toLowerCase(), '#0c2230');
   assert.notEqual(waterHex(1).toLowerCase(), AMBER_CORE);
-  assert.equal(marbleContinuity(8.5, 1, true), 1);
-  assert.equal(marbleContinuity(9.5, 1, true), 1);
-  assert.equal(marbleContinuity(10, 1, true), 1);
-  const midTown = marbleContinuity(11.25, 1, true);
-  assert.ok(midTown > 0.35 && midTown < 0.65);
-  assert.ok(marbleContinuity(12, 1, true) < 0.15);
+  assert.equal(marbleContinuity(8, 1, true), 0.45);
+  assert.ok(marbleContinuity(8.5, 1, true) < 0.45 && marbleContinuity(8.5, 1, true) > 0.22);
+  assert.ok(Math.abs(marbleContinuity(9.5, 1, true) - 0.22) < 1e-9);
+  assert.ok(Math.abs(marbleContinuity(10.5, 1, true) - 0.08) < 1e-9);
+  assert.ok(marbleContinuity(11, 1, true) < 0.08);
+  assert.equal(marbleContinuity(11.5, 1, true), 0);
+  assert.equal(marbleContinuity(12, 1, true), 0);
   assert.equal(marbleContinuity(12.5, 1, true), 0);
   assert.equal(marbleContinuity(13.4, 1, true), 0);
   assert.equal(marbleContinuity(16, 1, true), 0);
   assert.equal(marbleContinuity(10, 1, false), 0);
+  const clearNight = nightGroundHaze(true, false);
+  assert.equal(clearNight.density, 0);
+  assert.equal(clearNight.groundAtmosphere, false);
+  assert.equal(nightGroundHaze(false, false).groundAtmosphere, true);
+  const lightTile = new Uint8ClampedArray([120, 140, 170, 255, 120, 140, 170, 255]);
+  toneNightBasemap(lightTile);
+  const lightLuma = 0.2126 * lightTile[0] + 0.7152 * lightTile[1] + 0.0722 * lightTile[2];
+  assert.ok(Math.abs(lightLuma - 74) < 2);
+  const matched = new Uint8ClampedArray([74, 74, 76, 255]);
+  const before = matched[0];
+  toneNightBasemap(matched);
+  assert.equal(matched[0], before);
   assert.ok(NIGHT_SKY_FABRIC.includes('czm_gammaCorrect'));
   const zenith = hexRgb(NIGHT_SKY);
   const horizon = hexRgb(NIGHT_HORIZON);
@@ -282,8 +311,14 @@ test('VIIRS level 8 meets across Denver and the Longmont row', () => {
   assert.equal(parentNorth.x, parentSouth.x);
   assert.equal(parentNorth.y, parentSouth.y);
   assert.equal(parentNorth.x, 26);
+  assert.equal(roadTileZoom(8.4), 0);
+  assert.equal(roadTileZoom(9.5), 10);
+  assert.equal(roadTileZoom(10.5), 10);
+  assert.equal(roadTileZoom(11.5), 12);
   assert.equal(roadTileZoom(13.4), 13);
   assert.equal(roadTileZoom(15.8), 14);
+  assert.ok(roadTileLimit(10) >= 80);
+  assert.ok(roadTileLimit(14) >= 64);
   const southUp = new Uint8ClampedArray([
     1, 1, 1, 255, 1, 1, 1, 255,
     9, 9, 9, 255, 9, 9, 9, 255,
@@ -420,26 +455,35 @@ test('building, road, and sky geometry survive combineGeometry', () => {
   assert.equal(duplicates.length, 0);
 });
 
-test('road drapes stay off the near plane and short of the horizon', () => {
+test('foreground roads stay lit and the horizon clip holds at city zoom', () => {
   assert.ok(ROAD_DRAPE_M < 200);
   assert.equal(ROAD_GLOW_FADE_M, 280);
   assert.ok(roadPixelScale(12000) < roadPixelScale(1000));
-  assert.ok(roadPixelScale(160) < 0.5);
-  assert.ok(roadPixelScale(160) < roadPixelScale(ROAD_GLOW_FADE_M));
-  assert.ok(roadGlowAlpha(160) < 0.4);
+  assert.equal(roadGlowAlpha(0), 1);
+  assert.equal(roadGlowAlpha(160), 1);
   assert.equal(roadGlowAlpha(ROAD_GLOW_FADE_M), 1);
   assert.equal(roadGlowAlpha(2000), 1);
+  const nearPx = roadWidthPx(0, 18, 4.6);
+  assert.ok(nearPx.core >= 2 && nearPx.core <= 5);
+  assert.ok(nearPx.halo >= 6 && nearPx.halo <= 10);
+  const farPx = roadWidthPx(4000, 18, 4.6);
+  assert.ok(farPx.halo > nearPx.halo);
+  assert.equal(roadFarM(13.4), 22000);
+  assert.ok(roadFarM(10) > 100000);
   const line: [number, number][] = [[-105.1, 40.16], [-105.1, 40.5]];
   const parts = clipRoadLine(line, -105.1, 40.16);
   assert.ok(parts.length >= 1);
   const kept = parts.flat();
+  assert.ok(kept.some((pt) => haversineM([-105.1, 40.16], pt) < 160));
   for (const pt of kept) {
     const d = haversineM([-105.1, 40.16], pt);
-    assert.ok(d >= 160 && d <= 22000);
+    assert.ok(d <= 22000);
   }
   for (let i = 1; i < kept.length; i++) {
     assert.ok(haversineM(kept[i - 1], kept[i]) < 130);
   }
+  const street: [number, number][] = [[-105.1, 40.16], [-105.0996, 40.1603]];
+  assert.ok(clipRoadLine(street, -105.1, 40.16).length >= 1);
 });
 
 test('x-ray keeps buried planning notes and drops mains without a source and date', () => {

@@ -108,19 +108,29 @@ function smoothstep(edge0: number, edge1: number, x: number): number {
   return t * t * (3 - 2 * t);
 }
 
-/** Warm amber the VIIRS luminance maps to. One color, no cyan and no red ramp. */
-export const VIIRS_AMBER_RGB = [255, 174, 66] as const;
+/** Low spill, sodium mid, and downtown-core gold. Suburbs stay clear, not mustard. */
+const VIIRS_SPILL: readonly [number, number, number] = [0x6b, 0x30, 0x08];
+const VIIRS_SODIUM: readonly [number, number, number] = [0xd9, 0x7a, 0x16];
+const VIIRS_CORE: readonly [number, number, number] = [0xff, 0xd2, 0x7a];
+
+function lerpByte(a: number, b: number, t: number): number {
+  return Math.round(a + (b - a) * t);
+}
 
 /**
- * Grayscale VIIRS luminance → pure amber. Alpha fades in with luminance.
- * `alpha = smoothstep(0.08, 0.75, L) * 0.85`. Dark land is transparent.
+ * Grayscale VIIRS luminance → a steep night-light ramp.
+ * `t = pow(clamp((L - 0.08) / 0.92, 0, 1), 2.2)`. Alpha is `t` itself, so a
+ * dim suburb stays transparent and the blue-slate ground shows through.
+ * Color runs burnt amber → sodium → gold, and only a downtown core reaches gold.
  */
 export function viirsAmberRgba(r: number, g: number, b: number, a = 255): [number, number, number, number] {
   if (a <= 8) return [0, 0, 0, 0];
   const L = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
-  const alpha = smoothstep(0.08, 0.75, L) * 0.85;
-  if (alpha <= 0.004) return [0, 0, 0, 0];
-  return [VIIRS_AMBER_RGB[0], VIIRS_AMBER_RGB[1], VIIRS_AMBER_RGB[2], Math.round(alpha * 255)];
+  const raised = Math.min(1, Math.max(0, (L - 0.08) / 0.92));
+  const t = raised ** 2.2;
+  if (t <= 0.004) return [0, 0, 0, 0];
+  const [c0, c1, u] = t <= 0.5 ? [VIIRS_SPILL, VIIRS_SODIUM, t / 0.5] : [VIIRS_SODIUM, VIIRS_CORE, (t - 0.5) / 0.5];
+  return [lerpByte(c0[0], c1[0], u), lerpByte(c0[1], c1[1], u), lerpByte(c0[2], c1[2], u), Math.round(t * 255)];
 }
 
 export function paintViirsAmber(rgba: Uint8ClampedArray): void {
@@ -200,17 +210,56 @@ export function hexRgb(hex: string): [number, number, number] {
 }
 
 /**
- * Black Marble stays fully on through the regional view (zoom ≤ 9.5, camera
- * above about 35 km) and eases off between zoom 10 and 12.5 (about 25 km down
- * to 4 km). At city zoom the vector road glow lights the streets, and a bright
- * VIIRS tile would paint yards olive.
+ * Black Marble is a soft core halo, not a blanket. Full strength is 0.45 at
+ * zoom ≤ 8, then 0.22 at 9.5, 0.08 at 10.5, and gone by 11.5. City zoom stays
+ * on the blue-slate ground; the vector roads carry the streets.
  */
 export function marbleContinuity(zoom: number, night: number, on: boolean): number {
   if (!on || night <= 0.04) return 0;
-  let presence = 1;
-  if (zoom >= 12.5) presence = 0;
-  else if (zoom > 10) presence = 1 - smoothstep(10, 12.5, zoom);
+  let presence = 0;
+  if (zoom <= 8) presence = 0.45;
+  else if (zoom < 9.5) presence = 0.45 + (0.22 - 0.45) * smoothstep(8, 9.5, zoom);
+  else if (zoom < 10.5) presence = 0.22 + (0.08 - 0.22) * smoothstep(9.5, 10.5, zoom);
+  else if (zoom < 11.5) presence = 0.08 * (1 - smoothstep(10.5, 11.5, zoom));
   return Math.max(0, Math.min(1, presence * Math.min(1, night)));
+}
+
+/**
+ * Mean luma of a high-zoom ESRI World Dark Gray tile over the Front Range.
+ * Lower-zoom canvas tiles that drift off this are scaled back so the night
+ * ground does not jump brighter at a tile boundary.
+ */
+export const NIGHT_BASEMAP_LUMA = 74;
+
+export function toneNightBasemap(rgba: Uint8ClampedArray): void {
+  let sum = 0;
+  let n = 0;
+  for (let i = 0; i < rgba.length; i += 4) {
+    if (rgba[i + 3] < 8) continue;
+    sum += 0.2126 * rgba[i] + 0.7152 * rgba[i + 1] + 0.0722 * rgba[i + 2];
+    n += 1;
+  }
+  if (n < 1) return;
+  const mean = sum / n;
+  if (mean < 8) return;
+  const scale = NIGHT_BASEMAP_LUMA / mean;
+  if (Math.abs(scale - 1) < 0.08) return;
+  for (let i = 0; i < rgba.length; i += 4) {
+    rgba[i] = Math.max(0, Math.min(255, Math.round(rgba[i] * scale)));
+    rgba[i + 1] = Math.max(0, Math.min(255, Math.round(rgba[i + 1] * scale)));
+    rgba[i + 2] = Math.max(0, Math.min(255, Math.round(rgba[i + 2] * scale)));
+  }
+}
+
+/**
+ * Clear night leaves fog and the ground atmosphere off. Both are evaluated
+ * per terrain tile, and the far/low-zoom tiles pick up a lighter blue that
+ * draws a rectangle against the darker center. Weather can still fog.
+ */
+export function nightGroundHaze(night: boolean, weather: boolean, headlines: string[] = []): { density: number; groundAtmosphere: boolean } {
+  if (weather) return { density: fogDensity(night ? 1 : 0, headlines), groundAtmosphere: !night };
+  if (night) return { density: 0, groundAtmosphere: false };
+  return { density: 0.000012, groundAtmosphere: true };
 }
 
 /**

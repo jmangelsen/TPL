@@ -8,14 +8,19 @@ import { haversineM, type LngLat } from '../grid3d/geo';
 import { AMBER_CORE, AMBER_HALO, DAY_ASPHALT } from './style';
 
 export const USES_BILLBOARD_LAMPS = false;
+/** Intersection light is the road corridor. Never a disc, ellipse, or puddle. */
+export const USES_INTERSECTION_DISCS = false;
 /**
  * Ground polylines sample the terrain this often. The default of 9999 m
  * leaves one chord, which clips into a horizontal band at the screen edge
  * and a floating dash at the horizon.
  */
 export const ROAD_DRAPE_M = 80;
-/** Drop the stub under the camera. It stretches along the bottom edge. */
-export const ROAD_NEAR_M = 160;
+/**
+ * Foreground roads stay. Dropping the first 160 m left the street under the
+ * camera dark. Width, not a clip, keeps that ribbon from filling the bottom edge.
+ */
+export const ROAD_NEAR_M = 0;
 /** Stop before the horizon clip, which draws a stray dash in the sky. */
 export const ROAD_FAR_M = 22000;
 
@@ -62,18 +67,22 @@ export function glowBucket(cls: string): GlowBucket {
 }
 
 export function glowVisible(bucket: GlowBucket, zoom: number): boolean {
-  if (zoom < 11) return false;
-  if (bucket === 'arterial') return true;
-  if (bucket === 'collector') return zoom >= 12.2;
+  if (zoom < 8.5) return false;
+  if (bucket === 'arterial' || bucket === 'collector') return true;
   if (bucket === 'neighborhood') return zoom >= 13;
   return zoom >= 15.2;
 }
 
-function styleFor(bucket: GlowBucket, night: number): Omit<GlowRun, 'bucket' | 'line'> {
+function styleFor(bucket: GlowBucket, night: number, zoom: number): Omit<GlowRun, 'bucket' | 'line'> {
   const n = Math.max(0, Math.min(1, night));
+  const regional = zoom < 12;
   const table = {
-    arterial: { haloPx: 18, corePx: 4.6, haloAlpha: 0.3, coreAlpha: 0.92, hdr: 2.7 },
-    collector: { haloPx: 11, corePx: 3.1, haloAlpha: 0.16, coreAlpha: 0.72, hdr: 2.15 },
+    arterial: regional
+      ? { haloPx: 6.2, corePx: 2.2, haloAlpha: 0.42, coreAlpha: 0.9, hdr: 2.5 }
+      : { haloPx: 18, corePx: 4.6, haloAlpha: 0.3, coreAlpha: 0.92, hdr: 2.7 },
+    collector: regional
+      ? { haloPx: 4.4, corePx: 1.6, haloAlpha: 0.3, coreAlpha: 0.72, hdr: 2.1 }
+      : { haloPx: 11, corePx: 3.1, haloAlpha: 0.16, coreAlpha: 0.72, hdr: 2.15 },
     neighborhood: { haloPx: 5.2, corePx: 1.55, haloAlpha: 0.2, coreAlpha: 0.44, hdr: 1.5 },
     rural: { haloPx: 4.5, corePx: 1.5, haloAlpha: 0.055, coreAlpha: 0.32, hdr: 1.35 },
   }[bucket];
@@ -97,17 +106,19 @@ export function simplifyLine(line: LngLat[], step: number): LngLat[] {
   return out;
 }
 
-export function planRoads(roads: RoadLine[], zoom: number, night: number, cap = 1600): { runs: GlowRun[]; joints: GlowJoint[] } {
+export function planRoads(roads: RoadLine[], zoom: number, night: number, cap?: number): { runs: GlowRun[]; joints: GlowJoint[] } {
+  const limit = cap ?? (zoom < 12 ? 6000 : 1600);
   const ranked = roads
     .filter((road) => road.line.length >= 2 && glowVisible(glowBucket(road.cls), zoom))
     .sort((a, b) => RANK[glowBucket(a.cls)] - RANK[glowBucket(b.cls)] || a.distM - b.distM)
-    .slice(0, cap);
+    .slice(0, limit);
   const step = zoom >= 15 ? 1 : zoom >= 13 ? 2 : 3;
   const runs: GlowRun[] = ranked.map((road) => {
     const bucket = glowBucket(road.cls);
-    return { bucket, line: simplifyLine(road.line, step), ...styleFor(bucket, night) };
+    return { bucket, line: simplifyLine(road.line, step), ...styleFor(bucket, night, zoom) };
   });
-  return { runs, joints: night > 0.35 ? jointsFor(runs) : [] };
+  // No intersection discs. A draped ellipse clips into a crescent on a slope.
+  return { runs, joints: [] };
 }
 
 /** A point where three or more kept roads meet. The pool is clamped to the ground. */
@@ -145,11 +156,33 @@ export function jointsFor(runs: GlowRun[]): GlowJoint[] {
 /** Inside this distance a road under the camera thins out instead of filling the bottom edge. */
 export const ROAD_GLOW_FADE_M = 280;
 
-/** Alpha of night road glow. 1 past {@link ROAD_GLOW_FADE_M}, easing to nothing at the camera. */
+/** Night road light stays on in the foreground. Width, not alpha, thins the near ribbon. */
 export function roadGlowAlpha(distM: number): number {
-  if (distM >= ROAD_GLOW_FADE_M) return 1;
-  const t = Math.max(0, distM / ROAD_GLOW_FADE_M);
-  return t * t;
+  void distM;
+  return 1;
+}
+
+/**
+ * Pixel width of a draped road. Within 500 m of the camera the core sits in
+ * 2–5 px and the halo in 6–10 px, so the street under the lens stays lit
+ * without becoming a band. Farther out, the style width scales down with distance.
+ */
+export function roadWidthPx(distM: number, haloPx: number, corePx: number): { halo: number; core: number } {
+  const scale = roadPixelScale(Math.max(distM, 500));
+  const farHalo = haloPx * scale;
+  const farCore = corePx * scale;
+  if (distM >= 500) return { halo: haloPx * roadPixelScale(distM), core: corePx * roadPixelScale(distM) };
+  const t = Math.max(0, distM / 500);
+  const s = t * t;
+  return {
+    halo: 8 + (farHalo - 8) * s,
+    core: 3.2 + (farCore - 3.2) * s,
+  };
+}
+
+/** City zoom still stops short of the horizon. Regional zoom keeps the highway web. */
+export function roadFarM(zoom: number): number {
+  return zoom >= 12 ? ROAD_FAR_M : 160000;
 }
 
 /** Distant halos stay thin. A constant 18 px halo reads as a band across the view. */

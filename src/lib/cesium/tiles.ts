@@ -105,12 +105,23 @@ export function buildingTiles(box: LngLatBox, lng: number, lat: number, limit = 
   return coveringTiles(box.west, box.south, box.east, box.north, BUILDING_TILE_ZOOM, lng, lat, limit);
 }
 
-/** Vector-tile zoom for draped roads. 0 means marble only. */
+/** Vector-tile zoom for draped roads. 0 means no road tiles. */
 export function roadTileZoom(zoom: number): number {
-  if (zoom < 11) return 0;
+  if (zoom < 8.5) return 0;
+  // Motorway through secondary (I-25, US-36, US-287, the state highways)
+  // are in the z10 tiles. Residential stays out until the city zooms below.
+  if (zoom < 11.5) return 10;
   // OpenFreeMap's planet snapshot ends at zoom 14. Zoom 15 tiles are empty,
   // which drops both roads and building footprints.
   if (zoom >= 14) return 14;
   if (zoom >= 12.4) return 13;
   return 12;
+}
+
+/** How many road tiles to pull. Regional zoom needs the whole metro, not a downtown disk. */
+export function roadTileLimit(zoom: number): number {
+  if (zoom < 8.5) return 8;
+  if (zoom < 11.5) return 96;
+  if (zoom >= 13) return 96;
+  return 48;
 }
