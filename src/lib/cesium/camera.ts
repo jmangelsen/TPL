@@ -67,13 +67,62 @@ export const CESIUM_PITCH_MIN_DEG = -89;
 export const CESIUM_PITCH_MAX_DEG = -5;
 
 /**
- * MapLibre pitch is degrees from nadir (0 = straight down, 68 = 22° below
- * horizontal). Cesium camera pitch is radians from horizontal
- * (-90° = straight down). The mapping is -(90 - pitch).
+ * Share of the frame that sits above the geometric horizon at MapLibre pitch 68.
+ * MapLibre's own FOV (kept below) puts a raw 22° depression about 4° under the
+ * horizon, so the Front Range never enters the frame. The curve lifts oblique
+ * pitches until that strip is sky, and it stays strictly monotonic so a URL
+ * pitch round-trips.
+ */
+export const HORIZON_SKY_FRACTION = 0.175;
+const HORIZON_PITCH = 68;
+const HORIZON_PITCH_END = 85;
+
+function fovDegrees(): number {
+  return (MAP_FOV_RAD * 180) / Math.PI;
+}
+
+/** Cesium pitch, degrees from horizontal, that puts the horizon `fraction` down from the top. */
+export function pitchForHorizonFraction(fraction: number): number {
+  const fov = fovDegrees();
+  return -(fov / 2 - fraction * fov);
+}
+
+/**
+ * Fraction of the viewport above the geometric horizon. Negative when the
+ * whole frame is still ground.
+ */
+export function horizonSkyFraction(pitchDeg: number): number {
+  const fov = fovDegrees();
+  return (pitchDeg + fov / 2) / fov;
+}
+
+/**
+ * MapLibre pitch is degrees from nadir (0 = straight down). Cesium pitch is
+ * degrees from horizontal (-90 = straight down). Pitch 0 stays nadir. Pitch 68
+ * looks high enough that the horizon sits 17.5% down the frame. Pitch 85 stays
+ * just below the horizon.
  */
 export function mapPitchToCesiumDegrees(mapPitchDeg: number): number {
-  const fromHorizontal = -(90 - mapPitchDeg);
-  return Math.min(CESIUM_PITCH_MAX_DEG, Math.max(CESIUM_PITCH_MIN_DEG, fromHorizontal));
+  const map = Math.min(HORIZON_PITCH_END, Math.max(0, mapPitchDeg));
+  const atHorizon = pitchForHorizonFraction(HORIZON_SKY_FRACTION);
+  if (map <= HORIZON_PITCH) {
+    const t = map / HORIZON_PITCH;
+    return CESIUM_PITCH_MIN_DEG + (atHorizon - CESIUM_PITCH_MIN_DEG) * t;
+  }
+  const t = (map - HORIZON_PITCH) / (HORIZON_PITCH_END - HORIZON_PITCH);
+  return atHorizon + (CESIUM_PITCH_MAX_DEG - atHorizon) * t;
+}
+
+/** Inverse of {@link mapPitchToCesiumDegrees}. URL pitch stays the number the link was opened with. */
+export function cesiumDegreesToMapPitch(pitchDeg: number): number {
+  const atHorizon = pitchForHorizonFraction(HORIZON_SKY_FRACTION);
+  const pitch = Math.min(CESIUM_PITCH_MAX_DEG, Math.max(CESIUM_PITCH_MIN_DEG, pitchDeg));
+  if (pitch <= atHorizon) {
+    const t = (pitch - CESIUM_PITCH_MIN_DEG) / (atHorizon - CESIUM_PITCH_MIN_DEG);
+    return t * HORIZON_PITCH;
+  }
+  const t = (pitch - atHorizon) / (CESIUM_PITCH_MAX_DEG - atHorizon);
+  return HORIZON_PITCH + t * (HORIZON_PITCH_END - HORIZON_PITCH);
 }
 
 export function cesiumPitchRadians(mapPitchDeg: number): number {
@@ -100,7 +149,7 @@ export function viewToPose(view: CameraView, viewportHeight: number): CesiumPose
 }
 
 export function poseToView(pose: CesiumPose, viewportHeight: number): CameraView {
-  const pitch = Math.min(85, Math.max(0, pose.pitchDeg + 90));
+  const pitch = Math.min(85, Math.max(0, cesiumDegreesToMapPitch(pose.pitchDeg)));
   return {
     lon: pose.targetLon,
     lat: pose.targetLat,

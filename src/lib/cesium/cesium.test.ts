@@ -1,18 +1,22 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { cesiumPitchRadians, mapPitchToCesiumDegrees, poseToView, viewToPose } from './camera';
-import { planRoads, USES_BILLBOARD_LAMPS, jointsFor, type GlowRun } from './glow';
+import { cesiumDegreesToMapPitch, cesiumPitchRadians, horizonSkyFraction, mapPitchToCesiumDegrees, poseToView, viewToPose } from './camera';
+import { glowBucket, planRoads, USES_BILLBOARD_LAMPS, jointsFor, type GlowRun } from './glow';
 import {
   AMBER_CORE,
+  BLOOM,
   CESIUM_ION_TOKEN,
   DAY_ASPHALT,
   DAY_ASPHALT_DARK,
   DAY_ASPHALT_LIGHT,
   EXAGGERATION_DEFAULT,
+  NIGHT_HORIZON,
   NIGHT_IMAGERY,
   NIGHT_ROOF,
   NIGHT_ROOF_DARK,
   NIGHT_ROOF_LIGHT,
+  NIGHT_SKY,
+  NIGHT_WALL,
   cleanVoltage,
   clearUnlitMarble,
   farLineOpacity,
@@ -20,9 +24,13 @@ import {
   globeLighting,
   lineColor,
   marbleContinuity,
+  towerCrossarmM,
+  towerFootprintM,
   transmissionWidthM,
+  viirsAmberRgba,
   waterHex,
 } from './style';
+import { padBoxTowardHeading } from './tiles';
 import { cropHeights, decodeTerrarium, parentSample, terrariumHeight } from './terrarium';
 import { paintSpill, valleySpill } from './valley';
 import { acceptedWaterMains, buildXrayGeometry } from './xrayGeom';
@@ -34,9 +42,13 @@ test('camera links become a Cesium look-at and round-trip', () => {
   const pose = viewToPose(LONGMONT, 800);
   assert.equal(pose.targetLon, LONGMONT.lon);
   assert.equal(pose.targetLat, LONGMONT.lat);
-  assert.equal(pose.pitchDeg, -22);
-  assert.equal(mapPitchToCesiumDegrees(68), -22);
-  assert.ok(Math.abs(cesiumPitchRadians(68) - (-(90 - 68) * Math.PI) / 180) < 1e-12);
+  const framed = mapPitchToCesiumDegrees(68);
+  assert.equal(pose.pitchDeg, framed);
+  assert.ok(horizonSkyFraction(framed) >= 0.15 && horizonSkyFraction(framed) <= 0.2);
+  assert.ok(horizonSkyFraction(mapPitchToCesiumDegrees(75)) >= 0.15);
+  assert.ok(Math.abs(cesiumDegreesToMapPitch(framed) - 68) < 1e-6);
+  assert.ok(Math.abs(cesiumDegreesToMapPitch(mapPitchToCesiumDegrees(75)) - 75) < 1e-6);
+  assert.ok(Math.abs(cesiumPitchRadians(68) - (framed * Math.PI) / 180) < 1e-12);
   assert.equal(mapPitchToCesiumDegrees(0), -89);
   assert.equal(mapPitchToCesiumDegrees(89), -5);
   assert.equal(pose.headingDeg, 270);
@@ -77,6 +89,20 @@ test('road light is draped amber, never a billboard, and rural stays dim', () =>
   assert.equal(night.runs.length, 1);
   assert.equal(night.runs[0].bucket, 'arterial');
   assert.equal(night.runs[0].core, AMBER_CORE);
+  const streets = planRoads([
+    { cls: 'primary', name: 'Main', line, distM: 10 },
+    { cls: 'tertiary', name: 'Hover', line, distM: 20 },
+    { cls: 'residential', name: 'Oak', line, distM: 30 },
+    { cls: 'track', name: 'County', line, distM: 40 },
+  ], 13.4, 1);
+  const tertiary = streets.runs.find((run) => run.bucket === 'neighborhood' && run.corePx < night.runs[0].corePx);
+  assert.equal(glowBucket('tertiary'), 'neighborhood');
+  assert.equal(glowBucket('residential'), 'neighborhood');
+  assert.equal(streets.runs.filter((run) => run.bucket === 'neighborhood').length, 2);
+  if (!tertiary) throw new Error('neighborhood glow missing');
+  assert.ok(tertiary.coreAlpha >= 0.35 && tertiary.coreAlpha <= 0.5);
+  assert.ok(tertiary.corePx < night.runs[0].corePx);
+  assert.equal(planRoads([{ cls: 'residential', name: 'Oak', line, distM: 1 }], 12.9, 1).runs.length, 0);
   assert.ok(night.runs[0].hdr > 1);
   assert.ok(night.runs[0].haloAlpha > 0 && night.runs[0].haloAlpha < night.runs[0].coreAlpha);
   const day = planRoads([{ cls: 'primary', name: 'Main', line, distM: 10 }], 13, 0);
@@ -126,13 +152,27 @@ test('valley spill stays off the ridge and off empty land', () => {
 test('night water, marble continuity, and voltage stay distinct', () => {
   assert.equal(CESIUM_ION_TOKEN, '');
   assert.equal(EXAGGERATION_DEFAULT, 1);
-  assert.ok(NIGHT_IMAGERY.brightness >= 0.18 && NIGHT_IMAGERY.brightness <= 0.28);
+  assert.ok(NIGHT_IMAGERY.brightness >= 0.8 && NIGHT_IMAGERY.brightness <= 1.35);
+  assert.ok(NIGHT_IMAGERY.contrast <= 1.05);
+  assert.ok(BLOOM.brightness >= -0.04 && BLOOM.brightness <= 0);
+  assert.equal(NIGHT_SKY.toLowerCase(), '#08101d');
+  assert.equal(NIGHT_HORIZON.toLowerCase(), '#16243a');
   const marble = new Uint8ClampedArray([8, 8, 10, 30, 255, 148, 48, 90]);
   clearUnlitMarble(marble);
   assert.equal(marble[3], 0);
   assert.equal(marble[0], 0);
   assert.equal(marble[7], 90);
-  assert.equal(globeLighting(0.9), false);
+  const cyan = viirsAmberRgba(0, 220, 220);
+  assert.deepEqual(cyan.slice(0, 3), [255, 174, 66]);
+  assert.ok(cyan[3] > 180 && cyan[3] <= 217);
+  const dim = viirsAmberRgba(4, 4, 6);
+  assert.equal(dim[3], 0);
+  const bright = viirsAmberRgba(255, 255, 255);
+  assert.equal(bright[0], 255);
+  assert.equal(bright[1], 174);
+  assert.equal(bright[2], 66);
+  assert.ok(bright[3] >= 210 && bright[3] <= 217);
+  assert.equal(globeLighting(0.9), true);
   assert.equal(globeLighting(0.2), true);
   assert.equal(waterHex(1), '#0c2230');
   assert.equal(waterHex(0.4), '#1e4254');
@@ -151,6 +191,20 @@ test('night water, marble continuity, and voltage stay distinct', () => {
   const roof = parseInt(NIGHT_ROOF.slice(1), 16);
   assert.ok(roof >= parseInt(NIGHT_ROOF_DARK.slice(1), 16));
   assert.ok(roof <= parseInt(NIGHT_ROOF_LIGHT.slice(1), 16));
+  assert.equal(NIGHT_ROOF.toLowerCase(), '#1e2a3d');
+  assert.equal(NIGHT_WALL.toLowerCase(), '#141e2e');
+  const lattice = towerFootprintM('lattice');
+  assert.ok(lattice.width <= 2.2 && lattice.depth <= 2.2);
+  const frame = towerFootprintM('h-frame');
+  assert.ok(frame.width <= 1 && frame.depth <= 1);
+  assert.ok(towerCrossarmM('lattice') > towerFootprintM('lattice').width * 4);
+  assert.equal(towerCrossarmM('monopole'), 0);
+  const box = { west: -105.12, east: -105.08, south: 40.14, north: 40.19 };
+  const padded = padBoxTowardHeading(box, -105.1, 40.16, 270, 2.5);
+  assert.ok(padded.west < box.west - (box.east - box.west));
+  assert.equal(padded.east, box.east);
+  assert.equal(padded.north, box.north);
+  assert.equal(padded.south, box.south);
 });
 
 test('x-ray keeps buried planning notes and drops mains without a source and date', () => {

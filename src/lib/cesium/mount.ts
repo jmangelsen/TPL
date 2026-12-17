@@ -16,12 +16,14 @@ import { dedupeLabels } from '../map/labels';
 import { XRAY_GAS_HEX, XRAY_PLANT_HEX, XRAY_POWER_HEX, xrayOn, subscribeXray } from '../map/xray';
 import { getLighting, subscribeLighting } from '../terrain/lighting';
 import { effectiveDate, nightFactor, sunPose } from '../terrain/sun';
-import { mixHex, renderMarblePixels } from '../terrain/blackMarble';
+import { mixHex } from '../terrain/blackMarble';
 import {
   MAP_FOV_RAD,
+  cesiumDegreesToMapPitch,
   cesiumPitchRadians,
   distanceForZoom,
   metersPerPixel,
+  offsetLngLat,
   poseToView,
   viewToPose,
 } from './camera';
@@ -38,9 +40,13 @@ import {
   CESIUM_ION_TOKEN,
   DAY_GROUND,
   DAY_IMAGERY,
+  MOON_LIGHT,
+  NIGHT_ATMOSPHERE,
+  NIGHT_EXPOSURE,
   NIGHT_GROUND,
   NIGHT_IMAGERY,
   NIGHT_SKY,
+  NIGHT_STEEL,
   OSM_TILEJSON,
   OSM_VECTOR_TILES,
   REALISTIC_IMAGERY,
@@ -48,21 +54,23 @@ import {
   VIIRS_MAX_LEVEL,
   VIIRS_URL,
   buildingRoof,
-  clearUnlitMarble,
+  buildingWall,
   farLineOpacity,
   fogDensity,
   globeLighting,
   imageryTone,
   lineColor,
   marbleContinuity,
+  paintViirsAmber,
   plantColumnM,
   substationSizeM,
   tierMinZoom,
+  towerCrossarmM,
   towerFootprintM,
   transmissionPixels,
   waterHex,
 } from './style';
-import { coveringTiles, roadTileZoom } from './tiles';
+import { coveringTiles, headingAim, padBoxTowardHeading, roadTileZoom } from './tiles';
 import { createTerrariumTerrain } from './terrain';
 import { readVectorTile, type VectorItem } from './vector';
 import { buildXrayGeometry, type XrayGas, type XrayMain, type XrayUtility, type XrayWay } from './xrayGeom';
@@ -268,7 +276,15 @@ export function mountCesium(
   scene.msaaSamples = host.clientWidth < 500 ? 1 : 2;
   scene.globe.maximumScreenSpaceError = host.clientWidth < 500 ? 2.4 : 1.5;
   const frustum = viewer.camera.frustum;
+  // MapLibre's vertical FOV. The sky strip at pitch 68 comes from the pitch
+  // curve in camera.ts, which lifts the look until the horizon is in frame.
   if (frustum instanceof Cesium.PerspectiveFrustum) frustum.fov = MAP_FOV_RAD;
+  const sunLight = new Cesium.SunLight();
+  const moonLight = new Cesium.DirectionalLight({
+    direction: Cesium.Cartesian3.clone(Cesium.Cartesian3.UNIT_Z),
+    color: Cesium.Color.fromCssColorString(MOON_LIGHT.color),
+    intensity: MOON_LIGHT.intensity,
+  });
 
   const control = scene.screenSpaceCameraController;
   control.tiltEventTypes = [Cesium.CameraEventType.RIGHT_DRAG, Cesium.CameraEventType.PINCH];
@@ -356,7 +372,7 @@ export function mountCesium(
           targetLon: 0, targetLat: lat, heightAboveTarget: c.height, range: Math.max(40, c.height),
           pitchDeg, headingDeg, cameraLon: 0, cameraLat: 0,
         }, canvasHeight()).zoom)),
-        pitch: Math.min(85, Math.max(0, pitchDeg + 90)),
+        pitch: Math.min(85, Math.max(0, cesiumDegreesToMapPitch(pitchDeg))),
         bearing: ((headingDeg % 360) + 360) % 360,
       };
     }
@@ -385,22 +401,42 @@ export function mountCesium(
     const canvas = viewer.canvas;
     const w = canvas.clientWidth || 1;
     const h = canvas.clientHeight || 1;
-    const corners = [pickLngLat(8, h * 0.2), pickLngLat(w - 8, h * 0.2), pickLngLat(8, h - 8), pickLngLat(w - 8, h - 8), pickLngLat(w / 2, h / 2)]
-      .filter((item): item is { lng: number; lat: number } => !!item);
+    const view = readView();
+    const corners = [
+      pickLngLat(8, h * 0.28),
+      pickLngLat(w - 8, h * 0.28),
+      pickLngLat(8, h - 8),
+      pickLngLat(w - 8, h - 8),
+      pickLngLat(w / 2, h * 0.62),
+      pickLngLat(w / 2, h / 2),
+    ].filter((item): item is { lng: number; lat: number } => !!item);
+    let box: BBox;
     if (corners.length >= 2) {
-      return {
+      box = {
         west: Math.min(...corners.map((c) => c.lng)),
         east: Math.max(...corners.map((c) => c.lng)),
         south: Math.min(...corners.map((c) => c.lat)),
         north: Math.max(...corners.map((c) => c.lat)),
       };
+    } else {
+      const mpp = metersPerPixel(view.zoom, view.lat);
+      const halfLat = (h * mpp) / 110540;
+      const halfLng = (w * mpp) / (111320 * Math.max(0.2, Math.cos((view.lat * Math.PI) / 180)));
+      box = { west: view.lon - halfLng, east: view.lon + halfLng, south: view.lat - halfLat, north: view.lat + halfLat };
     }
-    const view = readView();
-    const mpp = metersPerPixel(view.zoom, view.lat);
-    const halfLat = (h * mpp) / 110540;
-    const halfLng = (w * mpp) / (111320 * Math.max(0.2, Math.cos((view.lat * Math.PI) / 180)));
-    const reach = 1 + Math.sin((view.pitch * Math.PI) / 180) * 5;
-    return { west: view.lon - halfLng, east: view.lon + halfLng * reach, south: view.lat - halfLat, north: view.lat + halfLat * reach };
+    const far = offsetLngLat(
+      view.lon,
+      view.lat,
+      view.bearing,
+      distanceForZoom(view.zoom, view.lat, Math.max(640, h)),
+    );
+    box = {
+      west: Math.min(box.west, far.lng),
+      east: Math.max(box.east, far.lng),
+      south: Math.min(box.south, far.lat),
+      north: Math.max(box.north, far.lat),
+    };
+    return padBoxTowardHeading(box, view.lon, view.lat, view.bearing, 2.5);
   }
   function cameraAt(view: CameraView, height: number): { destination: Cesium.Cartesian3; orientation: { heading: number; pitch: number; roll: number } } {
     const pose = viewToPose(view, height);
@@ -457,17 +493,32 @@ export function mountCesium(
     const { sun, lights } = nightNow(view);
     const night = sun > 0.55;
     scene.globe.enableLighting = globeLighting(sun);
-    scene.fog.density = /fog|mist|haze|smoke|blizzard|snow|drizzle/i.test(headlines.join(' ')) ? fogDensity(sun, headlines) : 0.0000012;
-    scene.fog.minimumBrightness = 0;
-    scene.globe.showGroundAtmosphere = !night;
+    if (night) {
+      moonLight.direction = moonDirection(view.lon, view.lat, moonLight.direction);
+      moonLight.color = Cesium.Color.fromCssColorString(MOON_LIGHT.color);
+      moonLight.intensity = MOON_LIGHT.intensity;
+      scene.light = moonLight;
+      scene.globe.lambertDiffuseMultiplier = 0.62;
+      scene.globe.vertexShadowDarkness = 0.42;
+    } else {
+      scene.light = sunLight;
+      scene.globe.lambertDiffuseMultiplier = 0.9;
+      scene.globe.vertexShadowDarkness = 0.3;
+    }
+    scene.fog.density = /fog|mist|haze|smoke|blizzard|snow|drizzle/i.test(headlines.join(' ')) ? fogDensity(sun, headlines) : 0.000012;
+    scene.fog.minimumBrightness = night ? 0.015 : 0;
+    scene.globe.showGroundAtmosphere = true;
     scene.globe.baseColor = Cesium.Color.fromCssColorString(night ? NIGHT_GROUND : DAY_GROUND);
     scene.backgroundColor = Cesium.Color.fromCssColorString(night ? NIGHT_SKY : '#d5dde6');
-    scene.globe.atmosphereLightIntensity = night ? 2.2 : 10;
-    scene.postProcessStages.exposure = night ? 0.82 : 1;
+    scene.globe.atmosphereLightIntensity = night ? NIGHT_ATMOSPHERE.lightIntensity : 10;
+    scene.globe.atmosphereBrightnessShift = night ? NIGHT_ATMOSPHERE.groundBrightness : 0;
+    scene.globe.atmosphereSaturationShift = night ? NIGHT_ATMOSPHERE.groundSaturation : 0;
+    scene.globe.atmosphereHueShift = night ? NIGHT_ATMOSPHERE.groundHue : 0;
+    scene.postProcessStages.exposure = night ? NIGHT_EXPOSURE : 1;
     if (scene.skyAtmosphere) {
-      scene.skyAtmosphere.brightnessShift = night ? -0.42 : -0.04;
-      scene.skyAtmosphere.saturationShift = night ? -0.2 : 0.06;
-      scene.skyAtmosphere.hueShift = night ? 0.03 : 0;
+      scene.skyAtmosphere.brightnessShift = night ? NIGHT_ATMOSPHERE.skyBrightness : -0.04;
+      scene.skyAtmosphere.saturationShift = night ? NIGHT_ATMOSPHERE.skySaturation : 0.06;
+      scene.skyAtmosphere.hueShift = night ? NIGHT_ATMOSPHERE.skyHue : 0;
     }
     if (scene.moon) scene.moon.show = night;
     const tone = imageryTone(sun, true);
@@ -493,17 +544,18 @@ export function mountCesium(
       layer.alpha = dim;
     }
     if (flags.realistic && night) {
-      usgs.brightness = 0.24;
-      esri.brightness = 0.24;
-      usgs.contrast = 1.1;
-      esri.contrast = 1.1;
+      usgs.brightness = 0.7;
+      esri.brightness = 0.7;
+      usgs.contrast = 1.02;
+      esri.contrast = 1.02;
     }
     marble.brightness = 1;
+    marble.contrast = 1;
+    marble.hue = 0;
+    marble.saturation = 1;
     marble.gamma = 1;
     marble.alpha = marbleContinuity(view.zoom, lights, true);
     marble.show = marble.alpha > 0.02;
-    marble.colorToAlpha = Cesium.Color.BLACK;
-    marble.colorToAlphaThreshold = 0.06;
   }
 
   function clearGround() {
@@ -633,7 +685,8 @@ export function mountCesium(
 
   function drawBuildings(items: VectorItem[], view: CameraView, lights: number) {
     if (!flags.buildings || view.zoom < 13) return;
-    const roof = cssColor(buildingRoof(lights), 0.96);
+    const roof = cssColor(buildingRoof(lights), 0.98);
+    const wall = cssColor(buildingWall(lights), 0.98);
     const ranked = items
       .filter((item) => item.kind === 'building' && item.lines[0]?.length >= 3)
       .map((item) => ({ item, d: roadDistance(item.lines[0], view.lon, view.lat) }))
@@ -643,17 +696,28 @@ export function mountCesium(
       const ring = item.lines[0];
       const flat = flatDegrees(ring);
       if (flat.length < 6) return;
+      const height = Math.max(4, item.heightM);
+      const hierarchy = new Cesium.PolygonHierarchy(Cesium.Cartesian3.fromDegreesArray(flat));
       city.entities.add({
         polygon: {
-          hierarchy: new Cesium.PolygonHierarchy(Cesium.Cartesian3.fromDegreesArray(flat)),
-          material: roof,
-          extrudedHeight: Math.max(4, item.heightM),
+          hierarchy,
+          material: wall,
+          extrudedHeight: height,
           height: 0,
           heightReference: Cesium.HeightReference.RELATIVE_TO_GROUND,
           extrudedHeightReference: Cesium.HeightReference.RELATIVE_TO_GROUND,
           outline: false,
-          closeTop: true,
+          closeTop: false,
           closeBottom: false,
+        },
+      });
+      city.entities.add({
+        polygon: {
+          hierarchy,
+          material: roof,
+          height: height,
+          heightReference: Cesium.HeightReference.RELATIVE_TO_GROUND,
+          outline: false,
         },
       });
       if (lights > 0.5 && view.zoom >= 14.5 && index < 120) {
@@ -815,18 +879,7 @@ export function mountCesium(
         .filter((tower) => voltageAllowed(tower.voltageKv, flags.bands) && inBox(tower.lng, tower.lat, box, 0.02))
         .sort((a, b) => haversineM([a.lng, a.lat], [view.lon, view.lat]) - haversineM([b.lng, b.lat], [view.lon, view.lat]))
         .slice(0, 220);
-      for (const tower of towers) {
-        const foot = towerFootprintM(tower.kind);
-        const h = Math.max(8, tower.heightM);
-        infra.entities.add({
-          position: Cesium.Cartesian3.fromDegrees(tower.lng, tower.lat, h / 2),
-          box: {
-            dimensions: new Cesium.Cartesian3(foot.width, foot.depth, h),
-            material: cssColor(lights > 0.5 ? '#9aa3ad' : '#c5ccd4', 0.96),
-            heightReference: Cesium.HeightReference.RELATIVE_TO_GROUND,
-          },
-        });
-      }
+      for (const tower of towers) drawTower(tower.lng, tower.lat, tower.kind, tower.heightM, lights > 0.5);
       if (flags.realistic) {
         const spans = bundle.spans
           .filter((span) => voltageAllowed(span.voltageKv, flags.bands) && lineHits(span.path, box, 0.02))
@@ -1209,6 +1262,35 @@ export function mountCesium(
     },
   };
 
+  function drawTower(lng: number, lat: number, kind: string, heightM: number, night: boolean) {
+    const h = Math.max(14, heightM);
+    const color = cssColor(night ? NIGHT_STEEL : '#9aa3ad', 0.98);
+    const foot = towerFootprintM(kind);
+    const arm = towerCrossarmM(kind);
+    const posts = kind === 'h-frame' ? [-4.2, 4.2] : [0];
+    for (const east of posts) {
+      const [plng, plat] = shiftMeters(lng, lat, east, 0);
+      infra.entities.add({
+        position: Cesium.Cartesian3.fromDegrees(plng, plat, h / 2),
+        box: {
+          dimensions: new Cesium.Cartesian3(foot.width, foot.depth, h),
+          material: color,
+          heightReference: Cesium.HeightReference.RELATIVE_TO_GROUND,
+        },
+      });
+    }
+    if (arm > 0) {
+      infra.entities.add({
+        position: Cesium.Cartesian3.fromDegrees(lng, lat, h * 0.82),
+        box: {
+          dimensions: new Cesium.Cartesian3(arm, 0.32, 0.38),
+          material: color,
+          heightReference: Cesium.HeightReference.RELATIVE_TO_GROUND,
+        },
+      });
+    }
+  }
+
   function addMarble(target: Cesium.Viewer): Cesium.ImageryLayer {
     const provider = new Cesium.UrlTemplateImageryProvider({
       url: VIIRS_URL,
@@ -1216,20 +1298,17 @@ export function mountCesium(
       minimumLevel: 0,
       credit: VIIRS_CREDIT,
       tilingScheme: mercator,
+      tileWidth: 256,
+      tileHeight: 256,
       hasAlphaChannel: true,
       enablePickFeatures: false,
     });
-    let fails = 0;
     const inner = provider.requestImage.bind(provider);
     const patched = provider as unknown as { requestImage: typeof provider.requestImage };
     patched.requestImage = (x, y, level, request) => {
-      if (fails > 12) return Promise.resolve(emptyTile());
       const pending = inner(x, y, level, request);
       if (!pending) return pending;
-      return Promise.resolve(pending).then((image) => toneTile(image as CanvasImageSource)).catch(() => {
-        fails += 1;
-        return emptyTile();
-      });
+      return Promise.resolve(pending).then((image) => toneTile(image as CanvasImageSource)).catch(() => emptyTile());
     };
     return target.imageryLayers.addImageryProvider(provider);
   }
@@ -1243,8 +1322,8 @@ function cleanKv(value: unknown): number | null {
 
 function emptyTile(): HTMLCanvasElement {
   const canvas = document.createElement('canvas');
-  canvas.width = 2;
-  canvas.height = 2;
+  canvas.width = 256;
+  canvas.height = 256;
   return canvas;
 }
 
@@ -1252,17 +1331,31 @@ function toneTile(source: CanvasImageSource): HTMLCanvasElement {
   const width = 'width' in source ? Number(source.width) : 256;
   const height = 'height' in source ? Number(source.height) : 256;
   const canvas = document.createElement('canvas');
-  canvas.width = width;
-  canvas.height = height;
+  canvas.width = Math.max(1, width);
+  canvas.height = Math.max(1, height);
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
   if (!ctx) return canvas;
-  ctx.drawImage(source, 0, 0, width, height);
-  const image = ctx.getImageData(0, 0, width, height);
-  const mapped = renderMarblePixels(image.data, width, height);
-  clearUnlitMarble(mapped);
-  image.data.set(mapped);
+  ctx.drawImage(source, 0, 0, canvas.width, canvas.height);
+  const image = ctx.getImageData(0, 0, canvas.width, canvas.height);
+  paintViirsAmber(image.data);
   ctx.putImageData(image, 0, 0);
   return canvas;
+}
+
+/** Light travels down and from the east, about 50° above the horizon. */
+function moonDirection(lng: number, lat: number, result: Cesium.Cartesian3): Cesium.Cartesian3 {
+  const origin = Cesium.Cartesian3.fromDegrees(lng, lat);
+  const enu = Cesium.Transforms.eastNorthUpToFixedFrame(origin);
+  const local = Cesium.Cartesian3.normalize(new Cesium.Cartesian3(-0.55, 0.18, -0.82), new Cesium.Cartesian3());
+  return Cesium.Matrix4.multiplyByPointAsVector(enu, local, result);
+}
+
+function shiftMeters(lng: number, lat: number, eastM: number, northM: number): [number, number] {
+  const latRad = (lat * Math.PI) / 180;
+  return [
+    lng + eastM / (111320 * Math.max(0.2, Math.cos(latRad))),
+    lat + northM / 110540,
+  ];
 }
 
 async function loadVectors(box: BBox, view: CameraView, signal: AbortSignal): Promise<VectorItem[]> {
@@ -1271,7 +1364,8 @@ async function loadVectors(box: BBox, view: CameraView, signal: AbortSignal): Pr
   const useZ = z || placeZ;
   if (!useZ) return [];
   const template = await vectorTemplate();
-  const tiles = coveringTiles(box.west, box.south, box.east, box.north, useZ, view.lon, view.lat, z ? 10 : 6);
+  const aim = headingAim(view.lon, view.lat, view.bearing, box);
+  const tiles = coveringTiles(box.west, box.south, box.east, box.north, useZ, aim.lon, aim.lat, z >= 13 ? 64 : z ? 24 : 8);
   const items: VectorItem[] = [];
   await Promise.all(tiles.map(async (tile) => {
     if (signal.aborted) return;

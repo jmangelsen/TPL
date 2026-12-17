@@ -22,11 +22,33 @@ export const VIIRS_CREDIT = 'Night lights: NASA VIIRS Black Marble';
  */
 export const ANALYSIS_IMAGERY = 'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}';
 export const ANALYSIS_DAY = 'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}';
-export const NIGHT_GROUND = '#0b1018';
-export const NIGHT_SKY = '#050810';
+export const NIGHT_GROUND = '#141e2c';
+/** Zenith of the night sky. The horizon band is {@link NIGHT_HORIZON}. */
+export const NIGHT_SKY = '#08101d';
+export const NIGHT_HORIZON = '#16243a';
 export const DAY_GROUND = '#9aa3ab';
-/** Night analysis imagery. Brightness stays in the range that keeps unlit land under RGB 35. */
-export const NIGHT_IMAGERY = { brightness: 0.22, contrast: 1.1, saturation: 0.4 };
+/**
+ * Night ESRI World Dark Gray. Brightness near 1 and contrast under 1 keep the
+ * dark canvas in a readable blue-slate (about RGB 14–26, 20–34, 30–48) after
+ * the moon tint. 0.22 crushed that same canvas to (0, 0, 0) on the 2080 Ti.
+ */
+export const NIGHT_IMAGERY = { brightness: 0.95, contrast: 0.96, saturation: 0.35 };
+/** Cool elevated moonlight. Intensity stays near 1 so the tint does not multiply the ground back to black. */
+export const MOON_LIGHT = { color: '#d5e2f4', intensity: 1.05 };
+export const NIGHT_EXPOSURE = 1;
+/**
+ * SkyAtmosphere and ground-atmosphere shifts. A large negative brightness
+ * (the old -0.42) flattened the horizon to black.
+ */
+export const NIGHT_ATMOSPHERE = {
+  skyBrightness: -0.05,
+  skySaturation: 0.32,
+  skyHue: -0.07,
+  groundBrightness: -0.18,
+  groundSaturation: 0.3,
+  groundHue: -0.06,
+  lightIntensity: 5.5,
+};
 /** Day analysis imagery. Dims the light-gray canvas so it is slate, not white. */
 export const DAY_IMAGERY = { brightness: 0.58, contrast: 1.05, saturation: 0.22 };
 export const DAY_ASPHALT = '#5b626b';
@@ -47,24 +69,57 @@ export const EXAGGERATION_MAX = 3;
 
 export const AMBER_CORE = '#ffae42';
 export const AMBER_HALO = '#ff8c1a';
-export const NIGHT_ROOF = '#1e2938';
+export const NIGHT_ROOF = '#1e2a3d';
+export const NIGHT_WALL = '#141e2e';
 export const NIGHT_ROOF_DARK = '#1a2433';
 export const NIGHT_ROOF_LIGHT = '#243144';
+export const NIGHT_STEEL = '#2a3138';
 export const DAY_ROOF = '#8d8578';
 export const NIGHT_WATER = '#0c2230';
 export const DUSK_WATER = '#1e4254';
 
 /**
- * Bloom catches the amber cores. Brightness stays negative so a gray
- * basemap is not added back as a pale veil.
+ * Bloom adds the bright extract on top of the frame. Brightness stays next to
+ * 0 so amber cores bloom and the dark slate is not pushed down.
  */
 export const BLOOM = {
   contrast: 138,
-  brightness: -0.28,
+  brightness: -0.02,
   delta: 1.0,
   sigma: 2.6,
   stepSize: 1,
 };
+
+function smoothstep(edge0: number, edge1: number, x: number): number {
+  const span = edge1 - edge0;
+  const t = span === 0 ? 0 : Math.min(1, Math.max(0, (x - edge0) / span));
+  return t * t * (3 - 2 * t);
+}
+
+/** Warm amber the VIIRS luminance maps to. One color, no cyan and no red ramp. */
+export const VIIRS_AMBER_RGB = [255, 174, 66] as const;
+
+/**
+ * Grayscale VIIRS luminance → pure amber. Alpha fades in with luminance.
+ * `alpha = smoothstep(0.08, 0.75, L) * 0.85`. Dark land is transparent.
+ */
+export function viirsAmberRgba(r: number, g: number, b: number, a = 255): [number, number, number, number] {
+  if (a <= 8) return [0, 0, 0, 0];
+  const L = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
+  const alpha = smoothstep(0.08, 0.75, L) * 0.85;
+  if (alpha <= 0.004) return [0, 0, 0, 0];
+  return [VIIRS_AMBER_RGB[0], VIIRS_AMBER_RGB[1], VIIRS_AMBER_RGB[2], Math.round(alpha * 255)];
+}
+
+export function paintViirsAmber(rgba: Uint8ClampedArray): void {
+  for (let i = 0; i < rgba.length; i += 4) {
+    const px = viirsAmberRgba(rgba[i], rgba[i + 1], rgba[i + 2], rgba[i + 3]);
+    rgba[i] = px[0];
+    rgba[i + 1] = px[1];
+    rgba[i + 2] = px[2];
+    rgba[i + 3] = px[3];
+  }
+}
 
 /**
  * Unlit VIIRS pixels become fully transparent. A leftover navy floor is what
@@ -122,9 +177,13 @@ export function imageryTone(night: number, realistic: boolean): {
   };
 }
 
-/** Sun shading on the globe. Off once the scene is night, so authored light is not crushed. */
-export function globeLighting(night: number): boolean {
-  return night < 0.62;
+/**
+ * Terrain shading stays on at night. The night preset points a moon light
+ * down from above the horizon; turning lighting off left the foothills flat,
+ * and the sun at solar nadir would zero N·L.
+ */
+export function globeLighting(_night: number): boolean {
+  return true;
 }
 
 export function fogDensity(night: number, headlines: string[]): number {
@@ -143,6 +202,12 @@ export function buildingRoof(night: number): string {
   if (night >= 0.55) return NIGHT_ROOF;
   if (night <= 0.05) return DAY_ROOF;
   return mixHex(DAY_ROOF, NIGHT_ROOF, night);
+}
+
+export function buildingWall(night: number): string {
+  if (night >= 0.55) return NIGHT_WALL;
+  if (night <= 0.05) return '#7a7268';
+  return mixHex('#7a7268', NIGHT_WALL, night);
 }
 
 export function tierMinZoom(kv: number | null): number {
@@ -205,8 +270,16 @@ export function plantColumnM(mw: number): number {
   return Math.min(220, 16 + Math.sqrt(Math.max(0, mw)) * 1.35);
 }
 
+/** Mast cross-section in meters. Slim steel, not a multi-meter plank. */
 export function towerFootprintM(kind: string): { width: number; depth: number } {
-  if (kind === 'monopole') return { width: 2.4, depth: 2.4 };
-  if (kind === 'h-frame') return { width: 14, depth: 2.6 };
-  return { width: 7.5, depth: 7.5 };
+  if (kind === 'monopole') return { width: 1.15, depth: 1.15 };
+  if (kind === 'h-frame') return { width: 0.7, depth: 0.7 };
+  return { width: 2, depth: 2 };
+}
+
+/** Crossarm length in meters. 0 skips the arm (a monopole is just the mast). */
+export function towerCrossarmM(kind: string): number {
+  if (kind === 'monopole') return 0;
+  if (kind === 'h-frame') return 9;
+  return 11;
 }

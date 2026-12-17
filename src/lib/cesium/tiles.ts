@@ -26,7 +26,40 @@ function tileLat(y: number, n: number): number {
   return (Math.atan(Math.sinh(merc)) * 180) / Math.PI;
 }
 
-/** Tiles covering a lng/lat box, nearest the camera target first. */
+export type LngLatBox = { west: number; south: number; east: number; north: number };
+
+/**
+ * Stretch a view box forward along the camera heading. An oblique frustum's
+ * picked corners stop short of the horizon, and roads then end on a straight
+ * line. `factor` 2.5 pushes the fetch 2.5 view-spans toward the heading.
+ */
+export function padBoxTowardHeading(box: LngLatBox, lon: number, lat: number, bearingDeg: number, factor = 2.5): LngLatBox {
+  const rad = (bearingDeg * Math.PI) / 180;
+  const east = Math.sin(rad);
+  const north = Math.cos(rad);
+  const spanLng = Math.max(1e-5, box.east - box.west);
+  const spanLat = Math.max(1e-5, box.north - box.south);
+  const along = Math.abs(east) * spanLng + Math.abs(north) * spanLat;
+  const tipLng = lon + east * along * factor;
+  const tipLat = lat + north * along * factor;
+  return {
+    west: Math.min(box.west, tipLng),
+    east: Math.max(box.east, tipLng),
+    south: Math.min(box.south, tipLat),
+    north: Math.max(box.north, tipLat),
+  };
+}
+
+/** A point partway toward the horizon, so a tile cap keeps the forward row. */
+export function headingAim(lon: number, lat: number, bearingDeg: number, box: LngLatBox, portion = 0.35): { lon: number; lat: number } {
+  const rad = (bearingDeg * Math.PI) / 180;
+  return {
+    lon: lon + Math.sin(rad) * Math.max(1e-5, box.east - box.west) * portion,
+    lat: lat + Math.cos(rad) * Math.max(1e-5, box.north - box.south) * portion,
+  };
+}
+
+/** Tiles covering a lng/lat box, nearest the aim point first. */
 export function coveringTiles(
   west: number,
   south: number,

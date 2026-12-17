@@ -1,7 +1,7 @@
 /**
  * Draped road light. Lamps are corridors on the ground, never billboards.
- * Arterials (Longmont) are the strong amber. Neighborhood streets wait until
- * a town zoom. Rural tracks stay thin and dim.
+ * Arterials are the strong amber. Residential and tertiary streets join at
+ * zoom 13 with a softer, narrower glow. Rural tracks stay thin and dim.
  */
 
 import { haversineM, type LngLat } from '../grid3d/geo';
@@ -45,7 +45,9 @@ const RANK: Record<GlowBucket, number> = { arterial: 0, collector: 1, neighborho
 export function glowBucket(cls: string): GlowBucket {
   if (cls === 'motorway' || cls === 'trunk' || cls === 'primary') return 'arterial';
   if (cls === 'secondary') return 'collector';
-  if (cls === 'residential' || cls === 'living_street' || cls === 'minor') return 'neighborhood';
+  if (cls === 'tertiary' || cls === 'residential' || cls === 'living_street' || cls === 'minor' || cls === 'unclassified') {
+    return 'neighborhood';
+  }
   return 'rural';
 }
 
@@ -53,7 +55,7 @@ export function glowVisible(bucket: GlowBucket, zoom: number): boolean {
   if (zoom < 11) return false;
   if (bucket === 'arterial') return true;
   if (bucket === 'collector') return zoom >= 12.2;
-  if (bucket === 'neighborhood') return zoom >= 14;
+  if (bucket === 'neighborhood') return zoom >= 13;
   return zoom >= 15.2;
 }
 
@@ -62,7 +64,7 @@ function styleFor(bucket: GlowBucket, night: number): Omit<GlowRun, 'bucket' | '
   const table = {
     arterial: { haloPx: 18, corePx: 4.6, haloAlpha: 0.3, coreAlpha: 0.92, hdr: 2.7 },
     collector: { haloPx: 11, corePx: 3.1, haloAlpha: 0.16, coreAlpha: 0.72, hdr: 2.15 },
-    neighborhood: { haloPx: 7, corePx: 2.2, haloAlpha: 0.13, coreAlpha: 0.62, hdr: 1.9 },
+    neighborhood: { haloPx: 5.2, corePx: 1.55, haloAlpha: 0.2, coreAlpha: 0.44, hdr: 1.5 },
     rural: { haloPx: 4.5, corePx: 1.5, haloAlpha: 0.055, coreAlpha: 0.32, hdr: 1.35 },
   }[bucket];
   return {
@@ -85,12 +87,12 @@ export function simplifyLine(line: LngLat[], step: number): LngLat[] {
   return out;
 }
 
-export function planRoads(roads: RoadLine[], zoom: number, night: number, cap = 700): { runs: GlowRun[]; joints: GlowJoint[] } {
+export function planRoads(roads: RoadLine[], zoom: number, night: number, cap = 1600): { runs: GlowRun[]; joints: GlowJoint[] } {
   const ranked = roads
     .filter((road) => road.line.length >= 2 && glowVisible(glowBucket(road.cls), zoom))
     .sort((a, b) => RANK[glowBucket(a.cls)] - RANK[glowBucket(b.cls)] || a.distM - b.distM)
     .slice(0, cap);
-  const step = zoom >= 15 ? 1 : zoom >= 13.5 ? 2 : 3;
+  const step = zoom >= 15 ? 1 : zoom >= 13 ? 2 : 3;
   const runs: GlowRun[] = ranked.map((road) => {
     const bucket = glowBucket(road.cls);
     return { bucket, line: simplifyLine(road.line, step), ...styleFor(bucket, night) };
