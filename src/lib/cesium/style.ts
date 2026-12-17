@@ -16,8 +16,22 @@ export const VIIRS_URL = 'https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/VII
 export const VIIRS_MAX_LEVEL = 8;
 export const VIIRS_CREDIT = 'Night lights: NASA VIIRS Black Marble';
 
-/** Analysis basemap. Public ESRI canvas, no key. Carto dark now watermarks without a key. */
+/**
+ * Analysis basemaps. Public ESRI canvas, no key.
+ * Carto dark_nolabels now returns an "API KEY REQUIRED" watermark tile.
+ */
 export const ANALYSIS_IMAGERY = 'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}';
+export const ANALYSIS_DAY = 'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}';
+export const NIGHT_GROUND = '#0b1018';
+export const NIGHT_SKY = '#050810';
+export const DAY_GROUND = '#9aa3ab';
+/** Night analysis imagery. Brightness stays in the range that keeps unlit land under RGB 35. */
+export const NIGHT_IMAGERY = { brightness: 0.22, contrast: 1.1, saturation: 0.4 };
+/** Day analysis imagery. Dims the light-gray canvas so it is slate, not white. */
+export const DAY_IMAGERY = { brightness: 0.58, contrast: 1.05, saturation: 0.22 };
+export const DAY_ASPHALT = '#5b626b';
+export const DAY_ASPHALT_DARK = '#4a5058';
+export const DAY_ASPHALT_LIGHT = '#636a73';
 /** Realistic drape. ESRI World Imagery, then USGS if a tile fails to draw. */
 export const REALISTIC_IMAGERY = [
   'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
@@ -40,14 +54,33 @@ export const DAY_ROOF = '#8d8578';
 export const NIGHT_WATER = '#0c2230';
 export const DUSK_WATER = '#1e4254';
 
-/** Bloom catches HDR road cores. Labels and voltage lines stay at or below 1. */
+/**
+ * Bloom catches the amber cores. Brightness stays negative so a gray
+ * basemap is not added back as a pale veil.
+ */
 export const BLOOM = {
-  contrast: 128,
-  brightness: 0.12,
-  delta: 1.05,
-  sigma: 2.8,
+  contrast: 138,
+  brightness: -0.28,
+  delta: 1.0,
+  sigma: 2.6,
   stepSize: 1,
 };
+
+/**
+ * Unlit VIIRS pixels become fully transparent. A leftover navy floor is what
+ * draws a hard tile rectangle over the foothills.
+ */
+export function clearUnlitMarble(rgba: Uint8ClampedArray, floor = 16): void {
+  for (let i = 0; i < rgba.length; i += 4) {
+    const luma = 0.2126 * rgba[i] + 0.7152 * rgba[i + 1] + 0.0722 * rgba[i + 2];
+    if (rgba[i + 3] <= floor || luma < 12) {
+      rgba[i] = 0;
+      rgba[i + 1] = 0;
+      rgba[i + 2] = 0;
+      rgba[i + 3] = 0;
+    }
+  }
+}
 
 export function hexRgb(hex: string): [number, number, number] {
   const n = parseInt(hex.replace('#', ''), 16);

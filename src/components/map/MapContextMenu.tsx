@@ -67,9 +67,10 @@ export function MapContextMenu({ mapRef, mapReady, layerVis, onToggleLayer, txBa
   }, [at]);
 
   if (!at) return null;
-  const menuMax = Math.min(window.innerHeight * 0.7, 520);
-  const left = Math.max(8, Math.min(at.x, window.innerWidth - 248));
-  const top = Math.max(8, Math.min(at.y, window.innerHeight - menuMax - 8));
+  const menuWidth = Math.min(480, window.innerWidth - 16);
+  const menuHeight = Math.min(430, window.innerHeight - 16);
+  const left = Math.max(8, Math.min(at.x, window.innerWidth - menuWidth - 8));
+  const top = Math.max(8, Math.min(at.y, window.innerHeight - menuHeight - 8));
   const row = (on: boolean, label: string, swatch: string, click: () => void) => (
     <button type="button" className={on ? '' : 'is-off'} onClick={click} aria-pressed={on}>
       <span className="swatch" style={{ background: swatch }} />
@@ -116,33 +117,38 @@ export function MapContextMenu({ mapRef, mapReady, layerVis, onToggleLayer, txBa
   };
 
   return (
-    <div className="tpl-context-menu" style={{ left, top }} role="menu" aria-label="Map filters">
-      <div className="group">Layers</div>
-      {row(layerVis.transmission, 'Power lines', '#22C7C9', () => onToggleLayer('transmission'))}
-      {TX_BAND_DEFS.map((band) => row(!!txBands[band.id], band.label, band.color, () => onToggleTxBand(band.id)))}
-      {row(layerVis.plants, 'Power plants', '#A895F7', () => onToggleLayer('plants'))}
-      {row(layerVis.substations, 'Substations', '#F4F7FA', () => onToggleLayer('substations'))}
-      {row(layerVis.dataCenters, 'Data centers', '#7DF3FF', () => onToggleLayer('dataCenters'))}
-      {row(layerVis.water, 'Rivers and lakes', '#3A8DB8', () => onToggleLayer('water'))}
-      {row(roadsOn, 'Roads', '#8a7e72', toggleRoads)}
-      {row(buildingsOn, 'Buildings', '#5c534c', toggleBuildings)}
-      {row(labelsOn, 'Labels', '#d5dde6', toggleLabels)}
-      {row(xray, XRAY_MODE_LABEL, '#2456F0', () => setXray(!xray))}
-      {row(light.cityLights, 'City lights', '#f0c36a', () => setLighting({ cityLights: !light.cityLights }))}
-      <hr />
-      <div className="group">Lighting</div>
-      {(['day', 'dusk', 'night', 'now'] as const).map((preset) => (
-        <button
-          type="button"
-          key={preset}
-          className={light.preset === preset ? '' : 'is-off'}
-          onClick={() => setLighting({ preset })}
-        >
-          <span>{preset === 'now' ? 'Now' : preset[0].toUpperCase() + preset.slice(1)}</span>
-        </button>
-      ))}
-      <hr />
-      <button type="button" onClick={reset}>Reset filters</button>
+    <div className="tpl-context-menu" style={{ left, top, maxHeight: menuHeight, width: menuWidth }} role="menu" aria-label="Map filters">
+      <div className="tpl-context-cols">
+        <div>
+          <div className="group">Layers</div>
+          {row(layerVis.transmission, 'Power lines', '#22C7C9', () => onToggleLayer('transmission'))}
+          {row(layerVis.plants, 'Power plants', '#A895F7', () => onToggleLayer('plants'))}
+          {row(layerVis.substations, 'Substations', '#F4F7FA', () => onToggleLayer('substations'))}
+          {row(layerVis.dataCenters, 'Data centers', '#7DF3FF', () => onToggleLayer('dataCenters'))}
+          {row(layerVis.water, 'Rivers and lakes', '#3A8DB8', () => onToggleLayer('water'))}
+          {row(roadsOn, 'Roads', '#8a7e72', toggleRoads)}
+          {row(buildingsOn, 'Buildings', '#5c534c', toggleBuildings)}
+          {row(labelsOn, 'Labels', '#d5dde6', toggleLabels)}
+          {row(xray, XRAY_MODE_LABEL, '#2456F0', () => setXray(!xray))}
+          {row(light.cityLights, 'City lights', '#f0c36a', () => setLighting({ cityLights: !light.cityLights }))}
+        </div>
+        <div>
+          <div className="group">Voltage</div>
+          {TX_BAND_DEFS.map((band) => row(!!txBands[band.id], band.label, band.color, () => onToggleTxBand(band.id)))}
+          <div className="group">Lighting</div>
+          {(['day', 'dusk', 'night', 'now'] as const).map((preset) => (
+            <button
+              type="button"
+              key={preset}
+              className={light.preset === preset ? '' : 'is-off'}
+              onClick={() => setLighting({ preset })}
+            >
+              <span>{preset === 'now' ? 'Now' : preset[0].toUpperCase() + preset.slice(1)}</span>
+            </button>
+          ))}
+          <button type="button" onClick={reset}>Reset filters</button>
+        </div>
+      </div>
     </div>
   );
 }

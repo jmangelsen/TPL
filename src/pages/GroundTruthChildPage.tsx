@@ -26,8 +26,6 @@ export const GroundTruthChildPage = () => {
 
   return (
     <div className="ground-truth-page min-h-screen">
-      <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,700;0,800;1,700;1,800&family=Work+Sans:wght@300;400;500;600&display=swap" rel="stylesheet" />
-      
       {/* SECTION A — PAGE HEADER */}
       <header className="py-24 px-6 gt-grain-section" style={{ backgroundColor: 'var(--gt-surface-warm)' }}>
         <div className="max-w-7xl mx-auto grid md:grid-cols-5 gap-12">

@@ -5,7 +5,7 @@
  */
 
 import { haversineM, type LngLat } from '../grid3d/geo';
-import { AMBER_CORE, AMBER_HALO } from './style';
+import { AMBER_CORE, AMBER_HALO, DAY_ASPHALT } from './style';
 
 export const USES_BILLBOARD_LAMPS = false;
 
@@ -65,14 +65,13 @@ function styleFor(bucket: GlowBucket, night: number): Omit<GlowRun, 'bucket' | '
     neighborhood: { haloPx: 7, corePx: 2.2, haloAlpha: 0.13, coreAlpha: 0.62, hdr: 1.9 },
     rural: { haloPx: 4.5, corePx: 1.5, haloAlpha: 0.055, coreAlpha: 0.32, hdr: 1.35 },
   }[bucket];
-  const asphalt = n > 0.45 ? '#14171c' : '#3c4148';
   return {
     ...table,
     haloAlpha: table.haloAlpha * n,
     coreAlpha: table.coreAlpha * n,
     hdr: n > 0.35 ? table.hdr : 1,
-    asphalt,
-    asphaltAlpha: n > 0.45 ? 0.88 : 0.72,
+    asphalt: DAY_ASPHALT,
+    asphaltAlpha: 0.92,
     core: AMBER_CORE,
     halo: AMBER_HALO,
   };

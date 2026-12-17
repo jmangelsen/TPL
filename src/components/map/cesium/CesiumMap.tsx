@@ -180,6 +180,9 @@ export function CesiumMap() {
       {inspected && (
         <InfoCard inspected={inspected} mapWidth={size.w} mapHeight={size.h} onClose={() => setInspected(null)} />
       )}
+      <div className="tpl-cesium-credit">
+        Terrain: AWS Terrarium · Basemap © Esri · Roads © OpenStreetMap · Night lights: NASA VIIRS
+      </div>
       <div className="tpl-cesium-tools">
         <button type="button" className="tpl-cesium-north" onClick={() => handleRef.current?.faceNorth()}>
           North

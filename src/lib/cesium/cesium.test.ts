@@ -1,15 +1,20 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { poseToView, viewToPose } from './camera';
+import { cesiumPitchRadians, mapPitchToCesiumDegrees, poseToView, viewToPose } from './camera';
 import { planRoads, USES_BILLBOARD_LAMPS, jointsFor, type GlowRun } from './glow';
 import {
   AMBER_CORE,
   CESIUM_ION_TOKEN,
+  DAY_ASPHALT,
+  DAY_ASPHALT_DARK,
+  DAY_ASPHALT_LIGHT,
   EXAGGERATION_DEFAULT,
+  NIGHT_IMAGERY,
   NIGHT_ROOF,
   NIGHT_ROOF_DARK,
   NIGHT_ROOF_LIGHT,
   cleanVoltage,
+  clearUnlitMarble,
   farLineOpacity,
   fogDensity,
   globeLighting,
@@ -30,6 +35,10 @@ test('camera links become a Cesium look-at and round-trip', () => {
   assert.equal(pose.targetLon, LONGMONT.lon);
   assert.equal(pose.targetLat, LONGMONT.lat);
   assert.equal(pose.pitchDeg, -22);
+  assert.equal(mapPitchToCesiumDegrees(68), -22);
+  assert.ok(Math.abs(cesiumPitchRadians(68) - (-(90 - 68) * Math.PI) / 180) < 1e-12);
+  assert.equal(mapPitchToCesiumDegrees(0), -89);
+  assert.equal(mapPitchToCesiumDegrees(89), -5);
   assert.equal(pose.headingDeg, 270);
   assert.ok(pose.range > 1000);
   assert.ok(pose.cameraLon > LONGMONT.lon);
@@ -72,6 +81,10 @@ test('road light is draped amber, never a billboard, and rural stays dim', () =>
   assert.ok(night.runs[0].haloAlpha > 0 && night.runs[0].haloAlpha < night.runs[0].coreAlpha);
   const day = planRoads([{ cls: 'primary', name: 'Main', line, distM: 10 }], 13, 0);
   assert.equal(day.runs[0].coreAlpha, 0);
+  assert.equal(day.runs[0].asphalt, DAY_ASPHALT);
+  const asphalt = parseInt(DAY_ASPHALT.slice(1), 16);
+  assert.ok(asphalt >= parseInt(DAY_ASPHALT_DARK.slice(1), 16));
+  assert.ok(asphalt <= parseInt(DAY_ASPHALT_LIGHT.slice(1), 16));
   assert.equal(day.joints.length, 0);
   const shared: GlowRun[] = ['a', 'b', 'c'].map((name, index) => ({
     bucket: 'arterial' as const,
@@ -113,6 +126,12 @@ test('valley spill stays off the ridge and off empty land', () => {
 test('night water, marble continuity, and voltage stay distinct', () => {
   assert.equal(CESIUM_ION_TOKEN, '');
   assert.equal(EXAGGERATION_DEFAULT, 1);
+  assert.ok(NIGHT_IMAGERY.brightness >= 0.18 && NIGHT_IMAGERY.brightness <= 0.28);
+  const marble = new Uint8ClampedArray([8, 8, 10, 30, 255, 148, 48, 90]);
+  clearUnlitMarble(marble);
+  assert.equal(marble[3], 0);
+  assert.equal(marble[0], 0);
+  assert.equal(marble[7], 90);
   assert.equal(globeLighting(0.9), false);
   assert.equal(globeLighting(0.2), true);
   assert.equal(waterHex(1), '#0c2230');

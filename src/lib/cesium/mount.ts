@@ -19,6 +19,7 @@ import { effectiveDate, nightFactor, sunPose } from '../terrain/sun';
 import { mixHex, renderMarblePixels } from '../terrain/blackMarble';
 import {
   MAP_FOV_RAD,
+  cesiumPitchRadians,
   distanceForZoom,
   metersPerPixel,
   poseToView,
@@ -27,14 +28,19 @@ import {
 import {
   planRoads,
   roadDistance,
-  type GlowRun,
 } from './glow';
 import {
   AMBER_CORE,
   AMBER_HALO,
+  ANALYSIS_DAY,
   ANALYSIS_IMAGERY,
   BLOOM,
   CESIUM_ION_TOKEN,
+  DAY_GROUND,
+  DAY_IMAGERY,
+  NIGHT_GROUND,
+  NIGHT_IMAGERY,
+  NIGHT_SKY,
   OSM_TILEJSON,
   OSM_VECTOR_TILES,
   REALISTIC_IMAGERY,
@@ -42,10 +48,10 @@ import {
   VIIRS_MAX_LEVEL,
   VIIRS_URL,
   buildingRoof,
+  clearUnlitMarble,
   farLineOpacity,
   fogDensity,
   globeLighting,
-  hexRgb,
   imageryTone,
   lineColor,
   marbleContinuity,
@@ -59,7 +65,6 @@ import {
 import { coveringTiles, roadTileZoom } from './tiles';
 import { createTerrariumTerrain } from './terrain';
 import { readVectorTile, type VectorItem } from './vector';
-import { paintSpill, radianceUnit, valleySpill, type ReliefCell } from './valley';
 import { buildXrayGeometry, type XrayGas, type XrayMain, type XrayUtility, type XrayWay } from './xrayGeom';
 
 export type MapFlags = {
@@ -138,13 +143,18 @@ function ensureAmber(): void {
   amberReady = true;
 }
 
-function hdrColor(hex: string, hdr: number, alpha: number): Cesium.Color {
-  const [r, g, b] = hexRgb(hex);
-  return new Cesium.Color((r / 255) * hdr, (g / 255) * hdr, (b / 255) * hdr, alpha);
+/** 0–1 only. Values above 1 wrap inside the terrain classifier and turn amber into green. */
+function unitColor(hex: string, alpha: number): Cesium.Color {
+  const color = Cesium.Color.fromCssColorString(hex);
+  color.red = Math.min(1, Math.max(0, color.red));
+  color.green = Math.min(1, Math.max(0, color.green));
+  color.blue = Math.min(1, Math.max(0, color.blue));
+  color.alpha = Math.min(1, Math.max(0, alpha));
+  return color;
 }
 
 function cssColor(hex: string, alpha = 1): Cesium.Color {
-  return Cesium.Color.fromCssColorString(hex).withAlpha(alpha);
+  return unitColor(hex, alpha);
 }
 
 function asLine(value: unknown): LngLat[] {
@@ -169,34 +179,6 @@ function flatDegrees(line: LngLat[]): number[] {
     out.push(lng, lat);
   }
   return out;
-}
-
-/** One convex quad per segment, in meters. A single ribbon self-intersects on corners and fills the block. */
-function segmentQuads(flat: number[], meters: number): number[][] {
-  const quads: number[][] = [];
-  const n = Math.floor(flat.length / 2);
-  for (let i = 0; i < n - 1; i++) {
-    const lng0 = flat[i * 2];
-    const lat0 = flat[i * 2 + 1];
-    const lng1 = flat[(i + 1) * 2];
-    const lat1 = flat[(i + 1) * 2 + 1];
-    const cos = Math.cos((lat0 * Math.PI) / 180);
-    const dx = (lng1 - lng0) * cos * 111320;
-    const dy = (lat1 - lat0) * 110540;
-    const len = Math.hypot(dx, dy);
-    if (len < 4 || len > 2500) continue;
-    const ox = (-dy / len) * meters;
-    const oy = (dx / len) * meters;
-    const olng = ox / (111320 * Math.max(0.2, cos));
-    const olat = oy / 110540;
-    quads.push([
-      lng0 + olng, lat0 + olat,
-      lng1 + olng, lat1 + olat,
-      lng1 - olng, lat1 - olat,
-      lng0 - olng, lat0 - olat,
-    ]);
-  }
-  return quads;
 }
 
 function inBox(lng: number, lat: number, box: BBox, pad = 0): boolean {
@@ -246,6 +228,7 @@ export function mountCesium(
   const moduleUrl = Cesium.buildModuleUrl as typeof Cesium.buildModuleUrl & { setBaseUrl?: (url: string) => void };
   moduleUrl.setBaseUrl?.(cesiumBase);
   ensureAmber();
+  const hiddenCredits = document.createElement('div');
   const viewer = new Cesium.Viewer(host, {
     animation: false,
     baseLayerPicker: false,
@@ -264,6 +247,7 @@ export function mountCesium(
     shouldAnimate: false,
     scene3DOnly: true,
     useBrowserRecommendedResolution: false,
+    creditContainer: hiddenCredits,
   });
 
   const scene = viewer.scene;
@@ -294,12 +278,19 @@ export function mountCesium(
   control.enableCollisionDetection = false;
   const mercator = new Cesium.WebMercatorTilingScheme();
 
-  const analysis = viewer.imageryLayers.addImageryProvider(new Cesium.UrlTemplateImageryProvider({
+  const analysisNight = viewer.imageryLayers.addImageryProvider(new Cesium.UrlTemplateImageryProvider({
     url: ANALYSIS_IMAGERY,
     credit: 'Basemap: Esri, HERE, Garmin, USGS, EPA',
     maximumLevel: 16,
     tilingScheme: mercator,
   }));
+  const analysisDay = viewer.imageryLayers.addImageryProvider(new Cesium.UrlTemplateImageryProvider({
+    url: ANALYSIS_DAY,
+    credit: 'Basemap: Esri, HERE, Garmin, USGS, EPA',
+    maximumLevel: 16,
+    tilingScheme: mercator,
+  }));
+  viewer.imageryLayers.raise(analysisNight);
   const usgs = viewer.imageryLayers.addImageryProvider(new Cesium.UrlTemplateImageryProvider({
     url: REALISTIC_IMAGERY[1],
     credit: 'Imagery: USGS',
@@ -312,9 +303,7 @@ export function mountCesium(
     maximumLevel: 19,
     tilingScheme: mercator,
   }));
-  let marbleBroken = false;
   const marble = addMarble(viewer);
-  let spillLayer: Cesium.ImageryLayer | null = null;
 
   const city = new Cesium.CustomDataSource('tpl-city');
   const infra = new Cesium.CustomDataSource('tpl-infra');
@@ -413,13 +402,28 @@ export function mountCesium(
     const reach = 1 + Math.sin((view.pitch * Math.PI) / 180) * 5;
     return { west: view.lon - halfLng, east: view.lon + halfLng * reach, south: view.lat - halfLat, north: view.lat + halfLat * reach };
   }
+  function cameraAt(view: CameraView, height: number): { destination: Cesium.Cartesian3; orientation: { heading: number; pitch: number; roll: number } } {
+    const pose = viewToPose(view, height);
+    const sampled = groundHeight(pose.targetLon, pose.targetLat);
+    const ground = sampled > 80 && sampled < 9000 ? sampled : 0;
+    return {
+      destination: Cesium.Cartesian3.fromDegrees(
+        pose.cameraLon,
+        pose.cameraLat,
+        ground + Math.max(40, pose.heightAboveTarget),
+      ),
+      orientation: {
+        heading: Cesium.Math.toRadians(pose.headingDeg),
+        pitch: cesiumPitchRadians(view.pitch),
+        roll: 0,
+      },
+    };
+  }
   function applyLook(view: CameraView, animate: boolean) {
     desired = view;
     userMoved = false;
     reseats = 0;
     lastGround = Number.NaN;
-    const pose = viewToPose(view, canvasHeight());
-    const ground = groundHeight(pose.targetLon, pose.targetLat);
     applying = true;
     const release = () => {
       applying = false;
@@ -427,24 +431,15 @@ export function mountCesium(
       emit('idle');
       schedule();
     };
+    const shot = cameraAt(view, canvasHeight());
     if (!animate) {
-      const target = Cesium.Cartesian3.fromDegrees(pose.targetLon, pose.targetLat, ground);
-      viewer.camera.lookAt(target, new Cesium.HeadingPitchRange(
-        Cesium.Math.toRadians(pose.headingDeg),
-        Cesium.Math.toRadians(pose.pitchDeg),
-        Math.max(40, pose.range),
-      ));
-      viewer.camera.lookAtTransform(Cesium.Matrix4.IDENTITY);
+      viewer.camera.setView(shot);
       release();
       return;
     }
     viewer.camera.flyTo({
-      destination: Cesium.Cartesian3.fromDegrees(pose.cameraLon, pose.cameraLat, ground + Math.max(30, pose.heightAboveTarget)),
-      orientation: {
-        heading: Cesium.Math.toRadians(pose.headingDeg),
-        pitch: Cesium.Math.toRadians(pose.pitchDeg),
-        roll: 0,
-      },
+      destination: shot.destination,
+      orientation: shot.orientation,
       duration: 1.15,
       complete: release,
       cancel: release,
@@ -460,34 +455,55 @@ export function mountCesium(
   }
   function applyLight(view = readView()) {
     const { sun, lights } = nightNow(view);
+    const night = sun > 0.55;
     scene.globe.enableLighting = globeLighting(sun);
-    scene.fog.density = /fog|mist|haze|smoke|blizzard|snow|drizzle/i.test(headlines.join(' ')) ? fogDensity(sun, headlines) : 0.000001;
+    scene.fog.density = /fog|mist|haze|smoke|blizzard|snow|drizzle/i.test(headlines.join(' ')) ? fogDensity(sun, headlines) : 0.0000012;
     scene.fog.minimumBrightness = 0;
-    scene.globe.showGroundAtmosphere = sun < 0.75;
-    scene.globe.baseColor = Cesium.Color.fromCssColorString(sun > 0.55 ? '#070b10' : '#1c2430');
-    scene.globe.atmosphereLightIntensity = sun > 0.7 ? 4 : 11;
+    scene.globe.showGroundAtmosphere = !night;
+    scene.globe.baseColor = Cesium.Color.fromCssColorString(night ? NIGHT_GROUND : DAY_GROUND);
+    scene.backgroundColor = Cesium.Color.fromCssColorString(night ? NIGHT_SKY : '#d5dde6');
+    scene.globe.atmosphereLightIntensity = night ? 2.2 : 10;
+    scene.postProcessStages.exposure = night ? 0.82 : 1;
     if (scene.skyAtmosphere) {
-      scene.skyAtmosphere.brightnessShift = sun > 0.6 ? -0.12 : -0.02;
-      scene.skyAtmosphere.saturationShift = sun > 0.6 ? -0.05 : 0.08;
+      scene.skyAtmosphere.brightnessShift = night ? -0.42 : -0.04;
+      scene.skyAtmosphere.saturationShift = night ? -0.2 : 0.06;
+      scene.skyAtmosphere.hueShift = night ? 0.03 : 0;
     }
-    if (scene.moon) scene.moon.show = sun > 0.45;
-    const tone = imageryTone(sun, flags.realistic);
+    if (scene.moon) scene.moon.show = night;
+    const tone = imageryTone(sun, true);
     const dim = xrayOn() ? 0.62 : 1;
-    for (const layer of [analysis, usgs, esri]) {
-      layer.brightness = tone.brightness;
-      layer.saturation = tone.saturation;
-      layer.gamma = tone.gamma;
-    }
-    analysis.show = !flags.realistic;
-    analysis.brightness = (1 - sun * 0.22) * dim;
-    analysis.gamma = 1.2;
-    analysis.alpha = 1;
+    analysisDay.show = !flags.realistic;
+    analysisNight.show = !flags.realistic && sun > 0.04;
+    analysisDay.brightness = DAY_IMAGERY.brightness;
+    analysisDay.contrast = DAY_IMAGERY.contrast;
+    analysisDay.saturation = DAY_IMAGERY.saturation;
+    analysisDay.gamma = 1;
+    analysisDay.alpha = (1 - sun) * dim;
+    analysisNight.brightness = NIGHT_IMAGERY.brightness;
+    analysisNight.contrast = NIGHT_IMAGERY.contrast;
+    analysisNight.saturation = NIGHT_IMAGERY.saturation;
+    analysisNight.gamma = 1;
+    analysisNight.alpha = sun * dim;
     usgs.show = flags.realistic;
     esri.show = flags.realistic;
-    usgs.alpha = dim;
-    esri.alpha = dim;
+    for (const layer of [usgs, esri]) {
+      layer.brightness = flags.realistic ? tone.brightness : 1;
+      layer.saturation = tone.saturation;
+      layer.gamma = 1;
+      layer.alpha = dim;
+    }
+    if (flags.realistic && night) {
+      usgs.brightness = 0.24;
+      esri.brightness = 0.24;
+      usgs.contrast = 1.1;
+      esri.contrast = 1.1;
+    }
+    marble.brightness = 1;
+    marble.gamma = 1;
     marble.alpha = marbleContinuity(view.zoom, lights, true);
     marble.show = marble.alpha > 0.02;
+    marble.colorToAlpha = Cesium.Color.BLACK;
+    marble.colorToAlphaThreshold = 0.06;
   }
 
   function clearGround() {
@@ -496,22 +512,31 @@ export function mountCesium(
     }
     ground.length = 0;
   }
-  function addGround(lines: number[][], width: number, color: Cesium.Color, _hdr: boolean) {
-    const here = readView();
-    const meters = Math.min(42, Math.max(2.5, width * metersPerPixel(here.zoom, here.lat)));
+  function addPolylines(lines: number[][], widthPx: number, color: Cesium.Color) {
+    const instances: Cesium.GeometryInstance[] = [];
     for (const flat of lines) {
       if (flat.length < 4) continue;
-      for (const ring of segmentQuads(flat, meters)) {
-        city.entities.add({
-          polygon: {
-            hierarchy: new Cesium.PolygonHierarchy(Cesium.Cartesian3.fromDegreesArray(ring)),
-            material: color,
-            height: 0,
-            heightReference: Cesium.HeightReference.CLAMP_TO_GROUND,
-            classificationType: Cesium.ClassificationType.TERRAIN,
-          },
-        });
-      }
+      const positions = Cesium.Cartesian3.fromDegreesArray(flat);
+      if (positions.length < 2) continue;
+      instances.push(new Cesium.GeometryInstance({
+        geometry: new Cesium.GroundPolylineGeometry({
+          positions,
+          width: Math.max(1.25, widthPx),
+        }),
+      }));
+    }
+    for (let i = 0; i < instances.length; i += 100) {
+      const prim = new Cesium.GroundPolylinePrimitive({
+        geometryInstances: instances.slice(i, i + 100),
+        appearance: new Cesium.PolylineMaterialAppearance({
+          translucent: color.alpha < 0.98,
+          material: Cesium.Material.fromType('Color', { color }),
+        }),
+        classificationType: Cesium.ClassificationType.TERRAIN,
+        asynchronous: true,
+      });
+      scene.groundPrimitives.add(prim);
+      ground.push(prim);
     }
   }
   function remember(entity: Cesium.Entity, hit: PickHit) {
@@ -531,45 +556,52 @@ export function mountCesium(
     const asphalt = new Map<string, number[][]>();
     const halo = new Map<string, { color: Cesium.Color; lines: number[][] }>();
     const core = new Map<string, { color: Cesium.Color; lines: number[][] }>();
+    const nightRoads = lights > 0.45;
     for (const run of planned.runs) {
       const flat = flatDegrees(run.line);
-      const aKey = `${run.asphalt}:${run.corePx + 3}`;
-      asphalt.set(aKey, [...(asphalt.get(aKey) ?? []), flat]);
+      if (!nightRoads) {
+        const key = `${run.asphalt}:${Math.max(2.4, run.corePx + 1.2)}`;
+        asphalt.set(key, [...(asphalt.get(key) ?? []), flat]);
+        continue;
+      }
       if (run.haloAlpha > 0.02) {
         const key = `${run.haloPx}`;
-        const bag = halo.get(key) ?? { color: hdrColor(AMBER_HALO, Math.max(1, run.hdr * 0.55), run.haloAlpha), lines: [] };
+        const bag = halo.get(key) ?? { color: unitColor(AMBER_HALO, run.haloAlpha), lines: [] };
         bag.lines.push(flat);
         halo.set(key, bag);
       }
       if (run.coreAlpha > 0.02) {
         const key = `${run.corePx}`;
-        const bag = core.get(key) ?? { color: hdrColor(AMBER_CORE, run.hdr, run.coreAlpha), lines: [] };
+        const bag = core.get(key) ?? { color: unitColor(AMBER_CORE, Math.min(0.95, run.coreAlpha)), lines: [] };
         bag.lines.push(flat);
         core.set(key, bag);
       }
     }
     for (const [key, lines] of asphalt) {
-      const width = Number(key.split(':')[1]) || 4;
-      addGround(lines, width, cssColor('#14171c', lights > 0.45 ? 0.88 : 0.72), false);
+      const width = Number(key.split(':')[1]) || 3;
+      const hex = key.split(':')[0] || '#5b626b';
+      addPolylines(lines, width, unitColor(hex, 0.94));
     }
-    for (const [key, bag] of halo) addGround(bag.lines, Number(key), bag.color, true);
-    for (const [key, bag] of core) addGround(bag.lines, Number(key), bag.color, true);
-    for (const joint of planned.joints) {
-      city.entities.add({
-        position: Cesium.Cartesian3.fromDegrees(joint.lng, joint.lat),
-        ellipse: {
-          semiMajorAxis: joint.radiusM,
-          semiMinorAxis: joint.radiusM,
-          material: cssColor(AMBER_CORE, joint.alpha * Math.min(1, lights)),
-          height: 0,
-          classificationType: Cesium.ClassificationType.TERRAIN,
-          heightReference: Cesium.HeightReference.CLAMP_TO_GROUND,
-        },
-      });
+    for (const [key, bag] of halo) addPolylines(bag.lines, Number(key), bag.color);
+    for (const [key, bag] of core) addPolylines(bag.lines, Number(key), bag.color);
+    if (nightRoads) {
+      for (const joint of planned.joints) {
+        city.entities.add({
+          position: Cesium.Cartesian3.fromDegrees(joint.lng, joint.lat),
+          ellipse: {
+            semiMajorAxis: joint.radiusM,
+            semiMinorAxis: joint.radiusM,
+            material: unitColor(AMBER_CORE, joint.alpha * Math.min(1, lights)),
+            height: 0,
+            classificationType: Cesium.ClassificationType.TERRAIN,
+            heightReference: Cesium.HeightReference.CLAMP_TO_GROUND,
+          },
+        });
+      }
     }
     if (view.zoom >= 11) {
       const rails = items.filter((item) => item.kind === 'rail').flatMap((item) => item.lines.map(flatDegrees));
-      addGround(rails, 1.7, cssColor(lights > 0.5 ? '#6e675f' : '#8a8178', 0.9), false);
+      addPolylines(rails, 1.8, unitColor(nightRoads ? '#6e675f' : '#8a8178', 0.9));
     }
     return planned.runs;
   }
@@ -594,7 +626,7 @@ export function mountCesium(
         }
       }
       if (item.kind === 'waterway') {
-        for (const line of item.lines) addGround([flatDegrees(line)], 2.2, color, false);
+        for (const line of item.lines) addPolylines([flatDegrees(line)], 2.2, color);
       }
     }
   }
@@ -615,9 +647,9 @@ export function mountCesium(
         polygon: {
           hierarchy: new Cesium.PolygonHierarchy(Cesium.Cartesian3.fromDegreesArray(flat)),
           material: roof,
-          extrudedHeight: item.heightM,
+          extrudedHeight: Math.max(4, item.heightM),
           height: 0,
-          heightReference: Cesium.HeightReference.CLAMP_TO_GROUND,
+          heightReference: Cesium.HeightReference.RELATIVE_TO_GROUND,
           extrudedHeightReference: Cesium.HeightReference.RELATIVE_TO_GROUND,
           outline: false,
           closeTop: true,
@@ -885,7 +917,7 @@ export function mountCesium(
                 material: cssColor(lights > 0.45 ? '#1e2938' : '#c4b8a4', 0.96),
                 extrudedHeight: building.heightM || 14,
                 height: 0,
-                heightReference: Cesium.HeightReference.CLAMP_TO_GROUND,
+                heightReference: Cesium.HeightReference.RELATIVE_TO_GROUND,
                 extrudedHeightReference: Cesium.HeightReference.RELATIVE_TO_GROUND,
                 closeTop: true,
                 closeBottom: false,
@@ -981,88 +1013,6 @@ export function mountCesium(
     }
   }
 
-  async function drawSpill(box: BBox, view: CameraView, lights: number, runs: GlowRun[]) {
-    if (spillLayer) {
-      viewer.imageryLayers.remove(spillLayer, true);
-      spillLayer = null;
-    }
-    if (lights < 0.45 || view.zoom < 9 || view.zoom > 15.5) return;
-    const cols = 64;
-    const rows = 64;
-    const cells: ReliefCell[] = [];
-    const tiles = new Map<string, { rgba: Uint8ClampedArray; width: number; height: number; west: number; south: number; east: number; north: number }>();
-    if (!marbleBroken) {
-      const z = 8;
-      const coords = coveringTiles(box.west, box.south, box.east, box.north, z, view.lon, view.lat, 4);
-      await Promise.all(coords.map(async (tile) => {
-        const url = VIIRS_URL.replace('{z}', String(tile.z)).replace('{x}', String(tile.x)).replace('{y}', String(tile.y));
-        try {
-          const res = await fetch(url);
-          if (!res.ok) {
-            if (res.status === 429) marbleBroken = true;
-            return;
-          }
-          const blob = await res.blob();
-          const bitmap = await createImageBitmap(blob);
-          const canvas = document.createElement('canvas');
-          canvas.width = bitmap.width;
-          canvas.height = bitmap.height;
-          const ctx = canvas.getContext('2d', { willReadFrequently: true });
-          if (!ctx) return;
-          ctx.drawImage(bitmap, 0, 0);
-          bitmap.close();
-          const image = ctx.getImageData(0, 0, canvas.width, canvas.height);
-          const n = 2 ** tile.z;
-          tiles.set(`${tile.z}/${tile.x}/${tile.y}`, {
-            rgba: image.data,
-            width: canvas.width,
-            height: canvas.height,
-            west: (tile.x / n) * 360 - 180,
-            east: ((tile.x + 1) / n) * 360 - 180,
-            north: tileLat(tile.y, n),
-            south: tileLat(tile.y + 1, n),
-          });
-        } catch {
-          marbleBroken = true;
-        }
-      }));
-    }
-    if (destroyed) return;
-    for (let r = 0; r < rows; r++) {
-      const lat = box.north - ((box.north - box.south) * r) / (rows - 1);
-      for (let c = 0; c < cols; c++) {
-        const lng = box.west + ((box.east - box.west) * c) / (cols - 1);
-        cells.push({ lng, lat, elevation: groundHeight(lng, lat), radiance: sampleRadiance(lng, lat, tiles) });
-      }
-    }
-    if (cells.every((cell) => cell.radiance < 0.05)) return;
-    const alphas = valleySpill(cells, cols, rows);
-    let lit = 0;
-    for (let i = 0; i < alphas.length; i++) {
-      const d = haversineM([cells[i].lng, cells[i].lat], [view.lon, view.lat]);
-      if (d < 1800) alphas[i] = 0;
-      if (alphas[i] > 0.02) lit += 1;
-    }
-    if (lit > cols * rows * 0.22) return;
-    if (!alphas.some((alpha) => alpha > 0.02)) return;
-    const rgba = new Uint8ClampedArray(cols * rows * 4);
-    paintSpill(alphas, rgba);
-    const canvas = document.createElement('canvas');
-    canvas.width = cols;
-    canvas.height = rows;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
-    ctx.putImageData(new ImageData(rgba, cols, rows), 0, 0);
-    const provider = new Cesium.SingleTileImageryProvider({
-      url: canvas.toDataURL('image/png'),
-      rectangle: Cesium.Rectangle.fromDegrees(box.west, box.south, box.east, box.north),
-      tileWidth: cols,
-      tileHeight: rows,
-    });
-    spillLayer = viewer.imageryLayers.addImageryProvider(provider);
-    spillLayer.alpha = Math.min(1, lights);
-  }
-
   function schedule() {
     window.clearTimeout(timer);
     timer = window.setTimeout(() => { void refresh(); }, 420);
@@ -1096,14 +1046,13 @@ export function mountCesium(
       const { lights } = nightNow(view);
       clearGround();
       city.entities.removeAll();
-      const runs = drawRoads(items, view, lights) ?? [];
+      drawRoads(items, view, lights);
       drawWater(items, lights);
       drawBuildings(items, view, lights);
       drawLabels(items, view);
       drawInfra(data, grid, campuses, box, view, lights);
       await drawXray(box);
       if (destroyed || token !== generation) return;
-      await drawSpill(box, view, lights, runs);
     } catch (err) {
       if (ctrl.signal.aborted || destroyed) return;
       console.warn('[cesium] refresh failed', err);
@@ -1134,7 +1083,7 @@ export function mountCesium(
     if (measured < 200) return;
     const sampled = groundHeight(desired.lon, desired.lat);
     const ground = sampled > 80 && sampled < 9000 ? sampled : 0;
-    const pose = viewToPose(desired, measured);
+    const pose = viewToPose(desired, canvasHeight());
     const clearance = viewer.camera.positionCartographic.height - ground;
     const off = Math.abs(clearance - pose.heightAboveTarget);
     if (userMoved && off < 250) return;
@@ -1142,13 +1091,7 @@ export function mountCesium(
     lastGround = ground;
     reseats += 1;
     applying = true;
-    const target = Cesium.Cartesian3.fromDegrees(pose.targetLon, pose.targetLat, ground);
-    viewer.camera.lookAt(target, new Cesium.HeadingPitchRange(
-      Cesium.Math.toRadians(pose.headingDeg),
-      Cesium.Math.toRadians(pose.pitchDeg),
-      Math.max(40, pose.range),
-    ));
-    viewer.camera.lookAtTransform(Cesium.Matrix4.IDENTITY);
+    viewer.camera.setView(cameraAt(desired, canvasHeight()));
     window.setTimeout(() => { applying = false; }, 80);
     schedule();
   }
@@ -1159,12 +1102,6 @@ export function mountCesium(
   const seatTimer = window.setInterval(reseat, 900);
   const stopLight = subscribeLighting(() => { applyLight(); schedule(); });
   const stopXray = subscribeXray(() => schedule());
-
-  try {
-    viewer.creditDisplay.addStaticCredit(new Cesium.Credit('Roads and buildings © OpenStreetMap, OpenFreeMap', true));
-  } catch {
-    /* credits stay on the imagery providers */
-  }
 
   applyLook(options.view, false);
   options.onReady();
@@ -1276,22 +1213,21 @@ export function mountCesium(
     const provider = new Cesium.UrlTemplateImageryProvider({
       url: VIIRS_URL,
       maximumLevel: VIIRS_MAX_LEVEL,
+      minimumLevel: 0,
       credit: VIIRS_CREDIT,
       tilingScheme: mercator,
+      hasAlphaChannel: true,
+      enablePickFeatures: false,
     });
     let fails = 0;
     const inner = provider.requestImage.bind(provider);
     const patched = provider as unknown as { requestImage: typeof provider.requestImage };
     patched.requestImage = (x, y, level, request) => {
-      if (fails > 12) {
-        marbleBroken = true;
-        return Promise.resolve(emptyTile());
-      }
+      if (fails > 12) return Promise.resolve(emptyTile());
       const pending = inner(x, y, level, request);
       if (!pending) return pending;
       return Promise.resolve(pending).then((image) => toneTile(image as CanvasImageSource)).catch(() => {
         fails += 1;
-        if (fails > 8) marbleBroken = true;
         return emptyTile();
       });
     };
@@ -1303,11 +1239,6 @@ function cleanKv(value: unknown): number | null {
   const n = typeof value === 'number' ? value : Number(value);
   if (!Number.isFinite(n) || n <= 0 || n > 1200) return null;
   return n;
-}
-
-function tileLat(y: number, n: number): number {
-  const merc = Math.PI * (1 - (2 * y) / n);
-  return (Math.atan(Math.sinh(merc)) * 180) / Math.PI;
 }
 
 function emptyTile(): HTMLCanvasElement {
@@ -1328,29 +1259,10 @@ function toneTile(source: CanvasImageSource): HTMLCanvasElement {
   ctx.drawImage(source, 0, 0, width, height);
   const image = ctx.getImageData(0, 0, width, height);
   const mapped = renderMarblePixels(image.data, width, height);
-  for (let i = 3; i < mapped.length; i += 4) {
-    if (mapped[i] > 6) mapped[i] = Math.min(220, Math.round(mapped[i] * 2.2));
-  }
+  clearUnlitMarble(mapped);
   image.data.set(mapped);
   ctx.putImageData(image, 0, 0);
   return canvas;
-}
-
-function sampleRadiance(
-  lng: number,
-  lat: number,
-  tiles: Map<string, { rgba: Uint8ClampedArray; width: number; height: number; west: number; south: number; east: number; north: number }>,
-): number {
-  for (const tile of tiles.values()) {
-    if (lng < tile.west || lng > tile.east || lat < tile.south || lat > tile.north) continue;
-    const u = (lng - tile.west) / (tile.east - tile.west);
-    const v = (tile.north - lat) / (tile.north - tile.south);
-    const x = Math.min(tile.width - 1, Math.max(0, Math.floor(u * tile.width)));
-    const y = Math.min(tile.height - 1, Math.max(0, Math.floor(v * tile.height)));
-    const i = (y * tile.width + x) * 4;
-    return radianceUnit(tile.rgba[i], tile.rgba[i + 1], tile.rgba[i + 2]);
-  }
-  return 0;
 }
 
 async function loadVectors(box: BBox, view: CameraView, signal: AbortSignal): Promise<VectorItem[]> {

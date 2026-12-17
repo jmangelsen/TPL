@@ -54,7 +54,7 @@ export type CesiumPose = {
   heightAboveTarget: number;
   /** Meters from the camera to the target. */
   range: number;
-  /** Degrees. -90 looks straight down. */
+  /** Degrees from horizontal. -90 looks straight down. */
   pitchDeg: number;
   /** Degrees clockwise from north. */
   headingDeg: number;
@@ -62,9 +62,28 @@ export type CesiumPose = {
   cameraLat: number;
 };
 
+/** Cesium pitch stays a little off nadir and a little below the horizon. */
+export const CESIUM_PITCH_MIN_DEG = -89;
+export const CESIUM_PITCH_MAX_DEG = -5;
+
+/**
+ * MapLibre pitch is degrees from nadir (0 = straight down, 68 = 22° below
+ * horizontal). Cesium camera pitch is radians from horizontal
+ * (-90° = straight down). The mapping is -(90 - pitch).
+ */
+export function mapPitchToCesiumDegrees(mapPitchDeg: number): number {
+  const fromHorizontal = -(90 - mapPitchDeg);
+  return Math.min(CESIUM_PITCH_MAX_DEG, Math.max(CESIUM_PITCH_MIN_DEG, fromHorizontal));
+}
+
+export function cesiumPitchRadians(mapPitchDeg: number): number {
+  return (mapPitchToCesiumDegrees(mapPitchDeg) * Math.PI) / 180;
+}
+
 export function viewToPose(view: CameraView, viewportHeight: number): CesiumPose {
+  const pitchDeg = mapPitchToCesiumDegrees(view.pitch);
+  const pitchFromNadir = ((pitchDeg + 90) * Math.PI) / 180;
   const range = distanceForZoom(view.zoom, view.lat, viewportHeight);
-  const pitchFromNadir = (view.pitch * Math.PI) / 180;
   const heightAboveTarget = range * Math.cos(pitchFromNadir);
   const ground = range * Math.sin(pitchFromNadir);
   const camera = offsetLngLat(view.lon, view.lat, view.bearing + 180, ground);
@@ -73,7 +92,7 @@ export function viewToPose(view: CameraView, viewportHeight: number): CesiumPose
     targetLat: view.lat,
     heightAboveTarget,
     range,
-    pitchDeg: view.pitch - 90,
+    pitchDeg,
     headingDeg: ((view.bearing % 360) + 360) % 360,
     cameraLon: camera.lng,
     cameraLat: camera.lat,
