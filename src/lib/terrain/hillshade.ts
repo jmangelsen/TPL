@@ -119,7 +119,7 @@ export function setHillshadeSun(map: Map, direction: number, altitude: number, n
   map.setPaintProperty(HILLSHADE_LAYER_ID, 'hillshade-method', SHADE_METHOD);
   map.setPaintProperty(HILLSHADE_LAYER_ID, 'hillshade-illumination-altitude', moon ? Math.max(28, Math.min(40, altitude)) : Math.max(32, Math.min(48, altitude)));
   map.setPaintProperty(HILLSHADE_LAYER_ID, 'hillshade-shadow-color', moon ? 'rgba(16, 22, 32, 0.72)' : RIDGE_SHADOW);
-  map.setPaintProperty(HILLSHADE_LAYER_ID, 'hillshade-highlight-color', moon ? 'rgba(62, 85, 104, 0.18)' : RIDGE_HIGHLIGHT);
-  map.setPaintProperty(HILLSHADE_LAYER_ID, 'hillshade-accent-color', moon ? 'rgba(24, 34, 46, 0.4)' : RIDGE_ACCENT);
-  map.setPaintProperty(HILLSHADE_LAYER_ID, 'hillshade-exaggeration', clampTerrainExaggeration(moon ? 0.22 : RIDGE_SHADE));
+  map.setPaintProperty(HILLSHADE_LAYER_ID, 'hillshade-highlight-color', moon ? 'rgba(148, 164, 176, 0.32)' : RIDGE_HIGHLIGHT);
+  map.setPaintProperty(HILLSHADE_LAYER_ID, 'hillshade-accent-color', moon ? 'rgba(36, 48, 60, 0.36)' : RIDGE_ACCENT);
+  map.setPaintProperty(HILLSHADE_LAYER_ID, 'hillshade-exaggeration', clampTerrainExaggeration(moon ? 0.4 : RIDGE_SHADE));
 }

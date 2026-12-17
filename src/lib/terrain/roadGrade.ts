@@ -210,8 +210,9 @@ export function smoothRoadProfile(
   sampleTrue: (lng: number, lat: number) => number | null,
   maxGrade: number,
   stepM = ROAD_SAMPLE_M,
+  maxPoints = 80,
 ): ProfileSample[] | null {
-  const pts = resampleCenterline(filletLine(line), stepM);
+  const pts = resampleCenterline(filletLine(line), stepM, maxPoints);
   if (pts.length < 2) return null;
   const raw = pts.map(([lng, lat]) => sampleTrue(lng, lat));
   let known = 0;
@@ -231,6 +232,35 @@ export function smoothRoadProfile(
   }
   if (samples.length < 2) return null;
   return clampGradeProfile(samples, maxGrade);
+}
+
+/**
+ * Pieces of a road the DEM can actually seat. A missing sample ends the run.
+ * The gap is not filled, so a tile hole does not become a chord across the valley.
+ */
+export function coveredRoadRuns(
+  line: [number, number][],
+  sampleTrue: (lng: number, lat: number) => number | null,
+  stepM = ROAD_SAMPLE_M,
+  maxPoints = 80,
+): ProfileSample[][] {
+  const pts = resampleCenterline(filletLine(line), stepM, maxPoints);
+  const runs: ProfileSample[][] = [];
+  let run: ProfileSample[] = [];
+  const flush = () => {
+    if (run.length >= 2) runs.push(run);
+    run = [];
+  };
+  for (const [lng, lat] of pts) {
+    const z = sampleTrue(lng, lat);
+    if (z == null || !Number.isFinite(z)) {
+      flush();
+      continue;
+    }
+    run.push({ lng, lat, z });
+  }
+  flush();
+  return runs;
 }
 
 /**

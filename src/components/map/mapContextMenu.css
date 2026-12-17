@@ -1,0 +1,51 @@
+.tpl-context-menu {
+  position: fixed;
+  z-index: 40;
+  min-width: 220px;
+  max-height: min(70vh, 520px);
+  overflow: auto;
+  padding: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 8px;
+  background: rgba(8, 10, 14, 0.96);
+  color: #d5dde6;
+  font: 12px/1.3 ui-monospace, "Noto Sans", sans-serif;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+}
+
+.tpl-context-menu button {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.tpl-context-menu button:hover { background: rgba(255, 255, 255, 0.05); }
+.tpl-context-menu button.is-off { color: #6d7884; }
+.tpl-context-menu .swatch {
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+  flex: none;
+}
+.tpl-context-menu .mark { margin-left: auto; color: #9aa6b2; }
+.tpl-context-menu hr {
+  margin: 6px 4px;
+  border: 0;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+.tpl-context-menu .group {
+  padding: 4px 8px 2px;
+  color: #7d8b99;
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}

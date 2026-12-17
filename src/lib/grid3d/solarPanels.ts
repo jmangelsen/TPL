@@ -17,7 +17,7 @@ const PANEL_DEPTH_M = 2.3;
 const ROW_GAP_M = 2.8;
 const PANEL_LEN_M = 7.2;
 const PANEL_GAP_M = 0.7;
-const TILT_DEG = 18;
+const TILT_DEG = 24;
 const MAX_PANELS = 2200;
 
 export function panelMesh(): { positions: Float32Array; normals: Float32Array; indices: Uint16Array } {
@@ -81,9 +81,11 @@ export function panelsInRing(ring: LngLat[], terrain: (lng: number, lat: number)
     for (let eastM = 0; eastM < (east - west) * mx; eastM += dx) {
       const lng = west + eastM / metersPerDegLng(lat);
       if (!pointInRing(lng, lat, ring)) continue;
-      const z = terrain(lng, lat);
+      // Seat the low (south) edge on the ground the camera sees, so the near row does not float.
+      const southLat = lat - (PANEL_DEPTH_M * 0.5) / my;
+      const z = terrain(lng, southLat) ?? terrain(lng, lat);
       if (z == null) continue;
-      out.push({ position: [lng, lat, z], lengthM: PANEL_LEN_M * Math.min(grow, 2.4) });
+      out.push({ position: [lng, lat, z], lengthM: PANEL_LEN_M * Math.min(grow, 3.2) });
       if (out.length >= MAX_PANELS) return out;
     }
   }

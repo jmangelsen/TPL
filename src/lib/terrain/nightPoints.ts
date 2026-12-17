@@ -312,9 +312,9 @@ const WARM_WHITE: [number, number, number] = [255, 236, 210];
  * earlier glow. Far lamps are dimmed by distance, not removed.
  */
 export function midZoomDim(zoom: number): number {
-  if (zoom >= 14) return 1;
+  if (zoom >= 13.2) return 1;
   if (zoom <= 10.5) return 0.34;
-  return 0.34 + ((zoom - 10.5) / 3.5) * 0.66;
+  return 0.34 + ((zoom - 10.5) / 2.7) * 0.66;
 }
 
 /** Wider pools up close, where a 4 px halo lights only a handful of ground pixels. */
@@ -335,8 +335,8 @@ export function styleLamp(
   const roleGain = role === 'residential' ? 0.62 : role === 'downtown' || role === 'industrial' ? 0.9 : 0.75;
   const g = Math.max(0.2, Math.min(1, gain * jitter * roleGain));
   const coreA = Math.round(Math.min(150, 88 * g));
-  const haloA = Math.round(Math.min(48, 34 * g));
-  const haloPx = (role === 'downtown' || role === 'industrial' ? 7.2 : role === 'arterial' ? 6.2 : 5.4) * jitter;
+  const haloA = Math.round(Math.min(140, 96 * g));
+  const haloPx = (role === 'downtown' || role === 'industrial' ? 14 : role === 'arterial' ? 12 : 10) * jitter;
   return {
     core: [WARM_WHITE[0], WARM_WHITE[1], WARM_WHITE[2], coreA],
     halo: [255, 214, 176, haloA],

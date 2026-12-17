@@ -4,7 +4,7 @@ import type { Map } from 'maplibre-gl';
 import type { Layer } from '@deck.gl/core';
 import { isCameraMoving } from '../../../lib/map/cameraMotion';
 import { perfMark } from '../../../lib/map/perf';
-import { sampleRenderedTile, subscribeTerrainRevision, terrainRevision, watchTerrainLoads } from '../../../lib/terrain/drawnElevation';
+import { sampleRenderedTile, sampleSeatingTerrain, subscribeTerrainRevision, terrainRevision, watchTerrainLoads } from '../../../lib/terrain/drawnElevation';
 import { groundBBox, type LngLat } from '../../../lib/grid3d/geo';
 import { detailFade, GRID3D_DETAIL_MIN_ZOOM } from '../../../lib/grid3d/lod';
 import { clearGridRecords } from '../../../lib/grid3d/records';
@@ -216,7 +216,9 @@ export function useGrid3dAssets(opts: {
         return count > 0;
       }
       const seatStarted = performance.now();
-      const terrain = (lng: number, lat: number) => sampleRenderedTile(live, lng, lat);
+      // Seat on the mesh the camera is looking at. The own-tile sample is null
+      // wherever a parent tile is still standing in, and that dropped spans.
+      const terrain = (lng: number, lat: number) => sampleSeatingTerrain(live, lng, lat);
       const center = live.getCenter();
       const bboxKey = `${center.lng.toFixed(3)}:${center.lat.toFixed(3)}:${zoom.toFixed(1)}:${opts.plantsVisible}:${opts.transmissionVisible}`;
       const scene = runtime.seatBundle(snapshot.bundle, {

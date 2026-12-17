@@ -69,6 +69,8 @@ function near(actual: number, expected: number, tol: number, msg: string): void 
   assert((roadWidthMeters('primary', 2) ?? 0) > (roadWidthMeters('residential') ?? 0), 'a two-lane primary stays wider than a neighborhood street');
   assert(!conflictsWithVoltage(roadCasingColor(0)) && !conflictsWithVoltage(roadCasingColor(1)), 'the casing is not a voltage color');
   assert(roadCasingColor(1) !== roadCasingColor(0), 'night casing is the day casing, darkened');
+  const nightEdge = Number.parseInt(roadCasingColor(1).slice(1), 16);
+  assert(((nightEdge >> 16) & 255) > (nightEdge & 255), 'night casing stays warm, not a black or blue ghost');
   near(curbOffsetMeters(8), 6, 1e-9, 'the curb sits 2 m outside an 8 m street');
   const px = ribbonPixels(8, 39.75, 14);
   near(px, 8 / (156543.03392 * Math.cos(39.75 * Math.PI / 180) / 2 ** 14), 1e-6, 'nadir pixels match meters');
@@ -118,7 +120,8 @@ function near(actual: number, expected: number, tol: number, msg: string): void 
   assert(farDay[0] > 145 && farDay[0] < 185 && farDay[1] > 135 && farDay[1] < 175, 'a distant day mass is a muted building gray, not cream');
   assert(!farMat.unlit && farMat.ambient >= 0.5 && farMat.shininess <= 4 && farMat.specularColor[0] < 40, 'distant day masses take a soft shade without a white face');
   assert(farBuildingMaterial(1).unlit === true, 'distant night masses stay unlit');
-  assert(farBuildingColor(1)[0] > 140 && farBuildingColor(1)[2] >= farBuildingColor(1)[0], 'distant night masses are a readable cool slate, not a black block and not the warm road');
+  const farNight = farBuildingColor(1);
+  assert(farNight[0] > 70 && farNight[0] < 120 && farNight[0] > farNight[2] + 12, 'distant night masses are a dim warm tone, not a light grey slab and not black');
   const hex = (c: [number, number, number, number]) => `#${c.slice(0, 3).map((n) => n.toString(16).padStart(2, '0')).join('')}`;
   assert(!conflictsWithVoltage(hex(WATER_FILL)) && !conflictsWithVoltage(hex(WATERWAY_COLOR)), 'water stays out of the voltage yellow and orange');
   assert(WATER_FILL[2] > WATER_FILL[0] + 50 && WATER_FILL[0] > 60 && WATER_FILL[3] > 180 && WATER_FILL[3] < 235, 'lakes are a light natural blue, not an opaque navy slab');

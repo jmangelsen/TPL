@@ -54,8 +54,12 @@ export function farBuildingMaterial(night: number): {
 }
 
 export function farBuildingColor(night: number): [number, number, number, number] {
-  // Cool slate, light enough to read against the night ground. Not the warm road ramp.
-  return night >= 0.35 ? [168, 176, 186, 255] : [164, 156, 144, 255];
+  // Dim warm mass. A cool light grey reads as an untextured placeholder slab.
+  return night >= 0.35 ? [92, 78, 68, 255] : [164, 156, 144, 255];
+}
+
+export function farRoofColor(night: number): [number, number, number, number] {
+  return night >= 0.35 ? [118, 98, 82, 255] : [148, 140, 128, 255];
 }
 
 /**
@@ -289,7 +293,8 @@ export function asphaltEdgeColor(night: number): string {
 
 /** One casing, darker than the fill. Night is a warm curb, not a black gap and not a voltage hue. */
 export function roadCasingColor(night: number): string {
-  return night >= 0.35 ? '#2c261f' : '#1a222c';
+  // A near-black night casing draws a second road beside the asphalt. The edge stays warm and darker than the fill.
+  return night >= 0.35 ? '#5c5248' : '#121820';
 }
 
 export function concreteColor(night: number): string {

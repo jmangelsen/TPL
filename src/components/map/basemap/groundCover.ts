@@ -43,7 +43,7 @@ export function syncLongmontGround(
       type: 'raster',
       tiles: NAIP_TILES,
       tileSize: 256,
-      minzoom: 15,
+      minzoom: 12,
       maxzoom: 18,
       attribution: 'Imagery: USGS National Map, USDA NAIP (public domain). Land cover: ESA WorldCover 2021 (CC BY 4.0)',
     });
@@ -53,12 +53,24 @@ export function syncLongmontGround(
       id: NAIP_LAYER,
       type: 'raster',
       source: NAIP_SOURCE,
-      minzoom: 15,
+      minzoom: 12,
       layout: { visibility: 'none' },
-      paint: { 'raster-opacity': 0.92, 'raster-fade-duration': 200 },
+      paint: {
+        'raster-opacity': 0.92,
+        'raster-fade-duration': 200,
+        'raster-resampling': 'linear',
+      },
     }, before);
   }
   const night = opts.night ?? 0;
-  const showAerial = night < 0.35 && opts.rich && !opts.satellite && opts.close;
+  // Realistic drapes the public USGS / NAIP imagery. Analysis stays on the vector ground.
+  // Night pulls the photo down so it follows the clock instead of staying a day plate.
+  const showAerial = opts.rich && !opts.satellite;
   map.setLayoutProperty(NAIP_LAYER, 'visibility', showAerial ? 'visible' : 'none');
+  if (!showAerial) return;
+  const dusk = night >= 0.28 && night < 0.72;
+  map.setPaintProperty(NAIP_LAYER, 'raster-opacity', night >= 0.72 ? 0.34 : dusk ? 0.62 : 0.9);
+  map.setPaintProperty(NAIP_LAYER, 'raster-saturation', night >= 0.28 ? -0.55 : 0);
+  map.setPaintProperty(NAIP_LAYER, 'raster-brightness-max', night >= 0.72 ? 0.28 : dusk ? 0.62 : 1);
+  map.setPaintProperty(NAIP_LAYER, 'raster-brightness-min', 0);
 }

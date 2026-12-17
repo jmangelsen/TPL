@@ -153,10 +153,15 @@ export function staticGridLayers(scene: SeatedScene, zoom = 16): Layer[] {
       data: scene.panels,
       mesh: PANEL_MESH,
       pickable: false,
-      material: STANDARD_MATERIAL,
+      material: {
+        ambient: 0.62,
+        diffuse: 0.55,
+        shininess: 46,
+        specularColor: [160, 178, 196],
+      },
       getPosition: (row) => row.position,
       getScale: (row) => [row.lengthM, 1, 1],
-      getColor: [24, 34, 46, 255],
+      getColor: [52, 68, 84, 255],
       getOrientation: [0, 0, 0],
     }));
   }

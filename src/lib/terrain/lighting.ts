@@ -5,6 +5,7 @@ import { perfMark } from '../map/perf';
 import { setHillshadeSun } from './hillshade';
 import { syncCityScene } from './cityScene';
 import { clearNightLayers, syncNightLayers } from './night';
+import { ensureVectorGround } from './groundStyle';
 import {
   duskFactor,
   effectiveDate,
@@ -121,6 +122,7 @@ export function applySceneLighting(map: Map): void {
   }
   try {
     syncNightLayers(map, pose, state.cityLights);
+    ensureVectorGround(map, nightFactor(pose.altitudeDeg));
   } catch (err) {
     console.warn('[lighting] night layers', err);
   }
