@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { cowardinClass, ecologyCard, nlcdLabel, pickEcology, published, readNhd, readNlcd, readNwi } from './report.ts';
+import { cowardinClass, ecologyCard, nlcdLabel, pickEcology, preferCover, published, readNhd, readNlcd, readNwi } from './report.ts';
 import { publicEcologyUrl } from './sources.ts';
 
 test('unpublished ecology values stay unavailable', () => {
@@ -71,6 +71,7 @@ test('a waterway takes the NHD name when that service answers, and a miss does n
   assert.equal(named.title, 'Saint Vrain Creek');
   assert.equal(named.rows?.find((row) => row.label === 'Source')?.value, 'USGS National Hydrography Dataset');
   assert.equal(named.rows?.find((row) => row.label === 'NLCD class')?.value, 'unavailable');
+  assert.equal(named.properties?.needsRetry, true);
   const answered = ecologyCard({
     kind: 'waterway',
     lng: -105.1271,
@@ -85,6 +86,7 @@ test('a waterway takes the NHD name when that service answers, and a miss does n
   assert.equal(answered.headline, undefined);
   assert.equal(answered.rows?.find((row) => row.label === 'NLCD class')?.value, 'Emergent Herbaceous Wetlands');
   assert.equal(answered.rows?.find((row) => row.label === 'Habitat population')?.value, 'unavailable');
+  assert.equal(answered.properties?.needsRetry, false);
   const forest = ecologyCard({
     kind: 'forest',
     lng: -105.31,
@@ -109,6 +111,12 @@ test('a waterway takes the NHD name when that service answers, and a miss does n
   });
   assert.equal(missed.title, 'Saint Vrain River');
   assert.equal(missed.rows?.find((row) => row.label === 'NLCD source')?.value, 'unavailable');
+  assert.equal(missed.properties?.needsRetry, true);
+  const cover = preferCover('waterway', [
+    { code: 22, label: 'Developed, Low Intensity' },
+    { code: 95, label: 'Emergent Herbaceous Wetlands' },
+  ]);
+  assert.equal(cover?.code, 95);
   assert.notEqual(missed.title, 'Saint Vrain Creek');
 });
 

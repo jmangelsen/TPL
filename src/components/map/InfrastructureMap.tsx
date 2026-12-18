@@ -436,23 +436,17 @@ const txColorExpr = (): ExpressionSpecification => [
               ? { ...next, id: prev.id, screenPoint: prev.screenPoint, pinned: true }
               : prev);
           };
-          const stopLoading = window.setTimeout(() => {
-            if (token !== waterReq.current) return;
-            setInspected((prev) => {
-              if (!prev || prev.kind !== 'ecology' || !prev.rows?.some((row) => row.value === 'Loading')) return prev;
-              return { ...prev, rows: prev.rows.map((row) => row.value === 'Loading' ? { ...row, value: 'unavailable' } : row) };
-            });
-          }, 16000);
-          void enrichEcology(ecology).then((next) => {
-            window.clearTimeout(stopLoading);
-            applyEnrich(next);
-          }).catch(() => {
-            window.clearTimeout(stopLoading);
-            applyEnrich({
-              ...ecology,
-              rows: (ecology.rows ?? []).map((row) => row.value === 'Loading' ? { ...row, value: 'unavailable' } : row),
-            });
-          });
+          void (async () => {
+            for (let attempt = 0; attempt < 6; attempt++) {
+              if (token !== waterReq.current) return;
+              try {
+                const next = await enrichEcology(ecology);
+                applyEnrich(next);
+                if (!next.properties?.needsRetry) return;
+              } catch { /* the next attempt replaces a miss */ }
+              await new Promise((resolve) => window.setTimeout(resolve, 2500));
+            }
+          })();
           return;
         }
         const txIds = TX_BAND_DEFS.map(b => `tx-${b.id}`).filter(id => map.getLayer(id) && map.getLayoutProperty(id, 'visibility') !== 'none');

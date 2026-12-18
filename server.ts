@@ -183,18 +183,83 @@ export function createApiApp() {
         }
         upstreamUrl = publicEcologyUrl(kind as "nwi" | "nhd" | "nlcd", lng, lat);
       }
-      const upstream = await fetch(upstreamUrl, {
-        headers: { Accept: "application/json" },
-        signal: AbortSignal.timeout(12000),
-      });
-      const text = await upstream.text();
-      res.status(upstream.ok ? 200 : 502);
-      res.setHeader("Cache-Control", upstream.ok ? "public, max-age=86400" : "no-store");
+      let text = "";
+      let ok = false;
+      for (let attempt = 0; attempt < 3 && !ok; attempt++) {
+        try {
+          const upstream = await fetch(upstreamUrl, {
+            headers: { Accept: "application/json", "User-Agent": "TPL/1.0" },
+            signal: AbortSignal.timeout(8000),
+          });
+          text = await upstream.text();
+          ok = upstream.ok && !text.includes("Proxy Error") && !text.includes("SSL Handshake");
+        } catch (error) {
+          text = "";
+          if (attempt === 2) console.error("ecology lookup failed", error);
+        }
+        if (!ok && attempt < 2) await new Promise((resolve) => setTimeout(resolve, 400 * (attempt + 1)));
+      }
+      if (!ok) {
+        res.setHeader("Cache-Control", "no-store");
+        res.status(502).json({ error: "ecology lookup failed" });
+        return;
+      }
+      res.status(200);
+      res.setHeader("Cache-Control", "public, max-age=86400");
       res.type("application/json").send(text);
     } catch (error) {
       console.error("ecology lookup failed", error);
       res.setHeader("Cache-Control", "no-store");
       res.status(502).json({ error: "ecology lookup failed" });
+    }
+  });
+
+  const reliefDir = path.join("/tmp", "tpl-relief-cache");
+  app.get("/api/relief/:z/:x/:y.png", async (req, res) => {
+    const z = Number(req.params.z);
+    const x = Number(req.params.x);
+    const y = Number(String(req.params.y).replace(/\.png$/, ""));
+    const n = 2 ** z;
+    if (!Number.isInteger(z) || !Number.isInteger(x) || !Number.isInteger(y) || z < 9 || z > 14 || x < 0 || y < 0 || x >= n || y >= n) {
+      res.status(400).json({ error: "tile" });
+      return;
+    }
+    const file = path.join(reliefDir, `${z}-${x}-${y}.png`);
+    try {
+      if (fs.existsSync(file) && fs.statSync(file).size > 500) {
+        res.setHeader("Cache-Control", "public, max-age=86400");
+        res.type("png").send(fs.readFileSync(file));
+        return;
+      }
+      const west = (x / n) * 360 - 180;
+      const east = ((x + 1) / n) * 360 - 180;
+      const north = (180 / Math.PI) * Math.atan(Math.sinh(Math.PI * (1 - (2 * y) / n)));
+      const south = (180 / Math.PI) * Math.atan(Math.sinh(Math.PI * (1 - (2 * (y + 1)) / n)));
+      const upstream = "https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer/exportImage"
+        + `?bbox=${west},${south},${east},${north}&bboxSR=4326&imageSR=4326&size=256,256&format=png`
+        + "&renderingRule=" + encodeURIComponent(JSON.stringify({ rasterFunction: "Hillshade" }))
+        + "&f=image";
+      const response = await fetch(upstream, { signal: AbortSignal.timeout(12000) });
+      const type = response.headers.get("content-type") || "";
+      if (!response.ok || !type.includes("image")) {
+        res.setHeader("Cache-Control", "no-store");
+        res.status(502).end();
+        return;
+      }
+      const bytes = Buffer.from(await response.arrayBuffer());
+      if (bytes.length < 500) {
+        res.setHeader("Cache-Control", "no-store");
+        res.status(502).end();
+        return;
+      }
+      fs.mkdirSync(reliefDir, { recursive: true });
+      fs.writeFileSync(file, bytes);
+      res.setHeader("Cache-Control", "public, max-age=86400");
+      res.type("png").send(bytes);
+    } catch (error) {
+      console.error("relief tile failed", error);
+      res.setHeader("Cache-Control", "no-store");
+      res.status(502).end();
     }
   });
 

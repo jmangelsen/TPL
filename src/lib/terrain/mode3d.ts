@@ -329,6 +329,34 @@ function unlockTilt(map: Map): void {
 }
 
 /**
+ * A center elevation of 0 is an unloaded tile, not the plains. If it is still
+ * 0 after the first tiles should have landed, drop the cache once so a hung
+ * fetch can start again. Clearing on a timer would keep the mesh at 0.
+ */
+function watchTerrainSettle(map: Map): void {
+  const host = map as Map & { __tplDemSettle?: boolean };
+  if (host.__tplDemSettle) return;
+  host.__tplDemSettle = true;
+  const sample = () => {
+    try {
+      const center = map.getCenter();
+      const elev = map.queryTerrainElevation([center.lng, center.lat]);
+      return typeof elev === 'number' && Number.isFinite(elev) && Math.abs(elev) > 1;
+    } catch {
+      return false;
+    }
+  };
+  window.setTimeout(() => {
+    if (sample()) return;
+    try {
+      const style = map.style as unknown as { sourceCaches?: Record<string, { clearTiles?: () => void }> };
+      style.sourceCaches?.[TERRAIN_SOURCE_ID]?.clearTiles?.();
+      map.triggerRepaint();
+    } catch { /* style still loading */ }
+  }, 12000);
+}
+
+/**
  * Turn terrain, tilt, and rotate on or off.
  * `animate` eases the camera. The first lock on load passes false so the map does not twitch.
  */
@@ -350,6 +378,7 @@ export function applyCamera3d(map: Map, on: boolean, animate: boolean): () => vo
       const exaggeration = clampMeshExaggeration(exaggerationForZoom(map.getZoom(), host.__tplCloseExaggeration));
       host.__tplExaggeration = exaggeration;
       map.setTerrain({ source: TERRAIN_SOURCE_ID, exaggeration });
+      watchTerrainSettle(map);
       sharpenTerrainDrape(map);
       sharpenDistantTerrain(map);
       watchTerrainLoads(map);

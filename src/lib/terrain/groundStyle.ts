@@ -76,7 +76,7 @@ export const GROUND_PAINT: Record<GroundClock, GroundPaint> = {
     park: '#1e3a30',
     residential: '#1a2430',
     industrial: '#161e28',
-    road: '#d2b898',
+    road: '#8a7260',
   },
 };
 

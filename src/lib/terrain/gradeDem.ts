@@ -86,9 +86,21 @@ export function installGradedDemProtocol(): void {
   installed = true;
   maplibregl.addProtocol('tpldem', async (params, abortController) => {
     const httpsUrl = params.url.replace(/^tpldem:\/\//, 'https://').split('?')[0];
-    const response = await fetch(httpsUrl, { signal: abortController?.signal });
-    if (!response.ok) throw new Error(`DEM tile ${response.status}`);
-    const original = await response.arrayBuffer();
+    let original: ArrayBuffer | null = null;
+    let lastError: unknown = null;
+    for (let attempt = 0; attempt < 2 && !original; attempt++) {
+      const timeout = AbortSignal.timeout(8000);
+      const signal = abortController?.signal ? AbortSignal.any([abortController.signal, timeout]) : timeout;
+      try {
+        const response = await fetch(httpsUrl, { signal });
+        if (!response.ok) throw new Error(`DEM tile ${response.status}`);
+        original = await response.arrayBuffer();
+      } catch (err) {
+        lastError = err;
+        if (abortController?.signal.aborted) throw err;
+      }
+    }
+    if (!original) throw lastError instanceof Error ? lastError : new Error('DEM tile failed');
     const tile = parseTile(httpsUrl);
     if (!tile) {
       patchStats.unchanged += 1;

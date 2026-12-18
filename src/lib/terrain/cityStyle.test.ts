@@ -153,8 +153,8 @@ function near(actual: number, expected: number, tol: number, msg: string): void 
   const nightPrimary = nightRoadRgb('primary');
   const nightStreet = nightRoadRgb('residential');
   assert(streetColor('primary', 1) === `#${nightPrimary.map((n) => n.toString(16).padStart(2, '0')).join('')}`, 'a night arterial is the lit asphalt, not the day gray');
-  assert(nightPrimary[0] > nightStreet[0] && nightStreet[0] > 110, 'night arterials stay wider-looking and the grid stays pale enough to read');
-  assert(nightPrimary[0] > nightPrimary[2] && nightPrimary[2] > 120, 'night asphalt is warm-neutral, not a voltage yellow or a cool day gray');
+  assert(nightPrimary[0] > nightStreet[0] && nightStreet[0] > 90 && nightStreet[0] < 170, 'night streets are a dark warm surface, not a pale beige line');
+  assert(nightPrimary[0] > nightPrimary[2] && nightPrimary[2] > 70 && nightPrimary[0] < 180, 'night asphalt is warm and dark, not a voltage yellow or a pale fill');
   assert(!conflictsWithVoltage(streetColor('primary', 1)) && !conflictsWithVoltage(streetColor('residential', 1)), 'lit roads are not a voltage color');
   const held = streetColor('primary', settledRoadNight(0, true));
   assert(held === streetColor('primary', 1), 'a follow-up pass after night settles keeps the warm asphalt');

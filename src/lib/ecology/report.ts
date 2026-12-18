@@ -162,6 +162,28 @@ export function readNhd(payload: unknown): NhdRecord {
   };
 }
 
+const WET_COVER = new Set([11, 90, 95]);
+const TREE_COVER = new Set([41, 42, 43]);
+
+/**
+ * A water or forest click can land on a developed 30 m pixel next to the
+ * feature. Prefer a real water, wetland, or forest sample from the same
+ * neighborhood over that developed class.
+ */
+export function preferCover(kind: EcologyKind, samples: NlcdRecord[]): NlcdRecord | null {
+  const hits = samples.filter((sample) => sample.code != null && sample.label);
+  if (!hits.length) return null;
+  if (kind === 'waterway' || kind === 'wetland') {
+    const wet = hits.find((sample) => WET_COVER.has(sample.code as number));
+    if (wet) return wet;
+  }
+  if (kind === 'forest') {
+    const trees = hits.find((sample) => TREE_COVER.has(sample.code as number));
+    if (trees) return trees;
+  }
+  return hits[0];
+}
+
 export function readNlcd(payload: unknown): NlcdRecord {
   const row = attr(payload);
   if (!row) return { code: null, label: null };
@@ -171,6 +193,22 @@ export function readNlcd(payload: unknown): NlcdRecord {
     : Object.values(row).map((value) => Number(value)).find((value) => Number.isFinite(value) && nlcdLabel(value) != null);
   if (code == null || !Number.isFinite(code)) return { code: null, label: null };
   return { code, label: nlcdLabel(code) };
+}
+
+function sourcesOpen(input: {
+  kind: EcologyKind;
+  pending?: boolean;
+  nhd?: NhdRecord | null;
+  nwi?: NwiRecord | null;
+  nlcd?: NlcdRecord | null;
+}): boolean {
+  if (input.pending) return true;
+  const wantNhd = input.kind === 'waterway' || input.kind === 'wetland';
+  const wantNwi = input.kind === 'wetland';
+  if (wantNhd && !(input.nhd?.name || input.nhd?.ftype != null)) return true;
+  if (wantNwi && !(input.nwi?.code || input.nwi?.type)) return true;
+  if (input.nlcd?.code == null) return true;
+  return false;
 }
 
 const ACCENT: Record<EcologyKind, string> = {
@@ -263,6 +301,7 @@ export function ecologyCard(input: {
       ecology: kind,
       mappedClass: input.mappedClass ?? null,
       mappedSource: input.mappedSource ?? null,
+      needsRetry: sourcesOpen(input),
     },
   };
 }

@@ -25,6 +25,7 @@ import {
 import { contourGeoJSON } from '../../../lib/terrain/contours';
 import { shadePixels } from '../../../lib/terrain/shade';
 import { cachedTrueElevation } from '../../../lib/terrain/sampleCache';
+import { elevationMeters } from '../../../lib/terrain/elevation';
 import { getLampStatus, lampStatusText, subscribeLampStatus } from '../../../lib/terrain/nightPointLayer';
 import { clampReliefSlider } from '../../../lib/terrain/analysis';
 import { DEFAULT_EXAGGERATION, MAX_EXAGGERATION, MIN_EXAGGERATION, setCloseInExaggeration, syncBuildings, syncMeshExaggeration } from '../../../lib/terrain/mode3d';
@@ -374,9 +375,17 @@ export default function TerrainStudio({
         const slope = slopeAt(map, lng, lat);
         if (z == null) {
           const text = `${fmtDeg(lng, lat)}\nElevation loading`;
-          if (text === readoutRef.current) return;
-          readoutRef.current = text;
-          setReadout(text);
+          if (text !== readoutRef.current) {
+            readoutRef.current = text;
+            setReadout(text);
+          }
+          void elevationMeters(lng, lat, map.getZoom()).then((meters) => {
+            if (meters == null || !Number.isFinite(meters) || Math.abs(meters) < 1) return;
+            const grade = slope ? `${slope.slope.toFixed(1)}% · ${slopeBand(slope.slope)}` : 'slope loading';
+            const next = `${fmtDeg(lng, lat)}\n${fmtM(meters)}\nSlope ${grade}`;
+            readoutRef.current = next;
+            setReadout(next);
+          }).catch(() => { /* the mesh sample retries on the next move */ });
           return;
         }
         const grade = slope ? `${slope.slope.toFixed(1)}% · ${slopeBand(slope.slope)}` : 'slope loading';
@@ -387,9 +396,11 @@ export default function TerrainStudio({
       });
     };
     map.on('mousemove', onMove);
+    map.on('click', onMove);
     return () => {
       if (frame) window.cancelAnimationFrame(frame);
       map.off('mousemove', onMove);
+      map.off('click', onMove);
     };
   }, [mapRef, active, exaggeration]);
 

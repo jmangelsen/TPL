@@ -264,7 +264,7 @@ const UNMAPPED_LABEL = 'unmapped structures';
 const WARM: [number, number, number] = [255, 236, 210];
 const NOTE = PLANNING_NOTE;
 
-type NoteRow = { lng: number; lat: number; text: string; kind: 'unmapped' | 'named'; sort: number };
+type NoteRow = { lng: number; lat: number; text: string; kind: 'unmapped' | 'named' | 'yard'; sort: number };
 
 function screenPlaceLabels(map: {
   getCenter?: () => { lng: number; lat: number };
@@ -338,7 +338,7 @@ function syncPlaceNoteLayer(map: object, rows: NoteRow[]): void {
     const layout: Record<string, unknown> = {
       'text-field': ['get', 'text'],
       'text-font': font,
-      'text-size': ['match', ['get', 'kind'], 'unmapped', 9, 12],
+      'text-size': ['match', ['get', 'kind'], 'unmapped', 9, 'yard', 13, 12],
       'text-padding': 14,
       'text-max-width': PLACE_NOTE_MAX_WIDTH_EM,
       'text-optional': true,
@@ -347,8 +347,8 @@ function syncPlaceNoteLayer(map: object, rows: NoteRow[]): void {
       'symbol-avoid-edges': true,
       'text-keep-upright': true,
       'text-pitch-alignment': 'viewport',
-      'text-anchor': 'top',
-      'text-offset': PLACE_NOTE_OFFSET,
+      'text-anchor': ['match', ['get', 'kind'], 'yard', 'bottom', 'top'],
+      'text-offset': ['match', ['get', 'kind'], 'yard', ['literal', [0, -0.4]], ['literal', PLACE_NOTE_OFFSET]],
       'symbol-sort-key': ['get', 'sort'],
       'symbol-height-anchor': 'ground',
     };
@@ -635,7 +635,7 @@ export function syncPlaceLayers(map: { getBounds: () => { getWest: () => number;
     // cancel the whole place, including the towers that are in view.
     if (terrain(center.lng, center.lat) == null) {
       const wait = (globalThis as { setTimeout?: typeof setTimeout }).setTimeout;
-      if (wait && placeTries < 15) {
+      if (wait && placeTries < 48) {
         placeTries += 1;
         wait(() => {
           layerKey = '';
@@ -750,7 +750,13 @@ export function syncPlaceLayers(map: { getBounds: () => { getWest: () => number;
       if (sub.geom.length < 1) continue;
       // The first vertex is often the corner a tower stands on. The north edge sits off that structure.
       const north = sub.geom.reduce((best, point) => (point[1] > best[1] ? point : best), sub.geom[0]);
-      subLabels.push({ lng: north[0], lat: north[1], text: primaryName(sub.name) || 'Substation', kind: 'named', sort: 3 });
+      subLabels.push({
+        lng: north[0],
+        lat: north[1] + 70 / 110540,
+        text: primaryName(sub.name) || 'Substation',
+        kind: 'yard',
+        sort: 3,
+      });
     }
     const utilLabels: NoteRow[] = [];
     for (const site of extract.utilities) {

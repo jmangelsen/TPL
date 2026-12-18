@@ -4,6 +4,7 @@ import { WATER_LAYER_IDS } from '../waterLayerConfig';
 import { clampHillshadeExaggeration } from './meshClamp';
 import { getVisualFilters } from '../map/visualFilters';
 import { ensureReliefSource, RELIEF_SOURCE_ID } from './dem';
+import { syncSlopeFace } from './slopeFace';
 
 export const HILLSHADE_LAYER_ID = 'tpl-hillshade';
 /**
@@ -96,11 +97,11 @@ function shadePaint(): {
   exaggeration: number;
 } {
   const moon = sunNight > 0.55;
-  const base = moon ? 0.58 : reliefOn ? RIDGE_SHADE : 0.42;
+  const base = moon ? 0.36 : reliefOn ? RIDGE_SHADE : 0.42;
   return {
     direction: ((sunDirection % 360) + 360) % 360,
     altitude: moon ? Math.max(28, Math.min(36, sunAltitude)) : Math.max(32, Math.min(48, sunAltitude)),
-    shadow: moon ? 'rgba(4, 8, 14, 0.52)' : RIDGE_SHADOW,
+    shadow: moon ? 'rgba(4, 8, 14, 0.28)' : RIDGE_SHADOW,
     highlight: moon ? 'rgba(186, 194, 204, 0.05)' : RIDGE_HIGHLIGHT,
     accent: moon ? 'rgba(70, 78, 88, 0.12)' : RIDGE_ACCENT,
     exaggeration: clampHillshadeExaggeration(base * getVisualFilters().terrainShade),
@@ -148,10 +149,16 @@ export function syncHillshade(map: Map, on: boolean, relief = false): void {
       },
       before,
     );
+    if (on) {
+      try { syncSlopeFace(map); } catch { /* the 3DEP face follows the next settle */ }
+    }
     return;
   }
   applyShade(map, on);
   if (before) map.moveLayer(HILLSHADE_LAYER_ID, before);
+  if (on) {
+    try { syncSlopeFace(map); } catch { /* the 3DEP face follows the next settle */ }
+  }
 }
 
 /** Point the relief hillshade at the same sun the deck lights use. */

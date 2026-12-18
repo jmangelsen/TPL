@@ -1,5 +1,5 @@
 import type { InspectedFeature } from '../../components/map/InfoCard';
-import { ecologyCard, readNhd, readNlcd, readNwi, type EcologyKind, type NhdRecord, type NlcdRecord, type NwiRecord } from './report';
+import { ecologyCard, preferCover, readNhd, readNlcd, readNwi, type EcologyKind, type NhdRecord, type NlcdRecord, type NwiRecord } from './report';
 import { publicEcologyUrl, type EcologyService } from './sources';
 
 function publishedHit(kind: EcologyService, payload: unknown): boolean {
@@ -70,7 +70,13 @@ export async function enrichEcology(card: InspectedFeature, fetchJson: typeof fe
   ]);
   const nwi: NwiRecord | null = nwiRaw ? readNwi(nwiRaw) : null;
   const nhd: NhdRecord | null = nhdRaw ? readNhd(nhdRaw) : null;
-  const nlcd: NlcdRecord | null = nlcdRaw ? readNlcd(nlcdRaw) : null;
+  let nlcd: NlcdRecord | null = nlcdRaw ? readNlcd(nlcdRaw) : null;
+  const developed = nlcd?.code != null && nlcd.code >= 21 && nlcd.code <= 24;
+  if (wantNlcd && (kind === 'waterway' || kind === 'wetland') && (nlcd?.code == null || developed)) {
+    const offsets: [number, number][] = [[0.00035, 0], [-0.00035, 0], [0, 0.00035], [0, -0.00035]];
+    const around = await Promise.all(offsets.map(([dx, dy]) => fetchJson('nlcd', lng + dx, lat + dy).catch(() => null)));
+    nlcd = preferCover(kind, [nlcd ?? { code: null, label: null }, ...around.map((row) => readNlcd(row))]);
+  }
   const next = ecologyCard({
     kind,
     lng,
