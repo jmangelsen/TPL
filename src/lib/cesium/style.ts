@@ -215,6 +215,15 @@ export function hexRgb(hex: string): [number, number, number] {
 }
 
 /**
+ * `globe.baseColor` is not passed through `czm_gammaCorrect`. Imagery is.
+ * Under HDR the tonemap then lifts a raw sRGB base into the lighter sky blue
+ * outside the loaded tiles. Store the linear value so both land on the same byte.
+ */
+export function linearGlobeColor(hex: string): [number, number, number] {
+  return hexRgb(hex).map((byte) => (byte / 255) ** 2.2) as [number, number, number];
+}
+
+/**
  * Black Marble is a soft core halo, not a blanket. Full strength is 0.45 at
  * zoom ≤ 8, then 0.22 at 9.5, 0.08 at 10.5, and gone by 11.5. City zoom stays
  * on the blue-slate ground; the vector roads carry the streets.

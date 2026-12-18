@@ -32,7 +32,6 @@ import {
   ROAD_DRAPE_M,
   buildRoadGlow,
   roadDistance,
-  roadReloadKey,
   roadZoomFor,
 } from './glow';
 import {
@@ -67,6 +66,7 @@ import {
   flipImageRows,
   globeLighting,
   imageryTone,
+  linearGlobeColor,
   lineColor,
   marbleContinuity,
   NIGHT_SKY_FABRIC,
@@ -81,7 +81,7 @@ import {
   transmissionPixels,
   waterHex,
 } from './style';
-import { buildingTiles, coveringTiles, headingAim, padBoxTowardHeading, roadTileLimit, roadTileZoom, CITY_ROAD_ZOOM } from './tiles';
+import { buildingTiles, coveringTiles, padBoxTowardHeading, roadTileZoom, roadTilesForView } from './tiles';
 import { createMassGeometry } from './massGeometry';
 import { appendFootprint, buildingFade, emptyMesh, footprintDistance, massBucket, type MeshDraft } from './masses';
 import { createTerrariumTerrain } from './terrain';
@@ -176,6 +176,12 @@ function unitColor(hex: string, alpha: number): Cesium.Color {
 
 function cssColor(hex: string, alpha = 1): Cesium.Color {
   return unitColor(hex, alpha);
+}
+
+/** Imagery is gamma-corrected before the HDR tonemap. The bare globe is not. */
+function globeBase(hex: string): Cesium.Color {
+  const [r, g, b] = linearGlobeColor(hex);
+  return new Cesium.Color(r, g, b, 1);
 }
 
 function asLine(value: unknown): LngLat[] {
@@ -281,10 +287,13 @@ export function mountCesium(
   scene.postProcessStages.bloom.uniforms.stepSize = BLOOM.stepSize;
   scene.fog.enabled = true;
   scene.fog.minimumBrightness = 0.03;
-  scene.globe.baseColor = Cesium.Color.fromCssColorString(DAY_GROUND);
+  scene.globe.baseColor = globeBase(DAY_GROUND);
   scene.globe.showGroundAtmosphere = true;
   scene.globe.depthTestAgainstTerrain = true;
-  scene.globe.tileCacheSize = 120;
+  scene.globe.tileCacheSize = 400;
+  scene.globe.preloadAncestors = true;
+  scene.globe.preloadSiblings = true;
+  scene.globe.loadingDescendantLimit = 40;
   scene.backgroundColor = Cesium.Color.fromCssColorString('#010308');
   scene.logarithmicDepthBuffer = true;
   scene.msaaSamples = host.clientWidth < 500 ? 1 : 2;
@@ -360,7 +369,8 @@ export function mountCesium(
   let generation = 0;
   let active: AbortController | null = null;
   let timer = 0;
-  let inflightKey = '';
+  let flying = false;
+  let again = false;
   let lightDue = false;
   const listeners = new Map<string, Set<() => void>>();
 
@@ -534,16 +544,17 @@ export function mountCesium(
     }
     const weather = /fog|mist|haze|smoke|blizzard|snow|drizzle/i.test(headlines.join(' '));
     const haze = nightGroundHaze(night, weather, headlines);
+    scene.fog.enabled = haze.density > 0;
     scene.fog.density = haze.density;
     scene.fog.minimumBrightness = 0;
     scene.globe.showGroundAtmosphere = haze.groundAtmosphere;
-    scene.globe.baseColor = Cesium.Color.fromCssColorString(night ? NIGHT_GROUND : DAY_GROUND);
+    scene.globe.baseColor = globeBase(night ? NIGHT_GROUND : DAY_GROUND);
     scene.backgroundColor = Cesium.Color.fromCssColorString(night ? NIGHT_SKY : '#d5dde6');
     const scatter = night ? NIGHT_ATMOSPHERE.rayleigh : DAY_RAYLEIGH;
     const mie = night ? NIGHT_ATMOSPHERE.mie : DAY_MIE;
     writeScatter(scene.globe.atmosphereRayleighCoefficient, scatter);
     writeScatter(scene.globe.atmosphereMieCoefficient, mie);
-    scene.globe.atmosphereLightIntensity = night ? NIGHT_ATMOSPHERE.lightIntensity : 10;
+    scene.globe.atmosphereLightIntensity = night ? 0 : 10;
     scene.globe.atmosphereBrightnessShift = night ? NIGHT_ATMOSPHERE.groundBrightness : 0;
     scene.globe.atmosphereSaturationShift = night ? NIGHT_ATMOSPHERE.groundSaturation : 0;
     scene.globe.atmosphereHueShift = night ? NIGHT_ATMOSPHERE.groundHue : 0;
@@ -563,7 +574,7 @@ export function mountCesium(
     if (scene.moon) scene.moon.show = night;
     const tone = imageryTone(sun, true);
     const dim = xrayOn() ? 0.62 : 1;
-    analysisDay.show = !flags.realistic;
+    analysisDay.show = !flags.realistic && !night;
     analysisNight.show = !flags.realistic && sun > 0.04;
     analysisDay.brightness = DAY_IMAGERY.brightness;
     analysisDay.contrast = DAY_IMAGERY.contrast;
@@ -1134,24 +1145,24 @@ export function mountCesium(
   }
 
   async function refresh() {
-    const view = settledView();
-    const light = getLighting();
-    const key = roadReloadKey(
-      view.zoom, view.lon, view.lat, view.pitch, view.bearing, light.preset, light.cityLights,
-    );
-    if (key === inflightKey) return;
+    if (destroyed) return;
+    if (flying) {
+      again = true;
+      return;
+    }
+    flying = true;
+    again = false;
     const token = ++generation;
-    inflightKey = key;
-    active?.abort();
     const ctrl = new AbortController();
     active = ctrl;
+    const view = settledView();
     const box = viewBox();
     applyLight(view);
     let items: VectorItem[] = [];
     let grid: Awaited<ReturnType<typeof loadGridTiles>> | null = null;
     let campuses: Awaited<ReturnType<typeof loadDc3dGeometry>> | null = null;
     const dataPromise = loadMapData();
-    const vectorPromise = loadVectors(box, view, ctrl.signal);
+    const vectorPromise = loadRoadItems(box, view, ctrl.signal);
     const gridPromise = view.zoom >= 11 && (flags.transmission || flags.plants)
       ? loadGridTiles(box, ctrl.signal).catch(() => null)
       : Promise.resolve(null);
@@ -1169,16 +1180,30 @@ export function mountCesium(
       city.entities.removeAll();
       drawRoads(items, view, lights);
       drawWater(items, lights);
-      drawBuildings(items, view, lights);
       drawLabels(items, view);
       drawInfra(data, grid, campuses, box, view, lights);
+      if (!destroyed && token === generation && view.zoom >= 13) {
+        const footprints = await loadBuildingItems(box, view, ctrl.signal);
+        if (!destroyed && token === generation) {
+          const built = footprints.length
+            ? items.filter((item) => item.kind !== 'building').concat(footprints)
+            : items;
+          drawBuildings(built, view, lights);
+        }
+      } else if (!destroyed && token === generation) {
+        drawBuildings(items, view, lights);
+      }
       await drawXray(box);
       if (destroyed || token !== generation) return;
     } catch (err) {
       if (ctrl.signal.aborted || destroyed) return;
       console.warn('[cesium] refresh failed', err);
     } finally {
-      if (inflightKey === key) inflightKey = '';
+      flying = false;
+      if (!destroyed && again) {
+        again = false;
+        schedule(0);
+      }
     }
   }
 
@@ -1196,7 +1221,6 @@ export function mountCesium(
   };
   const onMoveEnd = () => {
     if (applying) return;
-    userMoved = true;
     emit('moveend');
     emit('idle');
     schedule();
@@ -1549,26 +1573,21 @@ async function fetchVectorTiles(
   return items;
 }
 
-async function loadVectors(box: BBox, view: CameraView, signal: AbortSignal): Promise<VectorItem[]> {
+async function loadRoadItems(box: BBox, view: CameraView, signal: AbortSignal): Promise<VectorItem[]> {
   const z = roadTileZoom(view.zoom);
   const placeZ = z === 0 && view.zoom >= 4 ? Math.min(8, Math.max(4, Math.round(view.zoom))) : 0;
   const useZ = z || placeZ;
   if (!useZ) return [];
   const template = await vectorTemplate();
-  const aim = view.zoom >= CITY_ROAD_ZOOM
-    ? headingAim(view.lon, view.lat, view.bearing, box)
-    : { lon: view.lon, lat: view.lat };
-  const tiles = coveringTiles(
-    box.west, box.south, box.east, box.north,
-    useZ, aim.lon, aim.lat, roadTileLimit(view.zoom),
-  );
-  const items = await fetchVectorTiles(template, tiles, signal);
-  // Zoom-14 footprints across the same padded frustum the roads use.
-  // A fixed downtown radius left every surrounding neighborhood empty.
-  if (view.zoom >= 13) {
-    const footprints = (await fetchVectorTiles(template, buildingTiles(box, view.lon, view.lat), signal))
-      .filter((item) => item.kind === 'building');
-    if (footprints.length) return items.filter((item) => item.kind !== 'building').concat(footprints);
-  }
-  return items;
+  const tiles = z
+    ? roadTilesForView(view, box)
+    : coveringTiles(box.west, box.south, box.east, box.north, useZ, view.lon, view.lat, 8);
+  return fetchVectorTiles(template, tiles, signal);
+}
+
+async function loadBuildingItems(box: BBox, view: CameraView, signal: AbortSignal): Promise<VectorItem[]> {
+  if (view.zoom < 13 || signal.aborted) return [];
+  const template = await vectorTemplate();
+  const footprints = await fetchVectorTiles(template, buildingTiles(box, view.lon, view.lat), signal);
+  return footprints.filter((item) => item.kind === 'building');
 }

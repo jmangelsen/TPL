@@ -5,7 +5,7 @@ import test from 'node:test';
 import * as Cesium from 'cesium';
 import PrimitivePipeline from '@cesium/engine/Source/Scene/PrimitivePipeline.js';
 import ApproximateTerrainHeights from '@cesium/engine/Source/Core/ApproximateTerrainHeights.js';
-import { cesiumDegreesToMapPitch, cesiumPitchRadians, horizonSkyFraction, mapPitchToCesiumDegrees, poseToView, viewToPose } from './camera';
+import { cesiumDegreesToMapPitch, cesiumPitchRadians, horizonSkyFraction, mapPitchToCesiumDegrees, offsetLngLat, poseToView, viewToPose } from './camera';
 import { glowBucket, planRoads, USES_BILLBOARD_LAMPS, USES_INTERSECTION_DISCS, jointsFor, clipRoadLine, ROAD_DRAPE_M, ROAD_GLOW_FADE_M, roadGlowAlpha, roadPixelScale, roadWidthPx, roadFarM, buildRoadGlow, roadReloadKey, roadZoomFor, type GlowRun } from './glow';
 import {
   AMBER_CORE,
@@ -36,6 +36,7 @@ import {
   flipImageRows,
   hdrDisplayedByte,
   hexRgb,
+  linearGlobeColor,
   NIGHT_SKY_FABRIC,
   sealViirsEdges,
   fogDensity,
@@ -49,7 +50,7 @@ import {
   viirsAmberRgba,
   waterHex,
 } from './style';
-import { BUILDING_TILE_LIMIT, buildingTiles, lngLatToTile, padBoxTowardHeading, roadTileLimit, roadTileZoom, tileBounds } from './tiles';
+import { BUILDING_TILE_LIMIT, buildingTiles, lngLatToTile, padBoxTowardHeading, roadTileLimit, roadTileZoom, roadTilesForView, tileBounds } from './tiles';
 import { appendFootprint, buildingFade, emptyMesh, triangulateRing, usableRing } from './masses';
 import { createMassGeometry } from './massGeometry';
 import { haversineM } from '../grid3d/geo';
@@ -210,6 +211,8 @@ test('night water, marble continuity, and voltage stay distinct', () => {
   assert.equal(NIGHT_HORIZON.toLowerCase(), '#16243a');
   assert.equal(NIGHT_GROUND.toLowerCase(), '#161d2b');
   assert.deepEqual(hexRgb(NIGHT_GROUND), [22, 29, 43]);
+  const shown = linearGlobeColor(NIGHT_GROUND).map((channel) => Math.round((channel ** (1 / 2.2)) * 255));
+  assert.deepEqual(shown, [22, 29, 43]);
   assert.equal(MOON_LIGHT.color.toLowerCase(), '#708ab5');
   assert.equal(NIGHT_ATMOSPHERE.skySaturation, 0);
   assert.ok(NIGHT_ATMOSPHERE.lightIntensity <= 2.5);
@@ -322,7 +325,7 @@ test('VIIRS level 8 meets across Denver and the Longmont row', () => {
   assert.equal(roadTileZoom(13.4), 13);
   assert.equal(roadTileZoom(15.8), 14);
   assert.ok(roadTileLimit(10) >= 80);
-  assert.equal(roadTileLimit(13.4), 160);
+  assert.equal(roadTileLimit(13.4), 64);
   const southUp = new Uint8ClampedArray([
     1, 1, 1, 255, 1, 1, 1, 255,
     9, 9, 9, 255, 9, 9, 9, 255,
@@ -493,6 +496,31 @@ test('foreground roads stay lit and the horizon clip holds at city zoom', () => 
   }
   const street: [number, number][] = [[-105.1, 40.16], [-105.0996, 40.1603]];
   assert.ok(clipRoadLine(street, -105.1, 40.16).length >= 1);
+});
+
+test('longmont night selects the town z13 tile and builds road glow', () => {
+  const view = LONGMONT;
+  const town = lngLatToTile(view.lon, view.lat, 13);
+  assert.equal(roadTileZoom(view.zoom), 13);
+  assert.equal(town.x, 1704);
+  assert.equal(town.y, 3096);
+  const pose = viewToPose(view, 1080);
+  const far = offsetLngLat(view.lon, view.lat, view.bearing, 80000);
+  const wide = padBoxTowardHeading({
+    west: Math.min(pose.cameraLon, far.lng),
+    east: Math.max(pose.cameraLon, far.lng),
+    south: view.lat - 0.3,
+    north: view.lat + 0.3,
+  }, view.lon, view.lat, view.bearing, 2.5);
+  const tiles = roadTilesForView(view, wide);
+  assert.ok(tiles.some((tile) => tile.z === 13 && tile.x === town.x && tile.y === town.y));
+  const night = buildRoadGlow([
+    { cls: 'primary', name: 'Main St', line: [[-105.11, 40.15], [-105.095, 40.18]] as [number, number][], distM: 180 },
+    { cls: 'minor', name: '3rd Ave', line: [[-105.108, 40.164], [-105.096, 40.17]] as [number, number][], distM: 220 },
+  ], view.zoom, 1, pose.cameraLon, pose.cameraLat);
+  assert.ok(night.length > 0);
+  assert.ok(night.some((piece) => piece.night && piece.bucket === 'arterial' && piece.haloPx >= 12));
+  assert.ok(night.some((piece) => piece.night && piece.bucket === 'neighborhood' && piece.haloPx >= 5));
 });
 
 test('longmont night builds arterial and residential roads when day flips to night without a camera move', () => {

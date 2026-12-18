@@ -126,12 +126,28 @@ export function roadTileZoom(zoom: number): number {
 
 /**
  * How many road tiles to pull. Regional zoom needs the metro highway web.
- * City zoom covers the oblique frustum, from the foreground through Lyons,
- * not only the downtown tile.
+ * City zoom is the town around the look target. A 160-tile cap sorted toward
+ * a west heading filled up with foothill tiles and never drew Longmont.
  */
 export function roadTileLimit(zoom: number): number {
   if (zoom < 8.5) return 8;
   if (zoom < CITY_ROAD_ZOOM) return 96;
-  if (zoom >= 13) return 160;
+  if (zoom >= 13) return 64;
   return 48;
+}
+
+/**
+ * Road tiles for this camera. The center is the look target, so Longmont's
+ * own z13 tile is first even when the box runs west to the horizon.
+ */
+export function roadTilesForView(
+  view: { lon: number; lat: number; zoom: number },
+  box: LngLatBox,
+): TileCoord[] {
+  const z = roadTileZoom(view.zoom);
+  if (!z) return [];
+  return coveringTiles(
+    box.west, box.south, box.east, box.north,
+    z, view.lon, view.lat, roadTileLimit(view.zoom),
+  );
 }
