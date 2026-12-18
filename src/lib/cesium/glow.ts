@@ -1,7 +1,7 @@
 /**
- * Draped road light. Lamps are corridors on the ground, never billboards.
- * Arterials are the strong amber. Residential and tertiary streets join at
- * zoom 13 with a softer, narrower glow. Rural tracks stay thin and dim.
+ * Draped road light. One soft pool per street, classified onto terrain so
+ * rooftops stay dark above it. Never a billboard, a disc, or a second
+ * hard core line (that pair is what reads as twin neon rails).
  */
 
 import { haversineM, type LngLat } from '../grid3d/geo';
@@ -16,7 +16,12 @@ export const USES_INTERSECTION_DISCS = false;
  * leaves one chord, which clips into a horizontal band at the screen edge
  * and a floating dash at the horizon.
  */
-export const ROAD_DRAPE_M = 80;
+/**
+ * Ground polylines sample the terrain this often, in meters. 80 m chords at
+ * street level clip through the mesh and come back as broken dashes. 24 m
+ * stays on the asphalt.
+ */
+export const ROAD_DRAPE_M = 24;
 /**
  * Foreground roads stay. Dropping the first 160 m left the street under the
  * camera dark. Width, not a clip, keeps that ribbon from filling the bottom edge.
@@ -77,15 +82,17 @@ export function glowVisible(bucket: GlowBucket, zoom: number): boolean {
 function styleFor(bucket: GlowBucket, night: number, zoom: number): Omit<GlowRun, 'bucket' | 'line'> {
   const n = Math.max(0, Math.min(1, night));
   const regional = zoom < CITY_ROAD_ZOOM;
+  // One corridor. The pixel width is the outer honey spill. The warm core
+  // is a gaussian inside that width, not a second polyline.
   const table = {
     arterial: regional
-      ? { haloPx: 6.2, corePx: 2.2, haloAlpha: 0.42, coreAlpha: 0.9, hdr: 2.5 }
-      : { haloPx: 18, corePx: 4.6, haloAlpha: 0.3, coreAlpha: 0.92, hdr: 2.7 },
+      ? { haloPx: 16, corePx: 7, haloAlpha: 0.46, coreAlpha: 0.74, hdr: 2.2 }
+      : { haloPx: 52, corePx: 16, haloAlpha: 0.38, coreAlpha: 0.72, hdr: 2.4 },
     collector: regional
-      ? { haloPx: 4.4, corePx: 1.6, haloAlpha: 0.3, coreAlpha: 0.72, hdr: 2.1 }
-      : { haloPx: 11, corePx: 3.1, haloAlpha: 0.16, coreAlpha: 0.72, hdr: 2.15 },
-    neighborhood: { haloPx: 5.2, corePx: 1.55, haloAlpha: 0.2, coreAlpha: 0.44, hdr: 1.5 },
-    rural: { haloPx: 4.5, corePx: 1.5, haloAlpha: 0.055, coreAlpha: 0.32, hdr: 1.35 },
+      ? { haloPx: 12, corePx: 5, haloAlpha: 0.34, coreAlpha: 0.6, hdr: 2.0 }
+      : { haloPx: 36, corePx: 12, haloAlpha: 0.32, coreAlpha: 0.58, hdr: 2.1 },
+    neighborhood: { haloPx: 30, corePx: 10, haloAlpha: 0.28, coreAlpha: 0.46, hdr: 1.6 },
+    rural: { haloPx: 18, corePx: 6, haloAlpha: 0.14, coreAlpha: 0.26, hdr: 1.3 },
   }[bucket];
   return {
     ...table,
@@ -132,8 +139,10 @@ function selectRoads(roads: RoadLine[], zoom: number, cap?: number): RoadLine[] 
 }
 
 export function planRoads(roads: RoadLine[], zoom: number, night: number, cap?: number): { runs: GlowRun[]; joints: GlowJoint[] } {
-  const ranked = selectRoads(roads, zoom, cap);
-  const step = zoom >= 15 ? 1 : zoom >= 13 ? 2 : 3;
+  const ranked = selectRoads(joinRoadContinuations(roads), zoom, cap);
+  // City streets keep every vertex. Dropping every other point cuts a chord
+  // off the pavement, and the chord clips into dashes.
+  const step = zoom >= CITY_ROAD_ZOOM ? 1 : zoom >= 11 ? 2 : 3;
   const runs: GlowRun[] = ranked.map((road) => {
     const bucket = glowBucket(road.cls);
     return { bucket, line: simplifyLine(road.line, step), ...styleFor(bucket, night, zoom) };
@@ -184,7 +193,71 @@ export type BuiltGlow = {
   core: string;
   halo: string;
   night: boolean;
+  /** Along-road lamp count. Integer, so a pool peaks at both ends. */
+  repeats: number;
+  poolFloor: number;
+  poolAmp: number;
 };
+
+/**
+ * How the pool breathes along the street. Arterials stay nearly even.
+ * Residential dips between lamps (`0.25 + 0.75 * wave`) and the lamps sit
+ * further apart. The floor never hits zero, so the street does not dash.
+ */
+export function lampModulation(bucket: GlowBucket): { floor: number; amp: number; spacingM: number } {
+  if (bucket === 'arterial') return { floor: 0.7, amp: 0.3, spacingM: 42 };
+  if (bucket === 'collector') return { floor: 0.55, amp: 0.45, spacingM: 48 };
+  if (bucket === 'neighborhood') return { floor: 0.25, amp: 0.75, spacingM: 58 };
+  return { floor: 0.45, amp: 0.35, spacingM: 70 };
+}
+
+export function lineLengthM(line: LngLat[]): number {
+  let length = 0;
+  for (let i = 1; i < line.length; i++) length += haversineM(line[i - 1], line[i]);
+  return length;
+}
+
+export function lampRepeats(line: LngLat[], bucket: GlowBucket): number {
+  const spacing = lampModulation(bucket).spacingM;
+  return Math.max(1, Math.round(lineLengthM(line) / spacing));
+}
+
+/** Cross-road feather. `t` is 0 at one edge and 1 at the other. Matches the shader. */
+export function crossRoadFalloff(t: number): { spill: number; core: number } {
+  const d = Math.abs(t - 0.5) * 2;
+  return { spill: Math.exp(-d * d * 4), core: Math.exp(-d * d * 14) };
+}
+
+/** Along-road lamp. `s` is 0 at the start and 1 at the end. Matches the shader. */
+export function lampWave(s: number, repeats: number, floor: number, amp: number): number {
+  const wave = 0.5 + 0.5 * Math.cos(s * repeats * Math.PI * 2);
+  return floor + amp * wave;
+}
+
+/**
+ * Ground-polyline fabric. `st.t` runs across the ribbon, `st.s` along it.
+ * The fragment shader adds diffuse and emission, so the light lives in
+ * emission only. Alpha carries the feather. Classification premultiplies.
+ */
+export const CITY_LIGHT_SOURCE = `
+  czm_material czm_getMaterial(czm_materialInput materialInput) {
+    czm_material material = czm_getDefaultMaterial(materialInput);
+    vec2 st = materialInput.st;
+    float d = abs(st.t - 0.5) * 2.0;
+    float spill = exp(-d * d * 4.0);
+    float core = exp(-d * d * 14.0);
+    float wave = 0.5 + 0.5 * cos(st.s * repeats * 6.28318530718);
+    float lamp = poolFloor + poolAmp * wave;
+    vec3 warm = mix(spillColor.rgb, midColor.rgb, clamp(spill, 0.0, 1.0));
+    warm = mix(warm, coreColor.rgb, core);
+    float alpha = lamp * (spill * spillAlpha + core * coreAlpha);
+    alpha = clamp(alpha, 0.0, 0.86);
+    material.diffuse = vec3(0.0);
+    material.emission = czm_gammaCorrect(vec4(warm, 1.0)).rgb;
+    material.alpha = alpha;
+    return material;
+  }
+`;
 
 /** Pieces the draper will actually build for this camera. Night keeps the glow; day is asphalt. */
 export function buildRoadGlow(
@@ -207,6 +280,7 @@ export function buildRoadGlow(
       if (line.length < 2) continue;
       const dist = roadDistance(line, camLng, camLat);
       const px = roadWidthPx(dist, run.haloPx, run.corePx, zoom);
+      const pool = lampModulation(run.bucket);
       out.push({
         bucket: run.bucket,
         line,
@@ -218,6 +292,9 @@ export function buildRoadGlow(
         core: run.core,
         halo: run.halo,
         night: nightRoads,
+        repeats: lampRepeats(line, run.bucket),
+        poolFloor: pool.floor,
+        poolAmp: pool.amp,
       });
     }
   }
@@ -275,17 +352,20 @@ export function roadGlowAlpha(distM: number): number {
  */
 export function roadWidthPx(distM: number, haloPx: number, corePx: number, zoom = CITY_ROAD_ZOOM): { halo: number; core: number } {
   const city = zoom >= CITY_ROAD_ZOOM;
-  const farHalo = city ? haloPx : haloPx * roadPixelScale(Math.max(distM, 500));
-  const farCore = city ? corePx : corePx * roadPixelScale(Math.max(distM, 500));
-  if (distM >= 500) {
-    if (city) return { halo: haloPx, core: corePx };
-    return { halo: haloPx * roadPixelScale(distM), core: corePx * roadPixelScale(distM) };
+  if (!city) {
+    const scale = roadPixelScale(distM);
+    return { halo: haloPx * scale, core: corePx * scale };
   }
+  if (distM >= 500) return { halo: haloPx, core: corePx };
   const t = Math.max(0, distM / 500);
   const s = t * t;
+  // Stay wide enough that the gaussian has pixels to feather through.
+  // A 1 px core is what aliased into crimson dashes.
+  const nearHalo = Math.max(haloPx * 0.7, Math.min(28, haloPx));
+  const nearCore = Math.max(corePx * 0.7, Math.min(10, corePx));
   return {
-    halo: 8 + (farHalo - 8) * s,
-    core: 3.2 + (farCore - 3.2) * s,
+    halo: nearHalo + (haloPx - nearHalo) * s,
+    core: nearCore + (corePx - nearCore) * s,
   };
 }
 
@@ -294,12 +374,94 @@ export function roadFarM(zoom: number): number {
   return zoom >= CITY_ROAD_ZOOM ? 48000 : 160000;
 }
 
-/** Distant halos stay thin. A constant 18 px halo reads as a band across the view. */
+/**
+ * Distant regional ribbons thin a little. They stay above 0.7 so a highway
+ * does not drop under a pixel and rasterize as a dotted line.
+ */
 export function roadPixelScale(distM: number): number {
-  const far = distM < 2800 ? 1 : distM < 8000 ? 0.55 : 0.32;
+  const far = distM < 2800 ? 1 : distM < 8000 ? 0.84 : 0.7;
   if (distM >= ROAD_GLOW_FADE_M) return far;
   const t = Math.max(0, distM / ROAD_GLOW_FADE_M);
-  return (0.15 + 0.85 * t * t) * far;
+  return Math.max(0.7, (0.7 + 0.3 * t * t) * far);
+}
+
+function endpointKey(lng: number, lat: number): string {
+  return `${Math.round(lng * 1e5)}:${Math.round(lat * 1e5)}`;
+}
+
+/**
+ * Tile cuts and intersection splits leave a street as a stack of short
+ * pieces. Where exactly two pieces of the same class meet, they are one
+ * street and should be one ribbon. A crossing (three or more) stays put.
+ */
+export function joinRoadContinuations(roads: RoadLine[]): RoadLine[] {
+  const groups = new Map<string, RoadLine[]>();
+  for (const road of roads) {
+    if (road.line.length < 2) continue;
+    const list = groups.get(road.cls);
+    if (list) list.push(road);
+    else groups.set(road.cls, [road]);
+  }
+  const joined: RoadLine[] = [];
+  for (const group of groups.values()) joined.push(...chainOpenRuns(group));
+  return joined;
+}
+
+function chainOpenRuns(roads: RoadLine[]): RoadLine[] {
+  type EndRef = { index: number; atStart: boolean };
+  const nodes = new Map<string, EndRef[]>();
+  const add = (lng: number, lat: number, ref: EndRef) => {
+    const key = endpointKey(lng, lat);
+    const list = nodes.get(key);
+    if (list) list.push(ref);
+    else nodes.set(key, [ref]);
+  };
+  roads.forEach((road, index) => {
+    const first = road.line[0];
+    const last = road.line[road.line.length - 1];
+    add(first[0], first[1], { index, atStart: true });
+    add(last[0], last[1], { index, atStart: false });
+  });
+  const partner = new Map<string, EndRef>();
+  for (const ends of nodes.values()) {
+    if (ends.length !== 2 || ends[0].index === ends[1].index) continue;
+    partner.set(`${ends[0].index}:${ends[0].atStart ? 's' : 'e'}`, ends[1]);
+    partner.set(`${ends[1].index}:${ends[1].atStart ? 's' : 'e'}`, ends[0]);
+  }
+  const used = new Set<number>();
+  const out: RoadLine[] = [];
+  for (let seed = 0; seed < roads.length; seed++) {
+    if (used.has(seed)) continue;
+    used.add(seed);
+    const line = roads[seed].line.map((pt) => [pt[0], pt[1]] as LngLat);
+    let dist = roads[seed].distM;
+    let startRef: EndRef = { index: seed, atStart: true };
+    for (let n = 0; n < roads.length; n++) {
+      const other = partner.get(`${startRef.index}:${startRef.atStart ? 's' : 'e'}`);
+      if (!other || used.has(other.index)) break;
+      used.add(other.index);
+      dist = Math.min(dist, roads[other.index].distM);
+      const extra = roads[other.index].line.map((pt) => [pt[0], pt[1]] as LngLat);
+      if (other.atStart) extra.reverse();
+      extra.pop();
+      line.unshift(...extra);
+      startRef = { index: other.index, atStart: !other.atStart };
+    }
+    let endRef: EndRef = { index: seed, atStart: false };
+    for (let n = 0; n < roads.length; n++) {
+      const other = partner.get(`${endRef.index}:${endRef.atStart ? 's' : 'e'}`);
+      if (!other || used.has(other.index)) break;
+      used.add(other.index);
+      dist = Math.min(dist, roads[other.index].distM);
+      const extra = roads[other.index].line.map((pt) => [pt[0], pt[1]] as LngLat);
+      if (!other.atStart) extra.reverse();
+      extra.shift();
+      line.push(...extra);
+      endRef = { index: other.index, atStart: !other.atStart };
+    }
+    out.push({ ...roads[seed], line, distM: dist });
+  }
+  return out;
 }
 
 /**

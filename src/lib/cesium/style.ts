@@ -84,8 +84,25 @@ export const EXAGGERATION_DEFAULT = 1;
 export const EXAGGERATION_MIN = 1;
 export const EXAGGERATION_MAX = 3;
 
-export const AMBER_CORE = '#ffae42';
-export const AMBER_HALO = '#ff8c1a';
+/**
+ * Night city light, 2700K–3200K. Saturated orange (`#ff8c1a`, `#ffae42`) has
+ * almost no blue, and HDR plus bloom crush it to crimson on a thin street
+ * and to a neon rail on an arterial. These stay warm-white through honey:
+ * every stop has G/R ≥ 0.62 and B/R ≥ 0.22.
+ */
+export const LAMP_CORE = '#fff4d8';
+export const LAMP_CORE_SOFT = '#ffe2a8';
+export const LAMP_MID = '#ffd07a';
+export const LAMP_MID_DEEP = '#f5b858';
+export const LAMP_SPILL = '#d4903c';
+export const AMBER_CORE = LAMP_CORE;
+export const AMBER_HALO = LAMP_SPILL;
+
+/** True when an sRGB night-light pixel cannot fall through to crimson. */
+export function nightLightChroma(r: number, g: number, b: number): boolean {
+  if (r < 8) return g < 8 && b < 8;
+  return g / r >= 0.62 && b / r >= 0.22;
+}
 export const NIGHT_ROOF = '#1e2a3d';
 export const NIGHT_WALL = '#141e2e';
 export const NIGHT_ROOF_DARK = '#1a2433';
@@ -113,10 +130,10 @@ function smoothstep(edge0: number, edge1: number, x: number): number {
   return t * t * (3 - 2 * t);
 }
 
-/** Low spill, sodium mid, and downtown-core gold. Suburbs stay clear, not mustard. */
-const VIIRS_SPILL: readonly [number, number, number] = [0x6b, 0x30, 0x08];
-const VIIRS_SODIUM: readonly [number, number, number] = [0xd9, 0x7a, 0x16];
-const VIIRS_CORE: readonly [number, number, number] = [0xff, 0xd2, 0x7a];
+/** Honey spill, warm gold, pale gold. The same lamp family as the vector streets. */
+const VIIRS_SPILL: readonly [number, number, number] = [0xd4, 0x90, 0x3c];
+const VIIRS_SODIUM: readonly [number, number, number] = [0xf5, 0xb8, 0x58];
+const VIIRS_CORE: readonly [number, number, number] = [0xff, 0xe2, 0xa8];
 
 function lerpByte(a: number, b: number, t: number): number {
   return Math.round(a + (b - a) * t);
@@ -126,7 +143,7 @@ function lerpByte(a: number, b: number, t: number): number {
  * Grayscale VIIRS luminance → a steep night-light ramp.
  * `t = pow(clamp((L - 0.08) / 0.92, 0, 1), 2.2)`. Alpha is `t` itself, so a
  * dim suburb stays transparent and the blue-slate ground shows through.
- * Color runs burnt amber → sodium → gold, and only a downtown core reaches gold.
+ * Color runs honey → warm gold → pale gold. A downtown core is warm-white, not sodium orange.
  */
 export function viirsAmberRgba(r: number, g: number, b: number, a = 255): [number, number, number, number] {
   if (a <= 8) return [0, 0, 0, 0];
@@ -221,6 +238,18 @@ export function hexRgb(hex: string): [number, number, number] {
  */
 export function linearGlobeColor(hex: string): [number, number, number] {
   return hexRgb(hex).map((byte) => (byte / 255) ** 2.2) as [number, number, number];
+}
+
+/**
+ * Night `globe.baseColor` after the moon light. Gamma 2.2 of `#161d2b` is what
+ * the 2080 Ti measured as `[0, 20, 39]` outside the loaded tiles: the red
+ * channel falls through the tonemap. Raw sRGB `#161d2b` measured `[31, 54, 88]`.
+ * These exponents sit between the two, and red is lifted the most, so the
+ * unloaded ground lands on the tile color `[22, 29, 43]`.
+ */
+export function nightGlobeBase(): [number, number, number] {
+  const [r, g, b] = hexRgb(NIGHT_GROUND).map((byte) => byte / 255);
+  return [r ** 1.36, g ** 1.74, b ** 2.04];
 }
 
 /**

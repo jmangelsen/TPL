@@ -6,9 +6,15 @@ import * as Cesium from 'cesium';
 import PrimitivePipeline from '@cesium/engine/Source/Scene/PrimitivePipeline.js';
 import ApproximateTerrainHeights from '@cesium/engine/Source/Core/ApproximateTerrainHeights.js';
 import { cesiumDegreesToMapPitch, cesiumPitchRadians, horizonSkyFraction, mapPitchToCesiumDegrees, offsetLngLat, poseToView, viewToPose } from './camera';
-import { glowBucket, planRoads, USES_BILLBOARD_LAMPS, USES_INTERSECTION_DISCS, jointsFor, clipRoadLine, ROAD_DRAPE_M, ROAD_GLOW_FADE_M, roadGlowAlpha, roadPixelScale, roadWidthPx, roadFarM, buildRoadGlow, roadReloadKey, roadZoomFor, type GlowRun } from './glow';
+import { glowBucket, planRoads, USES_BILLBOARD_LAMPS, USES_INTERSECTION_DISCS, jointsFor, clipRoadLine, ROAD_DRAPE_M, ROAD_GLOW_FADE_M, roadGlowAlpha, roadPixelScale, roadWidthPx, roadFarM, buildRoadGlow, roadReloadKey, roadZoomFor, CITY_LIGHT_SOURCE, crossRoadFalloff, joinRoadContinuations, lampWave, type GlowRun } from './glow';
 import {
   AMBER_CORE,
+  AMBER_HALO,
+  LAMP_CORE,
+  LAMP_CORE_SOFT,
+  LAMP_MID,
+  LAMP_MID_DEEP,
+  LAMP_SPILL,
   BLOOM,
   CESIUM_ION_TOKEN,
   DAY_ASPHALT,
@@ -37,6 +43,8 @@ import {
   hdrDisplayedByte,
   hexRgb,
   linearGlobeColor,
+  nightGlobeBase,
+  nightLightChroma,
   NIGHT_SKY_FABRIC,
   sealViirsEdges,
   fogDensity,
@@ -171,7 +179,7 @@ test('road light is draped amber, never a billboard, and rural stays dim', () =>
     asphalt: '#14171c',
     asphaltAlpha: 0.8,
     core: AMBER_CORE,
-    halo: '#ff8c1a',
+    halo: AMBER_HALO,
   }));
   assert.ok(jointsFor(shared).length >= 1);
 });
@@ -191,9 +199,10 @@ test('valley spill stays off the ridge and off empty land', () => {
   const rgba = new Uint8ClampedArray(8);
   paintSpill([0, 0.2], rgba);
   assert.equal(rgba[3], 0);
-  assert.equal(rgba[4], 255);
-  assert.equal(rgba[5], 148);
-  assert.equal(rgba[6], 48);
+  assert.equal(rgba[4], 0xf5);
+  assert.equal(rgba[5], 0xb8);
+  assert.equal(rgba[6], 0x58);
+  assert.equal(nightLightChroma(rgba[4], rgba[5], rgba[6]), true);
   assert.ok(rgba[7] > 0 && rgba[7] < 80);
 });
 
@@ -213,6 +222,11 @@ test('night water, marble continuity, and voltage stay distinct', () => {
   assert.deepEqual(hexRgb(NIGHT_GROUND), [22, 29, 43]);
   const shown = linearGlobeColor(NIGHT_GROUND).map((channel) => Math.round((channel ** (1 / 2.2)) * 255));
   assert.deepEqual(shown, [22, 29, 43]);
+  const pure = linearGlobeColor(NIGHT_GROUND);
+  const nudged = nightGlobeBase();
+  assert.ok(nudged[0] > pure[0] && nudged[1] > pure[1] && nudged[2] > pure[2]);
+  assert.ok(nudged[0] / pure[0] > nudged[2] / pure[2]);
+  assert.ok(nudged[0] < 22 / 255 && nudged[2] < 43 / 255);
   assert.equal(MOON_LIGHT.color.toLowerCase(), '#708ab5');
   assert.equal(NIGHT_ATMOSPHERE.skySaturation, 0);
   assert.ok(NIGHT_ATMOSPHERE.lightIntensity <= 2.5);
@@ -239,11 +253,16 @@ test('night water, marble continuity, and voltage stay distinct', () => {
   sealViirsEdges(darkEdge, 2, 2);
   assert.equal(darkEdge[3], 0);
   const bright = viirsAmberRgba(255, 255, 255);
-  assert.deepEqual(bright, [255, 210, 122, 255]);
+  assert.deepEqual(bright, [255, 226, 168, 255]);
+  assert.equal(nightLightChroma(bright[0], bright[1], bright[2]), true);
   const mid = viirsAmberRgba(192, 192, 192);
-  assert.ok(Math.abs(mid[0] - 217) < 18);
-  assert.ok(Math.abs(mid[1] - 122) < 18);
-  assert.ok(Math.abs(mid[3] - Math.round(0.5 * 255)) < 30);
+  assert.equal(nightLightChroma(mid[0], mid[1], mid[2]), true);
+  assert.ok(mid[3] > 80);
+  for (let luma = 0; luma <= 255; luma += 8) {
+    const px = viirsAmberRgba(luma, luma, luma);
+    if (px[3] === 0) continue;
+    assert.equal(nightLightChroma(px[0], px[1], px[2]), true);
+  }
   assert.equal(globeLighting(0.9), true);
   assert.equal(globeLighting(0.2), true);
   assert.equal(waterHex(1), '#0c2230');
@@ -463,23 +482,23 @@ test('building, road, and sky geometry survive combineGeometry', () => {
 });
 
 test('foreground roads stay lit and the horizon clip holds at city zoom', () => {
-  assert.ok(ROAD_DRAPE_M < 200);
+  assert.ok(ROAD_DRAPE_M <= 32);
   assert.equal(ROAD_GLOW_FADE_M, 280);
   assert.ok(roadPixelScale(12000) < roadPixelScale(1000));
   assert.equal(roadGlowAlpha(0), 1);
   assert.equal(roadGlowAlpha(160), 1);
   assert.equal(roadGlowAlpha(ROAD_GLOW_FADE_M), 1);
   assert.equal(roadGlowAlpha(2000), 1);
-  const nearPx = roadWidthPx(0, 18, 4.6);
-  assert.ok(nearPx.core >= 2 && nearPx.core <= 5);
-  assert.ok(nearPx.halo >= 6 && nearPx.halo <= 10);
-  const farPx = roadWidthPx(4000, 18, 4.6, 13.4);
-  assert.equal(farPx.halo, 18);
-  assert.equal(farPx.core, 4.6);
+  const nearPx = roadWidthPx(0, 52, 16);
+  assert.ok(nearPx.halo >= 28 && nearPx.halo < 52);
+  assert.ok(nearPx.core >= 8);
+  const farPx = roadWidthPx(4000, 52, 16, 13.4);
+  assert.equal(farPx.halo, 52);
+  assert.equal(farPx.core, 16);
   assert.ok(farPx.halo > nearPx.halo);
-  const regionalPx = roadWidthPx(8000, 6.2, 2.2, 10);
-  assert.ok(regionalPx.halo < 6.2);
-  assert.ok(regionalPx.core < 2.2);
+  const regionalPx = roadWidthPx(8000, 16, 7, 10);
+  assert.ok(regionalPx.halo < 16);
+  assert.ok(regionalPx.halo >= 11);
   assert.equal(roadFarM(13.4), 48000);
   assert.ok(roadFarM(10) > 100000);
   const line: [number, number][] = [[-105.1, 40.16], [-105.1, 40.5]];
@@ -519,8 +538,8 @@ test('longmont night selects the town z13 tile and builds road glow', () => {
     { cls: 'minor', name: '3rd Ave', line: [[-105.108, 40.164], [-105.096, 40.17]] as [number, number][], distM: 220 },
   ], view.zoom, 1, pose.cameraLon, pose.cameraLat);
   assert.ok(night.length > 0);
-  assert.ok(night.some((piece) => piece.night && piece.bucket === 'arterial' && piece.haloPx >= 12));
-  assert.ok(night.some((piece) => piece.night && piece.bucket === 'neighborhood' && piece.haloPx >= 5));
+  assert.ok(night.some((piece) => piece.night && piece.bucket === 'arterial' && piece.haloPx >= 36));
+  assert.ok(night.some((piece) => piece.night && piece.bucket === 'neighborhood' && piece.haloPx >= 28));
 });
 
 test('longmont night builds arterial and residential roads when day flips to night without a camera move', () => {
@@ -556,17 +575,73 @@ test('longmont night builds arterial and residential roads when day flips to nig
   assert.ok(neighborhood.length >= 3);
   for (const piece of arterial) {
     assert.equal(piece.night, true);
-    assert.equal(piece.haloPx, 18);
-    assert.equal(piece.corePx, 4.6);
+    assert.equal(piece.haloPx, 52);
+    assert.equal(piece.corePx, 16);
     assert.ok(piece.haloAlpha > 0.2);
-    assert.ok(piece.coreAlpha > 0.8);
+    assert.ok(piece.coreAlpha > 0.6);
+    assert.equal(piece.poolFloor, 0.7);
+    assert.equal(piece.poolAmp, 0.3);
   }
   for (const piece of neighborhood) {
     assert.equal(piece.night, true);
     assert.ok(piece.line.length >= 2);
-    assert.ok(piece.haloPx >= 5);
-    assert.ok(piece.corePx >= 1.5);
+    assert.equal(piece.haloPx, 30);
+    assert.ok(piece.corePx >= 8);
     assert.ok(piece.coreAlpha > 0.3);
+    assert.equal(piece.poolFloor, 0.25);
+    assert.equal(piece.poolAmp, 0.75);
+  }
+});
+
+test('night city light stays warm-white and feathered, with the town street in one piece', () => {
+  for (const hex of [LAMP_CORE, LAMP_CORE_SOFT, LAMP_MID, LAMP_MID_DEEP, LAMP_SPILL, AMBER_CORE, AMBER_HALO]) {
+    const [r, g, b] = hexRgb(hex);
+    assert.equal(nightLightChroma(r, g, b), true, hex);
+  }
+  assert.equal(nightLightChroma(0xff, 0x2a, 0x00), false);
+  assert.equal(nightLightChroma(0xff, 0x8c, 0x1a), false);
+  const center = crossRoadFalloff(0.5);
+  const edge = crossRoadFalloff(0);
+  const shoulder = crossRoadFalloff(0.75);
+  assert.ok(Math.abs(center.spill - 1) < 1e-9 && Math.abs(center.core - 1) < 1e-9);
+  assert.ok(edge.spill < 0.03 && edge.core < 1e-3);
+  assert.ok(shoulder.spill > edge.spill && shoulder.core < center.core);
+  assert.equal(lampWave(0, 4, 0.7, 0.3), 1);
+  assert.ok(Math.abs(lampWave(0.5 / 4, 4, 0.7, 0.3) - 0.7) < 1e-6);
+  assert.equal(lampWave(0.5, 1, 0.25, 0.75), 0.25);
+  assert.ok(CITY_LIGHT_SOURCE.includes('exp(-d * d * 4.0)'));
+  assert.ok(CITY_LIGHT_SOURCE.includes('exp(-d * d * 14.0)'));
+  assert.ok(CITY_LIGHT_SOURCE.includes('poolFloor + poolAmp * wave'));
+  assert.ok(CITY_LIGHT_SOURCE.includes('material.diffuse = vec3(0.0)'));
+  const mount = readFileSync(new URL('./mount.ts', import.meta.url), 'utf8');
+  assert.equal(mount.includes('ClassificationType.BOTH'), false);
+  assert.equal(mount.includes('new Cesium.PolylineGeometry'), false);
+  assert.ok(mount.includes('GroundPolylineGeometry'));
+  assert.ok(mount.includes('ClassificationType.TERRAIN'));
+  assert.ok(mount.includes('CITY_LIGHT_SOURCE'));
+  const halves = joinRoadContinuations([
+    { cls: 'residential', name: 'Oak', line: [[-105.1, 40.16], [-105.09, 40.16]], distM: 40 },
+    { cls: 'residential', name: 'Oak', line: [[-105.09, 40.16], [-105.08, 40.16]], distM: 90 },
+  ]);
+  assert.equal(halves.length, 1);
+  assert.equal(halves[0].line.length, 3);
+  assert.equal(halves[0].distM, 40);
+  const crossing = joinRoadContinuations([
+    { cls: 'residential', name: 'Oak', line: [[-105.1, 40.16], [-105.09, 40.16]], distM: 10 },
+    { cls: 'residential', name: 'Oak', line: [[-105.09, 40.16], [-105.08, 40.16]], distM: 10 },
+    { cls: 'residential', name: 'Elm', line: [[-105.09, 40.15], [-105.09, 40.16]], distM: 10 },
+  ]);
+  assert.equal(crossing.length, 3);
+  const court = buildRoadGlow([
+    { cls: 'residential', name: 'Court', line: [[-105.052, 39.914], [-105.0517, 39.91415]] as [number, number][], distM: 20 },
+  ], 15.3, 1, -105.052, 39.914);
+  assert.ok(court.length >= 1);
+  assert.ok(court.every((piece) => piece.night && piece.haloPx >= 20 && piece.repeats >= 1));
+  for (const piece of court) {
+    for (const hex of [piece.core, piece.halo]) {
+      const [r, g, b] = hexRgb(hex);
+      assert.equal(nightLightChroma(r, g, b), true);
+    }
   }
 });
 

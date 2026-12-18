@@ -101,9 +101,9 @@ export function paintSpill(alphas: number[], rgba: Uint8ClampedArray): void {
       rgba[o + 3] = 0;
       continue;
     }
-    rgba[o] = 255;
-    rgba[o + 1] = 148;
-    rgba[o + 2] = 48;
+    rgba[o] = 0xf5;
+    rgba[o + 1] = 0xb8;
+    rgba[o + 2] = 0x58;
     rgba[o + 3] = Math.round(Math.min(0.28, a) * 255);
   }
 }

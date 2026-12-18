@@ -29,14 +29,16 @@ import {
   viewToPose,
 } from './camera';
 import {
+  CITY_LIGHT_SOURCE,
   ROAD_DRAPE_M,
   buildRoadGlow,
   roadDistance,
   roadZoomFor,
 } from './glow';
 import {
-  AMBER_CORE,
-  AMBER_HALO,
+  LAMP_CORE,
+  LAMP_MID,
+  LAMP_SPILL,
   ANALYSIS_DAY,
   ANALYSIS_IMAGERY,
   BLOOM,
@@ -67,6 +69,7 @@ import {
   globeLighting,
   imageryTone,
   linearGlobeColor,
+  nightGlobeBase,
   lineColor,
   marbleContinuity,
   NIGHT_SKY_FABRIC,
@@ -135,33 +138,44 @@ export type CesiumHandle = {
 };
 
 const LONGMONT = { west: -105.2, south: 40.12, east: -105.0, north: 40.22 };
-const AMBER_TYPE = 'TplAmberGlow';
+const CITY_LIGHT_TYPE = 'TplCityLight';
 
-let amberReady = false;
+let cityLightReady = false;
 
-function ensureAmber(): void {
-  if (amberReady) return;
+/**
+ * Register the fabric once. `Material.fromType` then copies each batch's own
+ * uniforms. A second `new Material({ type })` would otherwise inherit the
+ * first batch's lamp spacing.
+ */
+function ensureCityLight(): void {
+  if (cityLightReady) return;
   const cache = (Cesium.Material as unknown as {
-    _materialCache?: { addMaterial: (type: string, def: unknown) => void };
+    _materialCache?: {
+      addMaterial: (type: string, def: unknown) => void;
+      getMaterial: (type: string) => unknown;
+    };
   })._materialCache;
   if (!cache) return;
-  cache.addMaterial(AMBER_TYPE, {
-    fabric: {
-      type: AMBER_TYPE,
-      uniforms: { color: new Cesium.Color(1, 0.68, 0.26, 1) },
-      source: `
-        czm_material czm_getMaterial(czm_materialInput materialInput) {
-          czm_material material = czm_getDefaultMaterial(materialInput);
-          material.diffuse = color.rgb;
-          material.emission = color.rgb;
-          material.alpha = color.a;
-          return material;
-        }
-      `,
-    },
-    translucent: () => true,
-  });
-  amberReady = true;
+  if (!cache.getMaterial(CITY_LIGHT_TYPE)) {
+    cache.addMaterial(CITY_LIGHT_TYPE, {
+      fabric: {
+        type: CITY_LIGHT_TYPE,
+        uniforms: {
+          coreColor: cssColor(LAMP_CORE),
+          midColor: cssColor(LAMP_MID),
+          spillColor: cssColor(LAMP_SPILL),
+          spillAlpha: 0.4,
+          coreAlpha: 0.7,
+          poolFloor: 0.7,
+          poolAmp: 0.3,
+          repeats: 1,
+        },
+        source: CITY_LIGHT_SOURCE,
+      },
+      translucent: () => true,
+    });
+  }
+  cityLightReady = true;
 }
 
 /** 0–1 only. Values above 1 wrap inside the terrain classifier and turn amber into green. */
@@ -179,8 +193,8 @@ function cssColor(hex: string, alpha = 1): Cesium.Color {
 }
 
 /** Imagery is gamma-corrected before the HDR tonemap. The bare globe is not. */
-function globeBase(hex: string): Cesium.Color {
-  const [r, g, b] = linearGlobeColor(hex);
+function globeBase(hex: string, night = false): Cesium.Color {
+  const [r, g, b] = night ? nightGlobeBase() : linearGlobeColor(hex);
   return new Cesium.Color(r, g, b, 1);
 }
 
@@ -254,7 +268,6 @@ export function mountCesium(
   (window as Window & { CESIUM_BASE_URL?: string }).CESIUM_BASE_URL = cesiumBase;
   const moduleUrl = Cesium.buildModuleUrl as typeof Cesium.buildModuleUrl & { setBaseUrl?: (url: string) => void };
   moduleUrl.setBaseUrl?.(cesiumBase);
-  ensureAmber();
   const hiddenCredits = document.createElement('div');
   const viewer = new Cesium.Viewer(host, {
     animation: false,
@@ -548,7 +561,7 @@ export function mountCesium(
     scene.fog.density = haze.density;
     scene.fog.minimumBrightness = 0;
     scene.globe.showGroundAtmosphere = haze.groundAtmosphere;
-    scene.globe.baseColor = globeBase(night ? NIGHT_GROUND : DAY_GROUND);
+    scene.globe.baseColor = globeBase(night ? NIGHT_GROUND : DAY_GROUND, night);
     scene.backgroundColor = Cesium.Color.fromCssColorString(night ? NIGHT_SKY : '#d5dde6');
     const scatter = night ? NIGHT_ATMOSPHERE.rayleigh : DAY_RAYLEIGH;
     const mie = night ? NIGHT_ATMOSPHERE.mie : DAY_MIE;
@@ -620,6 +633,44 @@ export function mountCesium(
     masses.length = 0;
   }
   function addPolylines(lines: number[][], widthPx: number, color: Cesium.Color) {
+    addGround(lines, Math.max(1.15, widthPx), new Cesium.PolylineMaterialAppearance({
+      translucent: color.alpha < 0.98,
+      material: Cesium.Material.fromType('Color', { color }),
+    }));
+  }
+
+  /**
+   * One ribbon per street. The gaussian lives in the fabric, so a divided
+   * highway is two overlapping pools instead of four hard rails. Terrain
+   * classification leaves the building meshes dark on top of the light.
+   */
+  function addCityLights(
+    lines: number[][],
+    widthPx: number,
+    spillAlpha: number,
+    coreAlpha: number,
+    poolFloor: number,
+    poolAmp: number,
+    repeats: number,
+  ) {
+    ensureCityLight();
+    const material = Cesium.Material.fromType(CITY_LIGHT_TYPE, {
+      coreColor: cssColor(LAMP_CORE),
+      midColor: cssColor(LAMP_MID),
+      spillColor: cssColor(LAMP_SPILL),
+      spillAlpha,
+      coreAlpha,
+      poolFloor,
+      poolAmp,
+      repeats,
+    });
+    addGround(lines, Math.max(8, widthPx), new Cesium.PolylineMaterialAppearance({
+      translucent: true,
+      material,
+    }));
+  }
+
+  function addGround(lines: number[][], widthPx: number, appearance: Cesium.PolylineMaterialAppearance) {
     const instances: Cesium.GeometryInstance[] = [];
     for (const flat of lines) {
       if (flat.length < 4) continue;
@@ -628,18 +679,15 @@ export function mountCesium(
       instances.push(new Cesium.GeometryInstance({
         geometry: new Cesium.GroundPolylineGeometry({
           positions,
-          width: Math.max(1.15, widthPx),
+          width: widthPx,
           granularity: ROAD_DRAPE_M,
         }),
       }));
     }
-    for (let i = 0; i < instances.length; i += 100) {
+    for (let i = 0; i < instances.length; i += 80) {
       const prim = new Cesium.GroundPolylinePrimitive({
-        geometryInstances: instances.slice(i, i + 100),
-        appearance: new Cesium.PolylineMaterialAppearance({
-          translucent: color.alpha < 0.98,
-          material: Cesium.Material.fromType('Color', { color }),
-        }),
+        geometryInstances: instances.slice(i, i + 80),
+        appearance,
         classificationType: Cesium.ClassificationType.TERRAIN,
         asynchronous: true,
       });
@@ -661,8 +709,15 @@ export function mountCesium(
       distM: roadDistance(line, target.lon, target.lat),
     })));
     const asphalt = new Map<string, number[][]>();
-    const halo = new Map<string, { width: number; color: Cesium.Color; lines: number[][] }>();
-    const core = new Map<string, { width: number; color: Cesium.Color; lines: number[][] }>();
+    const pools = new Map<string, {
+      width: number;
+      spillAlpha: number;
+      coreAlpha: number;
+      poolFloor: number;
+      poolAmp: number;
+      repeats: number;
+      lines: number[][];
+    }>();
     const carto = viewer.camera.positionCartographic;
     const camLng = Cesium.Math.toDegrees(carto.longitude);
     const camLat = Cesium.Math.toDegrees(carto.latitude);
@@ -670,33 +725,40 @@ export function mountCesium(
     for (const run of built) {
       const flat = flatDegrees(run.line);
       if (!run.night) {
-        const width = Math.max(2.2, run.corePx);
+        const dayWidth = run.bucket === 'arterial' ? 4.6 : run.bucket === 'collector' ? 3.2 : run.bucket === 'neighborhood' ? 2.4 : 1.8;
+        const width = dayWidth;
         const key = `${run.asphalt}:${width.toFixed(2)}`;
         asphalt.set(key, [...(asphalt.get(key) ?? []), flat]);
         continue;
       }
-      if (run.haloAlpha > 0.02) {
-        const width = Math.max(1.15, run.haloPx);
-        const key = `${width.toFixed(2)}:${run.haloAlpha.toFixed(3)}`;
-        const bag = halo.get(key) ?? { width, color: unitColor(AMBER_HALO, run.haloAlpha), lines: [] };
-        bag.lines.push(flat);
-        halo.set(key, bag);
-      }
-      if (run.coreAlpha > 0.02) {
-        const width = Math.max(1.15, run.corePx);
-        const key = `${width.toFixed(2)}:${run.coreAlpha.toFixed(3)}`;
-        const bag = core.get(key) ?? { width, color: unitColor(AMBER_CORE, Math.min(0.95, run.coreAlpha)), lines: [] };
-        bag.lines.push(flat);
-        core.set(key, bag);
-      }
+      const width = Math.max(8, run.haloPx);
+      const key = [
+        width.toFixed(1),
+        run.haloAlpha.toFixed(2),
+        run.coreAlpha.toFixed(2),
+        run.poolFloor.toFixed(2),
+        run.repeats,
+      ].join(':');
+      const bag = pools.get(key) ?? {
+        width,
+        spillAlpha: run.haloAlpha,
+        coreAlpha: run.coreAlpha,
+        poolFloor: run.poolFloor,
+        poolAmp: run.poolAmp,
+        repeats: run.repeats,
+        lines: [],
+      };
+      bag.lines.push(flat);
+      pools.set(key, bag);
     }
     for (const [key, lines] of asphalt) {
       const width = Number(key.split(':')[1]) || 3;
       const hex = key.split(':')[0] || '#5b626b';
       addPolylines(lines, width, unitColor(hex, 0.94));
     }
-    for (const bag of halo.values()) addPolylines(bag.lines, bag.width, bag.color);
-    for (const bag of core.values()) addPolylines(bag.lines, bag.width, bag.color);
+    for (const bag of pools.values()) {
+      addCityLights(bag.lines, bag.width, bag.spillAlpha, bag.coreAlpha, bag.poolFloor, bag.poolAmp, bag.repeats);
+    }
     if (view.zoom >= 11) {
       const rails = items.filter((item) => item.kind === 'rail').flatMap((item) => item.lines.map(flatDegrees));
       addPolylines(rails, 1.8, unitColor(lights > 0.45 ? '#6e675f' : '#8a8178', 0.9));
