@@ -222,7 +222,7 @@ export function restyleBasemap(map: any) {
       if (id.includes('casing') || id.includes('subtle')) hide(id);
       else {
         const major = /motorway|trunk|primary|major/.test(id);
-        set(id, 'line-color', major ? '#947864' : '#8a7260');
+        set(id, 'line-color', major ? '#5a483c' : '#4a3c32');
         set(id, 'line-opacity', 0.95);
         try { map.setLayoutProperty(id, 'line-join', 'round'); } catch { /* optional */ }
         try { map.setLayoutProperty(id, 'line-cap', 'round'); } catch { /* optional */ }

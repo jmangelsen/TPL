@@ -329,30 +329,16 @@ function unlockTilt(map: Map): void {
 }
 
 /**
- * A center elevation of 0 is an unloaded tile, not the plains. If it is still
- * 0 after the first tiles should have landed, drop the cache once so a hung
- * fetch can start again. Clearing on a timer would keep the mesh at 0.
+ * A center elevation of 0 is an unloaded tile, not the plains. Leave the
+ * in-flight DEM tiles alone. Dropping the cache aborts the fetch that would
+ * have given the mesh a real height.
  */
 function watchTerrainSettle(map: Map): void {
   const host = map as Map & { __tplDemSettle?: boolean };
   if (host.__tplDemSettle) return;
   host.__tplDemSettle = true;
-  const sample = () => {
-    try {
-      const center = map.getCenter();
-      const elev = map.queryTerrainElevation([center.lng, center.lat]);
-      return typeof elev === 'number' && Number.isFinite(elev) && Math.abs(elev) > 1;
-    } catch {
-      return false;
-    }
-  };
   window.setTimeout(() => {
-    if (sample()) return;
-    try {
-      const style = map.style as unknown as { sourceCaches?: Record<string, { clearTiles?: () => void }> };
-      style.sourceCaches?.[TERRAIN_SOURCE_ID]?.clearTiles?.();
-      map.triggerRepaint();
-    } catch { /* style still loading */ }
+    try { map.triggerRepaint(); } catch { /* map already removed */ }
   }, 12000);
 }
 

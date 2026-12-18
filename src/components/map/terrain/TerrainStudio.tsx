@@ -311,22 +311,32 @@ export default function TerrainStudio({
     const map = mapRef.current;
     if (!map || !active) return;
     const host = map as Map & { __tplTerrainError?: string };
-    const fail = (message: string) => {
-      console.warn('[terrain] DEM tile failed:', message);
-      setTerrainStatus('failed');
+    const centerReady = () => {
+      try {
+        const center = map.getCenter();
+        const elev = map.queryTerrainElevation([center.lng, center.lat]);
+        return typeof elev === 'number' && Number.isFinite(elev) && Math.abs(elev) > 1;
+      } catch {
+        return false;
+      }
     };
     const onError = (event: { sourceId?: string; error?: { message?: string } }) => {
       const message = event.error?.message || '';
-      if (event.sourceId === TERRAIN_SOURCE_ID || /terrarium|elevation-tiles/i.test(message)) fail(message || 'DEM tile');
+      if (event.sourceId === TERRAIN_SOURCE_ID || /terrarium|elevation-tiles/i.test(message)) {
+        console.warn('[terrain] DEM tile failed:', message || 'DEM tile');
+      }
     };
     const onData = (event: { sourceId?: string; dataType?: string }) => {
       if (event.sourceId === TERRAIN_SOURCE_ID && (event.dataType === 'source' || event.dataType === 'content')) {
-        if (!host.__tplTerrainError) setTerrainStatus('on');
+        if (centerReady() || !host.__tplTerrainError) setTerrainStatus(centerReady() ? 'on' : 'loading');
       }
     };
     const mark = () => {
-      if (host.__tplTerrainError) setTerrainStatus('failed');
-      else if (map.getSource(TERRAIN_SOURCE_ID) && map.getTerrain()) setTerrainStatus('on');
+      if (centerReady()) {
+        host.__tplTerrainError = '';
+        setTerrainStatus('on');
+      } else if (host.__tplTerrainError) setTerrainStatus('failed');
+      else if (map.getSource(TERRAIN_SOURCE_ID) && map.getTerrain()) setTerrainStatus('loading');
     };
     map.on('error', onError);
     map.on('data', onData);

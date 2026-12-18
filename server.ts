@@ -224,7 +224,7 @@ export function createApiApp() {
       res.status(400).json({ error: "tile" });
       return;
     }
-    const file = path.join(reliefDir, `${z}-${x}-${y}.png`);
+    const file = path.join(reliefDir, `${z}-${x}-${y}-z3.png`);
     try {
       if (fs.existsSync(file) && fs.statSync(file).size > 500) {
         res.setHeader("Cache-Control", "public, max-age=86400");
@@ -237,17 +237,24 @@ export function createApiApp() {
       const south = (180 / Math.PI) * Math.atan(Math.sinh(Math.PI * (1 - (2 * (y + 1)) / n)));
       const upstream = "https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer/exportImage"
         + `?bbox=${west},${south},${east},${north}&bboxSR=4326&imageSR=4326&size=256,256&format=png`
-        + "&renderingRule=" + encodeURIComponent(JSON.stringify({ rasterFunction: "Hillshade" }))
+        + "&renderingRule=" + encodeURIComponent(JSON.stringify({
+          rasterFunction: "Hillshade",
+          rasterFunctionArguments: { Azimuth: 315, Altitude: 40, ZFactor: 3 },
+        }))
         + "&f=image";
-      const response = await fetch(upstream, { signal: AbortSignal.timeout(12000) });
-      const type = response.headers.get("content-type") || "";
-      if (!response.ok || !type.includes("image")) {
-        res.setHeader("Cache-Control", "no-store");
-        res.status(502).end();
-        return;
+      let bytes: Buffer | null = null;
+      for (let attempt = 0; attempt < 3 && !bytes; attempt++) {
+        try {
+          const response = await fetch(upstream, { signal: AbortSignal.timeout(20000) });
+          const type = response.headers.get("content-type") || "";
+          if (!response.ok || !type.includes("image")) continue;
+          const next = Buffer.from(await response.arrayBuffer());
+          if (next.length >= 500) bytes = next;
+        } catch (error) {
+          if (attempt === 2) console.error("relief tile failed", error);
+        }
       }
-      const bytes = Buffer.from(await response.arrayBuffer());
-      if (bytes.length < 500) {
+      if (!bytes) {
         res.setHeader("Cache-Control", "no-store");
         res.status(502).end();
         return;

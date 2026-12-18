@@ -286,7 +286,7 @@ const txColorExpr = (): ExpressionSpecification => [
 
     map.on('error', (event: any) => {
       // Ocean/empty tiles of the static power tileset don't exist; the dev server answers with HTML. Not fatal.
-      if (event?.sourceId === TERRAIN_SOURCE_ID || /terrarium|elevation-tiles/i.test(String(event?.error?.message || ''))) {
+      if (event?.sourceId === TERRAIN_SOURCE_ID || event?.sourceId === 'tpl-slope-face' || /terrarium|elevation-tiles|signal timed out|aborted due to timeout/i.test(String(event?.error?.message || ''))) {
         console.warn('[terrain] DEM tile failed:', event?.error?.message || event?.sourceId);
         return;
       }

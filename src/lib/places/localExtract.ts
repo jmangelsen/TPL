@@ -348,7 +348,7 @@ function syncPlaceNoteLayer(map: object, rows: NoteRow[]): void {
       'text-keep-upright': true,
       'text-pitch-alignment': 'viewport',
       'text-anchor': ['match', ['get', 'kind'], 'yard', 'bottom', 'top'],
-      'text-offset': ['match', ['get', 'kind'], 'yard', ['literal', [0, -0.4]], ['literal', PLACE_NOTE_OFFSET]],
+      'text-offset': ['match', ['get', 'kind'], 'yard', ['literal', [0, -1.8]], ['literal', PLACE_NOTE_OFFSET]],
       'symbol-sort-key': ['get', 'sort'],
       'symbol-height-anchor': 'ground',
     };
@@ -752,7 +752,7 @@ export function syncPlaceLayers(map: { getBounds: () => { getWest: () => number;
       const north = sub.geom.reduce((best, point) => (point[1] > best[1] ? point : best), sub.geom[0]);
       subLabels.push({
         lng: north[0],
-        lat: north[1] + 70 / 110540,
+        lat: north[1] + 180 / 110540,
         text: primaryName(sub.name) || 'Substation',
         kind: 'yard',
         sort: 3,
@@ -924,7 +924,7 @@ export function syncPlaceLayers(map: { getBounds: () => { getWest: () => number;
   }).catch((err) => {
     console.warn('[place] layers failed', err);
     const wait = (globalThis as { setTimeout?: typeof setTimeout }).setTimeout;
-    if (wait && placeTries < 15) {
+    if (wait && placeTries < 48) {
       placeTries += 1;
       wait(() => {
         layerKey = '';

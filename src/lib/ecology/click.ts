@@ -46,13 +46,14 @@ export function inspectEcology(
   const deckWay = waterwayPick(deck, x, y);
   if (line) return cardFromFeature(line.kind, line.properties, lng, lat, x, y);
   if (deckWay) {
+    const kind = deckWay.object?.ecology === 'wetland' ? 'wetland' : 'waterway';
     return ecologyCard({
-      kind: 'waterway',
+      kind,
       lng,
       lat,
       screen: { x, y },
       mappedName: deckWay.object?.name ?? null,
-      mappedClass: 'waterway',
+      mappedClass: kind,
       mappedSource: deckWay.object?.source ?? 'OpenStreetMap',
       mappedDate: deckWay.object?.sourceDate ?? null,
       pending: true,
@@ -88,7 +89,7 @@ export function inspectEcology(
   return cardFromFeature(geographic.kind, geographic.properties, lng, lat, x, y);
 }
 
-const WATERWAY_M = 32;
+const WATERWAY_M = 96;
 
 function coverAt(map: QueryMap, lng: number, lat: number): { kind: EcologyKind; properties: Record<string, unknown> } | null {
   if (!map.querySourceFeatures) return null;
@@ -182,8 +183,9 @@ function waterwayPick(deck: DeckLike, x: number, y: number): DeckHit | null {
   }
   const line = hits.find((hit) => {
     const id = hit.layer?.id ?? '';
-    if (/riparian|wetland|lake/i.test(id)) return false;
-    return hit.object?.ecology === 'waterway' || /waterway/i.test(id);
+    const ecology = hit.object?.ecology;
+    if (ecology === 'waterway' || ecology === 'wetland') return true;
+    return /waterway|riparian|wetland/i.test(id);
   });
   return line ?? null;
 }

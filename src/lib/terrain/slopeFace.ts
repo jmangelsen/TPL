@@ -9,10 +9,11 @@ export const SLOPE_FACE_LAYER = 'tpl-slope-face';
  * elevation derivative, darkened so it reads as night relief and not a plaster cast.
  */
 export function syncSlopeFace(map: Map): void {
+  const origin = typeof location !== 'undefined' ? location.origin : '';
   if (!map.getSource(SLOPE_FACE_SOURCE)) {
     map.addSource(SLOPE_FACE_SOURCE, {
       type: 'raster',
-      tiles: ['/api/relief/{z}/{x}/{y}.png'],
+      tiles: [`${origin}/api/relief/{z}/{x}/{y}.png`],
       tileSize: 256,
       minzoom: 9,
       maxzoom: 14,
@@ -26,15 +27,17 @@ export function syncSlopeFace(map: Map): void {
       type: 'raster',
       source: SLOPE_FACE_SOURCE,
       minzoom: 9,
+      layout: { visibility: 'visible' },
       paint: {
-        'raster-opacity': 0.78,
-        'raster-brightness-min': 0,
-        'raster-brightness-max': 0.4,
-        'raster-contrast': 0.2,
+        'raster-opacity': 0.86,
+        'raster-brightness-min': 0.02,
+        'raster-brightness-max': 0.62,
+        'raster-contrast': 0.45,
         'raster-saturation': -1,
         'raster-fade-duration': 0,
       },
     }, before);
+    try { map.triggerRepaint(); } catch { /* style still settling */ }
     return;
   }
   if (before) {

@@ -275,12 +275,12 @@ export function settledRoadNight(followUp: number, fullNight: boolean): number {
  * step lighter than residential. Yellow and orange stay with the voltage bands.
  */
 export const NIGHT_ROAD: Record<string, [number, number, number]> = {
-  motorway: [148, 118, 96],
-  trunk: [142, 114, 94],
-  primary: [136, 110, 92],
-  secondary: [128, 104, 88],
-  tertiary: [122, 100, 86],
-  residential: [116, 96, 84],
+  motorway: [98, 78, 64],
+  trunk: [94, 74, 62],
+  primary: [90, 72, 60],
+  secondary: [84, 68, 56],
+  tertiary: [80, 64, 54],
+  residential: [74, 60, 50],
 };
 
 export function nightRoadRgb(cls: string): [number, number, number] {

@@ -84,15 +84,16 @@ export function gradedTerrainTiles(): string {
 export function installGradedDemProtocol(): void {
   if (installed) return;
   installed = true;
+  // DEM tiles share MapLibre's image queue with every raster. The default cap
+  // lets a slow elevation tile hold the slope-face requests behind it.
+  try { maplibregl.setMaxParallelImageRequests(48); } catch { /* older runtime keeps the default */ }
   maplibregl.addProtocol('tpldem', async (params, abortController) => {
     const httpsUrl = params.url.replace(/^tpldem:\/\//, 'https://').split('?')[0];
     let original: ArrayBuffer | null = null;
     let lastError: unknown = null;
-    for (let attempt = 0; attempt < 2 && !original; attempt++) {
-      const timeout = AbortSignal.timeout(8000);
-      const signal = abortController?.signal ? AbortSignal.any([abortController.signal, timeout]) : timeout;
+    for (let attempt = 0; attempt < 3 && !original; attempt++) {
       try {
-        const response = await fetch(httpsUrl, { signal });
+        const response = await fetch(httpsUrl, abortController?.signal ? { signal: abortController.signal } : undefined);
         if (!response.ok) throw new Error(`DEM tile ${response.status}`);
         original = await response.arrayBuffer();
       } catch (err) {
@@ -100,7 +101,10 @@ export function installGradedDemProtocol(): void {
         if (abortController?.signal.aborted) throw err;
       }
     }
-    if (!original) throw lastError instanceof Error ? lastError : new Error('DEM tile failed');
+    if (!original) {
+      const detail = lastError instanceof Error ? lastError.message : 'DEM tile failed';
+      throw new Error(`terrarium ${detail}`);
+    }
     const tile = parseTile(httpsUrl);
     if (!tile) {
       patchStats.unchanged += 1;
