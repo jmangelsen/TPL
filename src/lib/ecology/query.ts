@@ -15,30 +15,43 @@ function publishedHit(kind: EcologyService, payload: unknown): boolean {
 
 async function fetchOnce(kind: EcologyService, lng: number, lat: number): Promise<unknown> {
   const local = `/api/ecology?kind=${kind}&lng=${lng}&lat=${lat}`;
-  // High priority so a tile flood cannot leave the card on Loading.
+  // The proxy and the public service run together. A hung proxy must not
+  // hold the card on Loading after the public service has already answered.
   const init = () => ({ signal: AbortSignal.timeout(8000), priority: 'high' }) as RequestInit;
-  try {
-    const res = await fetch(local, init());
-    if (res.ok) return await res.json();
-  } catch {
-    /* same-origin proxy missing; try the public service */
-  }
-  try {
-    const res = await fetch(publicEcologyUrl(kind, lng, lat), init());
-    if (res.ok) return await res.json();
-  } catch {
-    /* public service missed this attempt */
-  }
-  return null;
+  const read = async (url: string): Promise<unknown> => {
+    try {
+      const res = await fetch(url, init());
+      if (!res.ok) return null;
+      return await res.json();
+    } catch {
+      return null;
+    }
+  };
+  const hops = [read(local), read(publicEcologyUrl(kind, lng, lat))];
+  return await new Promise((resolve) => {
+    let open = hops.length;
+    let settled = false;
+    for (const hop of hops) {
+      void hop.then((value) => {
+        if (!settled && publishedHit(kind, value)) {
+          settled = true;
+          resolve(value);
+          return;
+        }
+        open -= 1;
+        if (!settled && open === 0) resolve(null);
+      });
+    }
+  });
 }
 
 /** Phone and desktop share this fetch. A miss is retried before a field is called unpublished. */
 async function fetchService(kind: EcologyService, lng: number, lat: number): Promise<unknown> {
   let last: unknown = null;
-  for (let attempt = 0; attempt < 3; attempt++) {
+  for (let attempt = 0; attempt < 2; attempt++) {
     last = await fetchOnce(kind, lng, lat);
     if (publishedHit(kind, last)) return last;
-    if (attempt < 2) await new Promise((resolve) => setTimeout(resolve, 350 * (attempt + 1)));
+    if (attempt < 1) await new Promise((resolve) => setTimeout(resolve, 250));
   }
   return last;
 }

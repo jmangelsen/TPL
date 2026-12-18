@@ -183,7 +183,10 @@ export function createApiApp() {
         }
         upstreamUrl = publicEcologyUrl(kind as "nwi" | "nhd" | "nlcd", lng, lat);
       }
-      const upstream = await fetch(upstreamUrl, { headers: { Accept: "application/json" } });
+      const upstream = await fetch(upstreamUrl, {
+        headers: { Accept: "application/json" },
+        signal: AbortSignal.timeout(12000),
+      });
       const text = await upstream.text();
       res.status(upstream.ok ? 200 : 502);
       res.setHeader("Cache-Control", "public, max-age=86400");

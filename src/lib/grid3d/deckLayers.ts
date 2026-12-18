@@ -3,6 +3,7 @@ import { PathLayer, PolygonLayer, ScatterplotLayer } from '@deck.gl/layers';
 import { ScenegraphLayer, SimpleMeshLayer } from '@deck.gl/mesh-layers';
 import { GRID3D_LAYER_IDS } from './ids';
 import { buildModelMesh, modelAsset, type ModelKind } from './gltf';
+import { towerMarks } from './towerMark';
 import { detailFade } from './lod';
 import { plantRgba, plantShadeRgba } from './styleAdapter';
 import { STANDARD_MATERIAL } from '../seating';
@@ -173,6 +174,22 @@ export function staticGridLayers(scene: SeatedScene, zoom = 16, palette: PlantPa
     monopole: GRID3D_LAYER_IDS.towerMonopole,
     'h-frame': GRID3D_LAYER_IDS.towerHframe,
   };
+  const marks = scene.towers.flatMap((tower) => towerMarks(tower).map((path) => ({ path, color: tower.color })));
+  if (marks.length) {
+    layers.push(new PathLayer<{ path: [number, number, number][]; color: [number, number, number, number] }>({
+      id: 'tpl-grid3d-tower-mark',
+      data: marks,
+      pickable: false,
+      billboard: true,
+      widthUnits: 'pixels',
+      widthMinPixels: 1.5,
+      widthMaxPixels: 2.2,
+      getPath: (row) => row.path,
+      getColor: (row) => row.color,
+      getWidth: 1.6,
+      opacity: fade,
+    }));
+  }
   for (const [kind, rows] of byKind) {
     const id = towerLayerId[kind];
     if (!id || !rows.length) continue;

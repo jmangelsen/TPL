@@ -23,6 +23,10 @@ type QueryMap = {
     geometry: [number, number] | [[number, number], [number, number]],
     opts: { layers: string[] },
   ) => { layer?: { id?: string }; properties?: Record<string, unknown> | null }[];
+  querySourceFeatures?: (
+    sourceId: string,
+    params: { sourceLayer: string },
+  ) => { geometry?: { type?: string; coordinates?: unknown }; properties?: Record<string, unknown> | null }[];
 };
 
 const LAYERS = ['tpl-nwi', 'tpl-landcover', 'tpl-landuse', 'waterway', 'water-rivers', 'water-rivers-hit'];
@@ -78,8 +82,95 @@ export function inspectEcology(
     });
   }
   const hit = pickEcology(collect(map, ids, x, y, 12));
-  if (!hit) return null;
-  return cardFromFeature(hit.kind, hit.properties, lng, lat, x, y);
+  if (hit) return cardFromFeature(hit.kind, hit.properties, lng, lat, x, y);
+  const geographic = coverAt(map, lng, lat);
+  if (!geographic) return null;
+  return cardFromFeature(geographic.kind, geographic.properties, lng, lat, x, y);
+}
+
+const WATERWAY_M = 32;
+
+function coverAt(map: QueryMap, lng: number, lat: number): { kind: EcologyKind; properties: Record<string, unknown> } | null {
+  if (!map.querySourceFeatures) return null;
+  try {
+    const lines = map.querySourceFeatures('openmaptiles', { sourceLayer: 'waterway' });
+    let best = Infinity;
+    let waterway: Record<string, unknown> | null = null;
+    for (const feature of lines) {
+      const distance = lineDistanceM(feature.geometry, lng, lat);
+      if (distance == null || distance > WATERWAY_M || distance >= best) continue;
+      best = distance;
+      waterway = feature.properties ?? {};
+    }
+    if (waterway) return { kind: 'waterway', properties: waterway };
+    const covers = [
+      ...map.querySourceFeatures('openmaptiles', { sourceLayer: 'landcover' }),
+      ...map.querySourceFeatures('openmaptiles', { sourceLayer: 'landuse' }),
+    ];
+    for (const feature of covers) {
+      if (!polygonHolds(feature.geometry, lng, lat)) continue;
+      const kind = classifyCover('tpl-landcover', feature.properties);
+      if (kind === 'wetland' || kind === 'forest') return { kind, properties: feature.properties ?? {} };
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+function lineDistanceM(geometry: { type?: string; coordinates?: unknown } | undefined, lng: number, lat: number): number | null {
+  if (!geometry || !Array.isArray(geometry.coordinates)) return null;
+  const lines = geometry.type === 'MultiLineString'
+    ? geometry.coordinates as number[][][]
+    : geometry.type === 'LineString' ? [geometry.coordinates as number[][]] : [];
+  let best = Infinity;
+  for (const line of lines) {
+    for (let i = 1; i < line.length; i++) {
+      const a = line[i - 1];
+      const b = line[i];
+      if (!a || !b) continue;
+      best = Math.min(best, segmentDistanceM(lng, lat, a[0], a[1], b[0], b[1]));
+    }
+  }
+  return Number.isFinite(best) ? best : null;
+}
+
+function segmentDistanceM(lng: number, lat: number, ax: number, ay: number, bx: number, by: number): number {
+  const lat0 = (lat * Math.PI) / 180;
+  const mx = (value: number) => value * 111320 * Math.cos(lat0);
+  const my = (value: number) => value * 110540;
+  const px = mx(lng);
+  const py = my(lat);
+  const axm = mx(ax);
+  const aym = my(ay);
+  const dx = mx(bx) - axm;
+  const dy = my(by) - aym;
+  const len2 = dx * dx + dy * dy || 1;
+  const t = Math.max(0, Math.min(1, ((px - axm) * dx + (py - aym) * dy) / len2));
+  return Math.hypot(px - (axm + t * dx), py - (aym + t * dy));
+}
+
+function polygonHolds(geometry: { type?: string; coordinates?: unknown } | undefined, lng: number, lat: number): boolean {
+  if (!geometry || !Array.isArray(geometry.coordinates)) return false;
+  if (geometry.type === 'Polygon') return ringHolds(geometry.coordinates[0] as number[][], lng, lat);
+  if (geometry.type === 'MultiPolygon') {
+    return (geometry.coordinates as number[][][][]).some((polygon) => ringHolds(polygon[0], lng, lat));
+  }
+  return false;
+}
+
+function ringHolds(ring: number[][] | undefined, lng: number, lat: number): boolean {
+  if (!ring) return false;
+  let inside = false;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const xi = ring[i]?.[0];
+    const yi = ring[i]?.[1];
+    const xj = ring[j]?.[0];
+    const yj = ring[j]?.[1];
+    if (xi == null || yi == null || xj == null || yj == null) continue;
+    if ((yi > lat) !== (yj > lat) && lng < ((xj - xi) * (lat - yi)) / (yj - yi) + xi) inside = !inside;
+  }
+  return inside;
 }
 
 function waterwayPick(deck: DeckLike, x: number, y: number): DeckHit | null {

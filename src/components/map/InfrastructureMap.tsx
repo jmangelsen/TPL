@@ -411,14 +411,6 @@ const txColorExpr = (): ExpressionSpecification => [
           dcReq.current++;
           return;
         }
-        const txIds = TX_BAND_DEFS.map(b => `tx-${b.id}`).filter(id => map.getLayer(id) && map.getLayoutProperty(id, 'visibility') !== 'none');
-        if (txIds.length) {
-          const txHits = map.queryRenderedFeatures(box, { layers: txIds });
-          if (txHits.length) {
-            take('transmission', txHits[0]);
-            return;
-          }
-        }
         const ecology = inspectEcology(map, deckRef.current, e.point.x, e.point.y, e.lngLat.lng, e.lngLat.lat);
         if (ecology) {
           const token = ++waterReq.current;
@@ -440,17 +432,36 @@ const txColorExpr = (): ExpressionSpecification => [
           }
           const applyEnrich = (next: InspectedFeature) => {
             if (token !== waterReq.current) return;
-            setInspected((prev) => prev && prev.id === ecology.id
+            setInspected((prev) => prev && prev.kind === 'ecology'
               ? { ...next, id: prev.id, screenPoint: prev.screenPoint, pinned: true }
               : prev);
           };
-          void enrichEcology(ecology).then(applyEnrich).catch(() => {
+          const stopLoading = window.setTimeout(() => {
+            if (token !== waterReq.current) return;
+            setInspected((prev) => {
+              if (!prev || prev.kind !== 'ecology' || !prev.rows?.some((row) => row.value === 'Loading')) return prev;
+              return { ...prev, rows: prev.rows.map((row) => row.value === 'Loading' ? { ...row, value: 'unavailable' } : row) };
+            });
+          }, 12000);
+          void enrichEcology(ecology).then((next) => {
+            window.clearTimeout(stopLoading);
+            applyEnrich(next);
+          }).catch(() => {
+            window.clearTimeout(stopLoading);
             applyEnrich({
               ...ecology,
               rows: (ecology.rows ?? []).map((row) => row.value === 'Loading' ? { ...row, value: 'unavailable' } : row),
             });
           });
           return;
+        }
+        const txIds = TX_BAND_DEFS.map(b => `tx-${b.id}`).filter(id => map.getLayer(id) && map.getLayoutProperty(id, 'visibility') !== 'none');
+        if (txIds.length) {
+          const txHits = map.queryRenderedFeatures(box, { layers: txIds });
+          if (txHits.length) {
+            take('transmission', txHits[0]);
+            return;
+          }
         }
         const deckHit = deckRef.current?.pickObject?.({ x: e.point.x, y: e.point.y, radius: 4 });
         const deckLayer = String(deckHit?.layer?.id || '');

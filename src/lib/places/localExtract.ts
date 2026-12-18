@@ -14,6 +14,7 @@ import type { Layer } from '@deck.gl/core';
 import { PathLayer, PolygonLayer } from '@deck.gl/layers';
 import { ScenegraphLayer, SimpleMeshLayer } from '@deck.gl/mesh-layers';
 import { modelAsset } from '../grid3d/gltf';
+import { towerMarks } from '../grid3d/towerMark';
 import { isLocalDistributionSpan, seatMappedStructures, type SeatedStructure } from './placeStructures';
 import type { SpanDraft, TowerDraft } from '../grid3d/assemble';
 import { bearingDeg, haversineM, polylineLengthM, type BBox, type LngLat } from '../grid3d/geo';
@@ -752,6 +753,18 @@ export function syncPlaceLayers(map: { getBounds: () => { getWest: () => number;
         getWidth: (row) => row.width,
       }),
       ...structureLayers,
+      new PathLayer<{ path: [number, number, number][]; color: [number, number, number, number] }>({
+        id: 'tpl-place-tower-mark',
+        data: seatedStructures.structures.flatMap((row) => towerMarks(row).map((path) => ({ path, color: row.color }))),
+        pickable: false,
+        billboard: true,
+        widthUnits: 'pixels',
+        widthMinPixels: 1.5,
+        widthMaxPixels: 2.2,
+        getPath: (row) => row.path,
+        getColor: (row) => row.color,
+        getWidth: 1.6,
+      }),
       new PathLayer<SeatedPath>({
         id: 'tpl-place-conductors',
         data: seatedStructures.wires,

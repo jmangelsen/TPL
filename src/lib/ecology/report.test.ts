@@ -44,6 +44,46 @@ test('a click prefers the top wetland, waterway, or forest feature', () => {
   assert.equal(wet?.kind, 'wetland');
 });
 
+test('a waterway takes the NHD name when that service answers, and a miss does not invent one', () => {
+  const waiting = ecologyCard({
+    kind: 'waterway',
+    lng: -105.1271,
+    lat: 40.1639,
+    mappedName: 'Saint Vrain River',
+    mappedClass: 'river',
+    mappedSource: 'OpenStreetMap',
+    pending: true,
+  });
+  assert.equal(waiting.title, 'Waterway');
+  assert.equal(waiting.rows?.find((row) => row.label === 'Name')?.value, 'Loading');
+  assert.equal(waiting.rows?.find((row) => row.label === 'NLCD class')?.value, 'Loading');
+  const named = ecologyCard({
+    kind: 'waterway',
+    lng: -105.1271,
+    lat: 40.1639,
+    mappedName: 'Saint Vrain River',
+    mappedClass: 'river',
+    mappedSource: 'OpenStreetMap',
+    nhd: { name: 'Saint Vrain Creek', ftype: 558, lengthKm: 4.34 },
+    nlcd: null,
+  });
+  assert.equal(named.title, 'Saint Vrain Creek');
+  assert.equal(named.rows?.find((row) => row.label === 'Source')?.value, 'USGS National Hydrography Dataset');
+  assert.equal(named.rows?.find((row) => row.label === 'NLCD class')?.value, 'unavailable');
+  const missed = ecologyCard({
+    kind: 'waterway',
+    lng: -105.1271,
+    lat: 40.1639,
+    mappedName: 'Saint Vrain River',
+    mappedSource: 'OpenStreetMap',
+    nhd: null,
+    nlcd: null,
+  });
+  assert.equal(missed.title, 'Saint Vrain River');
+  assert.equal(missed.rows?.find((row) => row.label === 'NLCD source')?.value, 'unavailable');
+  assert.notEqual(missed.title, 'Saint Vrain Creek');
+});
+
 test('ecology urls stay on the public services', () => {
   assert.ok(publicEcologyUrl('nwi', -105.1, 40.16).startsWith('https://fwspublicservices.wim.usgs.gov/'));
   assert.ok(publicEcologyUrl('nhd', -105.1, 40.16).includes('hydro.nationalmap.gov'));

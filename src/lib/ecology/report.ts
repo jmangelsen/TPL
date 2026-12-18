@@ -201,7 +201,7 @@ export function ecologyCard(input: {
   const untilFetched = (ready: boolean, value: string): string => (ready ? value : input.pending ? 'Loading' : 'unavailable');
   const rows: InspectedFeature['rows'] = [];
   const name = kind === 'waterway'
-    ? (input.nhd?.name || input.mappedName || input.nwi?.type || null)
+    ? (input.nhd?.name || (input.pending ? null : input.mappedName) || input.nwi?.type || null)
     : (input.nwi?.type || input.nhd?.name || input.mappedName || null);
   if (kind === 'wetland') {
     rows.push(
@@ -218,11 +218,11 @@ export function ecologyCard(input: {
     );
   } else if (kind === 'waterway') {
     rows.push(
-      { label: 'Name', value: published(input.nhd?.name ?? input.mappedName) },
-      { label: 'NHD type', value: published(input.nhd ? (nhdTypeName(input.nhd.ftype) ?? (input.nhd.ftype != null ? String(input.nhd.ftype) : null)) : null) },
-      { label: 'Length', value: formatKm(input.nhd?.lengthKm) },
+      { label: 'Name', value: input.nhd?.name ? input.nhd.name : (input.pending ? 'Loading' : published(input.mappedName)) },
+      { label: 'NHD type', value: untilFetched(input.nhd != null, published(input.nhd ? (nhdTypeName(input.nhd.ftype) ?? (input.nhd.ftype != null ? String(input.nhd.ftype) : null)) : null)) },
+      { label: 'Length', value: untilFetched(input.nhd != null, formatKm(input.nhd?.lengthKm)) },
       { label: 'Mapped class', value: published(input.mappedClass) },
-      { label: 'Source', value: input.nhd?.name || input.nhd?.ftype != null ? 'USGS National Hydrography Dataset' : published(input.mappedSource) },
+      { label: 'Source', value: (input.nhd?.name || input.nhd?.ftype != null) ? 'USGS National Hydrography Dataset' : (input.pending ? 'Loading' : published(input.mappedSource)) },
       { label: 'Source date', value: 'unavailable' },
       { label: 'NLCD class', value: untilFetched(input.nlcd?.code != null, published(input.nlcd?.label)) },
       { label: 'NLCD source', value: untilFetched(input.nlcd?.code != null, 'USGS NLCD 2021 Land Cover') },

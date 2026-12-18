@@ -12,7 +12,7 @@ export const HILLSHADE_LAYER_ID = 'tpl-hillshade';
  * transparent so a sunlit forest slope is not painted white.
  */
 const RIDGE_SHADE = 0.65;
-const SHADE_METHOD = 'multidirectional';
+const SHADE_METHOD = 'standard';
 export const RIDGE_HIGHLIGHT = 'rgba(176, 186, 198, 0.04)';
 export const RIDGE_SHADOW = 'rgba(14, 18, 26, 0.86)';
 export const RIDGE_ACCENT = 'rgba(48, 58, 68, 0.42)';
@@ -95,13 +95,13 @@ function shadePaint(): {
   exaggeration: number;
 } {
   const moon = sunNight > 0.55;
-  const base = moon ? 0.92 : reliefOn ? RIDGE_SHADE : 0.42;
+  const base = moon ? 0.48 : reliefOn ? RIDGE_SHADE : 0.42;
   return {
     direction: ((sunDirection % 360) + 360) % 360,
-    altitude: moon ? Math.max(28, Math.min(40, sunAltitude)) : Math.max(32, Math.min(48, sunAltitude)),
-    shadow: moon ? 'rgba(8, 14, 24, 0.32)' : RIDGE_SHADOW,
-    highlight: moon ? 'rgba(196, 208, 222, 0.28)' : RIDGE_HIGHLIGHT,
-    accent: moon ? 'rgba(70, 86, 108, 0.24)' : RIDGE_ACCENT,
+    altitude: moon ? Math.max(36, Math.min(48, sunAltitude)) : Math.max(32, Math.min(48, sunAltitude)),
+    shadow: moon ? 'rgba(6, 10, 18, 0.55)' : RIDGE_SHADOW,
+    highlight: moon ? 'rgba(186, 196, 208, 0.1)' : RIDGE_HIGHLIGHT,
+    accent: moon ? 'rgba(40, 52, 68, 0.16)' : RIDGE_ACCENT,
     exaggeration: clampHillshadeExaggeration(base * getVisualFilters().terrainShade),
   };
 }

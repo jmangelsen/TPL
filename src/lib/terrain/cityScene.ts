@@ -524,8 +524,20 @@ function hideFlatFootprints(map: MapLibreMap, hide: boolean): void {
     try { fillOpacity = map.getPaintProperty(BUILDING_FILL, 'fill-opacity'); } catch { fillOpacity = 1; }
   }
   try {
+    // Opacity 0 left the stock outline, which read as a white parcel line once the fill vanished.
+    map.setLayoutProperty(BUILDING_FILL, 'visibility', hide ? 'none' : 'visible');
     map.setPaintProperty(BUILDING_FILL, 'fill-opacity', hide ? 0 : fillOpacity as never);
+    if (hide) map.setPaintProperty(BUILDING_FILL, 'fill-outline-color', 'rgba(0,0,0,0)');
   } catch { /* the fill is optional */ }
+}
+
+function roadRibbonsDrawn(): boolean {
+  return getCityDeckLayers().some((layer) => {
+    const id = String(layer.id ?? '');
+    if (!id.startsWith('tpl-road-fill')) return false;
+    const data = (layer.props as { data?: unknown }).data;
+    return Array.isArray(data) && data.length > 0;
+  });
 }
 
 interface SrcFeature {
@@ -1168,7 +1180,7 @@ function refresh(map: MapLibreMap): void {
   if (!sceneOn || !map.getStyle()) return;
   try {
     dropPixelStreets(map);
-    suppressStock(map, map.getZoom());
+    suppressStock(map, map.getZoom(), roadsOn && !roadRibbonsDrawn());
     if (buildingsOn && map.getZoom() >= MASS_MIN_ZOOM && !BUILDING_FACADE_TEXTURE) stockRoadNames(map, false);
     legibleRoadNames(map);
     const center = map.getCenter();
@@ -1232,7 +1244,7 @@ function hook(map: MapLibreMap): void {
     const hide = map.getZoom() >= STREET_MIN_ZOOM;
     if (hide === stockHidden) return;
     stockHidden = hide;
-    suppressStock(map, map.getZoom());
+    suppressStock(map, map.getZoom(), roadsOn && !roadRibbonsDrawn());
   });
   map.on('sourcedata', (event) => {
     if (!sceneOn) return;
@@ -1271,7 +1283,7 @@ export function syncCityScene(map: MapLibreMap, night = nightT, fromLighting = f
   hook(map);
   try {
     dropPixelStreets(map);
-    suppressStock(map, map.getZoom());
+    suppressStock(map, map.getZoom(), roadsOn && !roadRibbonsDrawn());
   } catch (err) {
     console.warn('[city] streets skipped', err);
   }
