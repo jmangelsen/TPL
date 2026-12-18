@@ -16,6 +16,7 @@
     "clash:check": "tsx scripts/clash-check.ts",
     "test:clash": "tsx --test src/lib/clash/detect.test.ts src/lib/clash/png.test.ts src/lib/clash/dem.test.ts src/lib/map/cameraLink.test.ts src/lib/map/cameraMotion.test.ts",
     "test:terrain": "tsx src/lib/terrain/analysis.test.ts && tsx src/lib/terrain/cityStyle.test.ts && tsx src/lib/terrain/groundStyle.test.ts",
+    "test:cesium": "tsx --test src/lib/cesium/cesium.test.ts",
     "test:rules": "node scripts/test-firestore-rules.mjs",
     "build:map-data": "tsx scripts/build-map-data.ts",
     "build:water-pollution": "tsx tools/water-pollution/build.ts"
@@ -35,6 +36,7 @@
     "@vitejs/plugin-react": "^5.0.4",
     "adm-zip": "^0.5.17",
     "autoprefixer": "^10.4.21",
+    "cesium": "^1.148.1",
     "cors": "^2.8.6",
     "csv-parse": "^6.2.1",
     "d3": "^7.9.0",
@@ -64,7 +66,8 @@
     "topojson-client": "^3.1.0",
     "tsx": "^4.21.0",
     "typescript": "~5.8.2",
-    "vite": "^6.2.0"
+    "vite": "^6.2.0",
+    "vite-plugin-cesium": "^1.2.23"
   },
   "devDependencies": {
     "@firebase/rules-unit-testing": "^5.0.2",

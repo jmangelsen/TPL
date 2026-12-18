@@ -1,11 +1,10 @@
-@import url('https://fonts.googleapis.com/css2?family=Oswald:wght@300;400;500;600&family=Inter:wght@300;400;500;600&family=Space+Grotesk:wght@400;500;600;700&family=Libre+Baskerville:italic@400&display=swap');
 @import "tailwindcss";
 
 @theme {
-  --font-sans: "Inter", ui-sans-serif, system-ui, sans-serif;
-  --font-display: "Space Grotesk", "Inter", sans-serif;
-  --font-serif: "Libre Baskerville", serif;
-  --font-condensed: "Oswald", sans-serif;
+  --font-sans: ui-sans-serif, system-ui, sans-serif;
+  --font-display: ui-sans-serif, system-ui, sans-serif;
+  --font-serif: ui-serif, Georgia, serif;
+  --font-condensed: ui-sans-serif, system-ui, sans-serif;
   
   --color-tpl-bg: #F5F5F0; /* Warm organic off-white from branding kit */
   --color-tpl-ink: #000000; /* Pure black for high contrast */
@@ -292,8 +291,6 @@
   animation: pulse 2s cubic-bezier(0.4, 0, 0.6, 1) infinite;
   transform-origin: center;
 }
-
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600&family=Space+Grotesk:wght@400;500;600;700&family=Libre+Baskerville:italic@400&display=swap');
 
 .tpl-filter-panel {
   position: absolute;

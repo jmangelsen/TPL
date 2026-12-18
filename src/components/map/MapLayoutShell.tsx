@@ -7,7 +7,7 @@
 import React from 'react';
 import { Seo } from '../Seo';
 import { LeftNavRail } from './LeftNavRail';
-import { InfrastructureMap } from './InfrastructureMap';
+import { CesiumMap } from './cesium/CesiumMap';
 import './tplChrome.css';
 
 export function MapLayoutShell({ children }: { children?: React.ReactNode }) {
@@ -16,7 +16,7 @@ export function MapLayoutShell({ children }: { children?: React.ReactNode }) {
       <Seo />
       <LeftNavRail />
       <div className="tpl-map-shell-canvas relative">
-        {children || <InfrastructureMap />}
+        {children || <CesiumMap />}
       </div>
     </div>
   );

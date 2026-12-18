@@ -1,0 +1,90 @@
+.tpl-cesium-root {
+  background: #010308;
+  color: #d5dde6;
+}
+.tpl-cesium-host,
+.tpl-cesium-root .cesium-viewer,
+.tpl-cesium-root .cesium-viewer-cesiumWidgetContainer,
+.tpl-cesium-root .cesium-widget,
+.tpl-cesium-root .cesium-widget canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.tpl-cesium-root .cesium-viewer-toolbar,
+.tpl-cesium-root .cesium-viewer-animationContainer,
+.tpl-cesium-root .cesium-viewer-timelineContainer {
+  display: none;
+}
+.tpl-cesium-root .cesium-widget-credits,
+.tpl-cesium-root .cesium-credit-logo,
+.tpl-cesium-root .cesium-credit-expand-link {
+  display: none !important;
+}
+.tpl-cesium-credit {
+  position: absolute;
+  left: 64px;
+  bottom: 8px;
+  z-index: 4;
+  max-width: min(52vw, 460px);
+  color: #8b97a3;
+  font: 10px/1.3 ui-sans-serif, system-ui, sans-serif;
+  pointer-events: none;
+}
+.tpl-cesium-tools {
+  position: absolute;
+  right: 16px;
+  bottom: 28px;
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.tpl-cesium-exag,
+.tpl-cesium-north {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: rgba(10, 14, 20, 0.82);
+  border: 1px solid rgba(213, 221, 230, 0.16);
+  color: #d5dde6;
+  font: 12px/1.2 sans-serif;
+}
+.tpl-cesium-exag input {
+  width: 108px;
+  accent-color: #ffae42;
+}
+.tpl-cesium-north {
+  cursor: pointer;
+}
+.tpl-cesium-error {
+  position: absolute;
+  left: 50%;
+  top: 42%;
+  transform: translate(-50%, -50%);
+  z-index: 8;
+  max-width: 360px;
+  padding: 16px 18px;
+  border-radius: 10px;
+  background: rgba(10, 14, 20, 0.92);
+  border: 1px solid rgba(213, 221, 230, 0.2);
+}
+@media (max-width: 767px) {
+  .tpl-cesium-tools {
+    left: 60px;
+    right: 8px;
+    bottom: 10px;
+  }
+  .tpl-cesium-exag input {
+    width: 84px;
+  }
+  .tpl-cesium-credit {
+    left: 60px;
+    bottom: 52px;
+    max-width: 46vw;
+    font-size: 9px;
+  }
+}

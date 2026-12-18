@@ -1,6 +1,13 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { dedupeLabels, PLACE_NOTE_HALO_PX, PLACE_NOTE_LIFT_M, PLACE_NOTE_MAX_WIDTH_EM, PLACE_NOTE_OFFSET, primaryName, selectPlaceLabels, showsPlanningTag } from './labels.ts';
+import { dedupeLabels, PLACE_NOTE_HALO_PX, PLACE_NOTE_LIFT_M, PLACE_NOTE_MAX_WIDTH_EM, PLACE_NOTE_OFFSET, primaryName, selectPlaceLabels, showsPlanningTag, streetLabelVisible, STREET_LABEL_RANGE_M } from './labels.ts';
+
+test('minor street names stop at 1800 m and place names do not', () => {
+  assert.equal(STREET_LABEL_RANGE_M, 1800);
+  assert.equal(streetLabelVisible(1799, 'road'), true);
+  assert.equal(streetLabelVisible(1801, 'road'), false);
+  assert.equal(streetLabelVisible(20000, 'place'), true);
+});
 
 test('a compound road name keeps the part before the semicolon', () => {
   assert.equal(primaryName('EAST COUNTY LINE ROAD;COUNTY ROAD 1'), 'EAST COUNTY LINE ROAD');

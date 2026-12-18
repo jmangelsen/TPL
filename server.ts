@@ -359,6 +359,9 @@ async function startServer() {
     // Serve static files with proper caching
     app.use(express.static(distPath, {
       setHeaders: (res, filePath) => {
+        if (filePath.endsWith('.wasm')) {
+          res.setHeader('Content-Type', 'application/wasm');
+        }
         if (filePath.endsWith('.html')) {
           // Never cache HTML files to ensure users always get the latest asset links
           res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');

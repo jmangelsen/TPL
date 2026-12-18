@@ -9,6 +9,17 @@ import { parseVoltageKv } from '../grid3d/voltage';
 export const PLANNING_NOTE = 'planning only, not for excavation';
 
 /**
+ * Minor street names. Past this distance an oblique view stacks them on the
+ * same pixels (Hygiene over N 75th). Place names are not limited by it.
+ */
+export const STREET_LABEL_RANGE_M = 1800;
+
+export function streetLabelVisible(distanceM: number, kind: string): boolean {
+  if (kind !== 'road') return true;
+  return Number.isFinite(distanceM) && distanceM >= 0 && distanceM <= STREET_LABEL_RANGE_M;
+}
+
+/**
  * Substation and plant notes sit off the conductor. The offset is ems below
  * the anchor, wide enough that "Meadow Substation" stays one line and the
  * glyphs clear the wire.
