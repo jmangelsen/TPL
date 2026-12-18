@@ -4,9 +4,8 @@ export const SLOPE_FACE_SOURCE = 'tpl-slope-face';
 export const SLOPE_FACE_LAYER = 'tpl-slope-face';
 
 /**
- * USGS 3DEP hillshade, tiled through this app. The Terrarium mesh at a city
- * zoom is too coarse to cut a Front Range face. This raster is the public
- * elevation derivative, darkened so it reads as night relief and not a plaster cast.
+ * USGS 3DEP rock faces, tiled through this app. Gentle ground is transparent.
+ * The layer sits under land cover so forest, wetland, and the night ground stay.
  */
 export function syncSlopeFace(map: Map): void {
   const origin = typeof location !== 'undefined' ? location.origin : '';
@@ -20,7 +19,11 @@ export function syncSlopeFace(map: Map): void {
       attribution: 'Slope faces: USGS 3DEP',
     });
   }
-  const before = map.getLayer('waterway') ? 'waterway' : map.getLayer('water') ? 'water' : undefined;
+  const before = map.getLayer('tpl-landcover')
+    ? 'tpl-landcover'
+    : map.getLayer('tpl-landuse')
+      ? 'tpl-landuse'
+      : map.getLayer('waterway') ? 'waterway' : map.getLayer('water') ? 'water' : undefined;
   if (!map.getLayer(SLOPE_FACE_LAYER)) {
     map.addLayer({
       id: SLOPE_FACE_LAYER,
@@ -29,11 +32,7 @@ export function syncSlopeFace(map: Map): void {
       minzoom: 9,
       layout: { visibility: 'visible' },
       paint: {
-        'raster-opacity': 0.86,
-        'raster-brightness-min': 0.02,
-        'raster-brightness-max': 0.62,
-        'raster-contrast': 0.45,
-        'raster-saturation': -1,
+        'raster-opacity': 0.9,
         'raster-fade-duration': 0,
       },
     }, before);

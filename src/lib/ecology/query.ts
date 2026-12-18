@@ -17,7 +17,7 @@ async function fetchOnce(kind: EcologyService, lng: number, lat: number): Promis
   const local = `/api/ecology?kind=${kind}&lng=${lng}&lat=${lat}`;
   // The proxy and the public service run together. A hung proxy must not
   // hold the card on Loading after the public service has already answered.
-  const init = () => ({ signal: AbortSignal.timeout(14000), priority: 'high' }) as RequestInit;
+  const init = () => ({ signal: AbortSignal.timeout(20000), priority: 'high' }) as RequestInit;
   const read = async (url: string): Promise<unknown> => {
     try {
       const res = await fetch(url, init());
@@ -27,22 +27,11 @@ async function fetchOnce(kind: EcologyService, lng: number, lat: number): Promis
       return null;
     }
   };
-  const hops = [read(local), read(publicEcologyUrl(kind, lng, lat))];
-  return await new Promise((resolve) => {
-    let open = hops.length;
-    let settled = false;
-    for (const hop of hops) {
-      void hop.then((value) => {
-        if (!settled && publishedHit(kind, value)) {
-          settled = true;
-          resolve(value);
-          return;
-        }
-        open -= 1;
-        if (!settled && open === 0) resolve(null);
-      });
-    }
-  });
+  const localHit = await read(local);
+  if (publishedHit(kind, localHit)) return localHit;
+  const publicHit = await read(publicEcologyUrl(kind, lng, lat));
+  if (publishedHit(kind, publicHit)) return publicHit;
+  return localHit ?? publicHit;
 }
 
 /** Phone and desktop share this fetch. A miss is retried before a field is called unpublished. */

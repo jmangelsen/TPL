@@ -15,6 +15,7 @@ import crypto from "crypto";
 import fs from "fs";
 import firebaseConfig from "./firebase-applet-config.json" with { type: "json" };
 import { mountLiveFeeds } from "./server/live/index.ts";
+import { decodeElevationTiff, encodeRgbaPng, rockFaceRgba } from "./src/lib/terrain/rockFace.ts";
 import { subscriberFields } from "./server/subscriberFields.ts";
 
 const __filename = fileURLToPath(import.meta.url);
@@ -224,9 +225,9 @@ export function createApiApp() {
       res.status(400).json({ error: "tile" });
       return;
     }
-    const file = path.join(reliefDir, `${z}-${x}-${y}-z3.png`);
+    const file = path.join(reliefDir, `${z}-${x}-${y}-rock1.png`);
     try {
-      if (fs.existsSync(file) && fs.statSync(file).size > 500) {
+      if (fs.existsSync(file) && fs.statSync(file).size > 80) {
         res.setHeader("Cache-Control", "public, max-age=86400");
         res.type("png").send(fs.readFileSync(file));
         return;
@@ -235,21 +236,24 @@ export function createApiApp() {
       const east = ((x + 1) / n) * 360 - 180;
       const north = (180 / Math.PI) * Math.atan(Math.sinh(Math.PI * (1 - (2 * y) / n)));
       const south = (180 / Math.PI) * Math.atan(Math.sinh(Math.PI * (1 - (2 * (y + 1)) / n)));
+      const pad = 8;
+      const spanX = (east - west) * (pad / 256);
+      const spanY = (north - south) * (pad / 256);
+      const size = 256 + pad * 2;
       const upstream = "https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer/exportImage"
-        + `?bbox=${west},${south},${east},${north}&bboxSR=4326&imageSR=4326&size=256,256&format=png`
-        + "&renderingRule=" + encodeURIComponent(JSON.stringify({
-          rasterFunction: "Hillshade",
-          rasterFunctionArguments: { Azimuth: 315, Altitude: 40, ZFactor: 3 },
-        }))
-        + "&f=image";
+        + `?bbox=${west - spanX},${south - spanY},${east + spanX},${north + spanY}&bboxSR=4326&imageSR=4326&size=${size},${size}&format=tiff&pixelType=F32&f=image`;
       let bytes: Buffer | null = null;
       for (let attempt = 0; attempt < 3 && !bytes; attempt++) {
         try {
           const response = await fetch(upstream, { signal: AbortSignal.timeout(20000) });
           const type = response.headers.get("content-type") || "";
-          if (!response.ok || !type.includes("image")) continue;
-          const next = Buffer.from(await response.arrayBuffer());
-          if (next.length >= 500) bytes = next;
+          if (!response.ok || !type.includes("tiff")) continue;
+          const tiff = Buffer.from(await response.arrayBuffer());
+          const grid = decodeElevationTiff(tiff);
+          const lat = (north + south) / 2;
+          const metersPerPx = ((east - west) * 111320 * Math.cos((lat * Math.PI) / 180)) / 256;
+          const rgba = rockFaceRgba(grid.values, grid.width, grid.height, pad, 256, metersPerPx);
+          bytes = encodeRgbaPng(256, 256, rgba);
         } catch (error) {
           if (attempt === 2) console.error("relief tile failed", error);
         }

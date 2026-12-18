@@ -276,7 +276,7 @@ export function seatGroundStack(map: MaplibreMap): void {
   }
   if (!anchor) return;
   // Hillshade is above the land color. Opaque landcover was burying the ridges.
-  const stack = [RANGE_PHOTO_LAYER, 'tpl-night-veil', LANDCOVER_ID, LANDUSE_ID, 'tpl-hillshade', 'tpl-nwi'];
+  const stack = [RANGE_PHOTO_LAYER, 'tpl-night-veil', 'tpl-slope-face', LANDCOVER_ID, LANDUSE_ID, 'tpl-hillshade', 'tpl-nwi'];
   for (const id of stack) {
     if (!map.getLayer(id) || id === anchor) continue;
     try { map.moveLayer(id, anchor); } catch { /* style settling */ }

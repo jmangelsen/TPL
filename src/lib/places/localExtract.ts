@@ -752,7 +752,7 @@ export function syncPlaceLayers(map: { getBounds: () => { getWest: () => number;
       const north = sub.geom.reduce((best, point) => (point[1] > best[1] ? point : best), sub.geom[0]);
       subLabels.push({
         lng: north[0],
-        lat: north[1] + 180 / 110540,
+        lat: north[1] + 280 / 110540,
         text: primaryName(sub.name) || 'Substation',
         kind: 'yard',
         sort: 3,
@@ -815,7 +815,7 @@ export function syncPlaceLayers(map: { getBounds: () => { getWest: () => number;
         widthMinPixels: 2.6,
         widthMaxPixels: 3.4,
         getPath: (row) => row.path,
-        getColor: () => [176, 182, 190, 230],
+        getColor: () => [118, 124, 132, 230],
         getWidth: 2.8,
       }),
       new PathLayer<SeatedPath>({
