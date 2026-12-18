@@ -50,11 +50,13 @@ import { subscribeCityRefresh } from './cityRefresh';
 import {
   ROAD_LIFT_M,
   bridgeDeck,
+  filletLine,
   overlapEnds,
   edgeSeats,
   coveredRoadRuns,
   maxGradeForClass,
   offsetProfile,
+  ribbonQuads,
   ROAD_SAMPLE_M,
   smoothRoadProfile,
   type EdgeSeat,
@@ -173,6 +175,8 @@ function rememberStock(map: MapLibreMap, id: string): void {
   }
 }
 
+let trailsLive = false;
+
 function suppressStock(map: MapLibreMap, zoom: number, hold = false): void {
   const streetIds = new Set([...STOCK_ROADS, ...stockStreetIds(map)]);
   const hideStreets = zoom >= STREET_MIN_ZOOM && !hold;
@@ -185,7 +189,7 @@ function suppressStock(map: MapLibreMap, zoom: number, hold = false): void {
   for (const id of STOCK_PATHS) {
     rememberStock(map, id);
     if (!map.getLayer(id)) continue;
-    try { map.setLayoutProperty(id, 'visibility', zoom >= SIDEWALK_MIN_ZOOM && !hold ? 'none' : stockVisibility.get(id) ?? 'visible'); }
+    try { map.setLayoutProperty(id, 'visibility', (trailsLive || zoom >= SIDEWALK_MIN_ZOOM) && !hold ? 'none' : stockVisibility.get(id) ?? 'visible'); }
     catch { /* layer gone */ }
   }
 }
@@ -259,6 +263,8 @@ interface RoadStroke {
   color: [number, number, number, number];
   casing: [number, number, number, number];
   floor: number;
+  quads: [number, number, number][][];
+  curb: [number, number, number][][];
 }
 
 /** Roads do not write depth, so lamp glow and the night drape paint over them. */
@@ -280,13 +286,15 @@ interface RoadGeometry {
   edges: RoadStroke[];
   fills: RoadStroke[];
   walks: RoadStroke[];
+  marks: RoadStroke[];
+  trails: RoadStroke[];
   corridors: TerrainCorridor[];
   seats: EdgeSeat[];
   missedDem: boolean;
 }
 
 function emptyRoads(): RoadGeometry {
-  return { edges: [], fills: [], walks: [], corridors: [], seats: [], missedDem: false };
+  return { edges: [], fills: [], walks: [], marks: [], trails: [], corridors: [], seats: [], missedDem: false };
 }
 
 function wantsSidewalk(cls: string): boolean {
@@ -297,6 +305,24 @@ function buildRoads(map: MapLibreMap, night: number, exaggeration: number, camLn
   const out = emptyRoads();
   const zoom = map.getZoom();
   const radius = roadRadius(zoom);
+  const bounds = map.getBounds();
+  const west = bounds.getWest();
+  const east = bounds.getEast();
+  const south = bounds.getSouth();
+  const north = bounds.getNorth();
+  const inView = (line: [number, number][]) => {
+    let minLng = Infinity;
+    let maxLng = -Infinity;
+    let minLat = Infinity;
+    let maxLat = -Infinity;
+    for (const [lng, lat] of line) {
+      minLng = Math.min(minLng, lng);
+      maxLng = Math.max(maxLng, lng);
+      minLat = Math.min(minLat, lat);
+      maxLat = Math.max(maxLat, lat);
+    }
+    return maxLng >= west && minLng <= east && maxLat >= south && minLat <= north;
+  };
   const ex = exaggeration > 0.05 ? exaggeration : 1;
   const sampleTrue = (lng: number, lat: number): number | null => {
     const drawn = sampleSeatingTerrain(map, lng, lat);
@@ -306,7 +332,7 @@ function buildRoads(map: MapLibreMap, night: number, exaggeration: number, camLn
   const casingColor = hexRgba(roadCasingColor(night));
   const walkColor = hexRgba(concreteColor(night));
   const seen = new Set<string>();
-  const ranked: { dist: number; cls: string; line: [number, number][]; bridge: boolean; ramp: boolean; lanes: number | null }[] = [];
+  const ranked: { dist: number; cls: string; line: [number, number][]; raw: [number, number][]; bridge: boolean; ramp: boolean; lanes: number | null; trail: boolean }[] = [];
   let attempted = 0;
   let missed = 0;
   for (const feature of query(map, 'transportation', ['match', ['get', 'class'], ROAD_CLASSES, true, false])) {
@@ -321,7 +347,8 @@ function buildRoads(map: MapLibreMap, night: number, exaggeration: number, camLn
         meters(camLng, camLat, line[0][0], line[0][1]),
         meters(camLng, camLat, end[0], end[1]),
       );
-      if (dist > radius) continue;
+      // In the view, not inside a circle around the camera. Far streets stay, dimmed.
+      if (!inView(line)) continue;
       const key = `${cls}:${line[0][0].toFixed(5)}:${line[0][1].toFixed(5)}:${end[0].toFixed(5)}:${end[1].toFixed(5)}:${line.length}`;
       if (seen.has(key)) continue;
       seen.add(key);
@@ -331,39 +358,74 @@ function buildRoads(map: MapLibreMap, night: number, exaggeration: number, camLn
       const rampTag = feature.properties?.ramp;
       const ramp = rampTag === 'yes' || rampTag === 1 || rampTag === true;
       const lanes = laneCount(feature.properties?.lanes);
-      ranked.push({ dist, cls, line, bridge, ramp, lanes });
+      ranked.push({ dist, cls, line: filletLine(line), raw: line, bridge, ramp, lanes, trail: false });
     }
   }
   ranked.sort((a, b) => a.dist - b.dist);
   const close = zoom >= 15.2;
-  const step = close ? 6 : ROAD_SAMPLE_M;
-  const cap = close ? 220 : 80;
-  const seatLine = (cls: string, line: [number, number][], bridge: boolean, width: number) => {
+  const seatLine = (cls: string, line: [number, number][], bridge: boolean, width: number, dist: number, trail: boolean, raw: [number, number][]) => {
     attempted += 1;
     const grade = maxGradeForClass(cls);
+    // Near streets get the finer sample. Farther streets in the same view stay
+    // on the previous step so this pass does not reseat the whole horizon.
+    const fine = close && dist <= radius;
+    // Polygon edges carry the close detail. A 3 m sample doubled the mesh and
+    // the view already seats every street in frame.
+    const step = fine ? 5 : close ? 8 : ROAD_SAMPLE_M;
+    const cap = fine ? 200 : close ? 160 : 80;
     const profile = smoothRoadProfile(overlapEnds(line), sampleTrue, grade, step, cap);
     const runs = profile ? [profile] : coveredRoadRuns(overlapEnds(line), sampleTrue, step, cap);
     if (!runs.length) {
       missed += 1;
       return;
     }
-    const fill = glowRgba(hexRgba(streetColor(cls, night)));
+    const base = trail ? (night >= 0.35 ? '#6a645c' : '#b7b1a8') : streetColor(cls, night);
+    const fill = glowRgba(hexRgba(base));
+    const fade = dist > radius ? Math.max(0.42, 1 - (dist - radius) / (radius * 1.6)) : 1;
+    fill[3] = Math.round(fill[3] * fade);
+    // Only the streets that were already flattening the mesh stay in the corridor set.
+    // Adding the neighborhood streets must not rebuild the terrain.
+    const flatten = !trail && dist <= radius;
+    // Corridor samples stay on the previous step and the unfilleted line, so the
+    // graded mesh is not rebuilt just because the drawn ribbon got finer.
+    let bed: ProfileSample[] | null = null;
+    if (flatten && !bridge) {
+      const oldStep = close ? 6 : ROAD_SAMPLE_M;
+      const oldCap = close ? 220 : 80;
+      bed = smoothRoadProfile(overlapEnds(raw), sampleTrue, grade, oldStep, oldCap);
+    }
     for (const run of runs) {
       const deck = bridge ? bridgeDeck(run) : run;
-      pushRoad(out, deck, width, cls, zoom, ex, casingColor, fill, walkColor, bridge);
+      pushRoad(out, deck, width, cls, zoom, ex, casingColor, fill, walkColor, bridge, trail, flatten, bed);
+      bed = null;
     }
   };
-  for (const item of ranked.slice(0, ROAD_CAP)) {
-    let width = ribbonWidthM(item.cls, zoom, ex, item.lanes);
+  for (const item of ranked) {
+    let width = item.trail ? 2.6 : ribbonWidthM(item.cls, zoom, ex, item.lanes);
     if (width == null) continue;
     if (item.ramp) width = Math.min(width, item.cls === 'motorway' || item.cls === 'trunk' ? 9 : 7.5);
-    seatLine(item.cls, item.line, item.bridge, width);
+    seatLine(item.cls, item.line, item.bridge, width, item.dist, item.trail, item.raw);
+  }
+  if (zoom >= 15) {
+    for (const feature of query(map, 'transportation', ['match', ['get', 'class'], ['path', 'footway', 'cycleway', 'pedestrian'], true, false])) {
+      const cls = String(feature.properties?.class ?? 'path');
+      for (const line of asLines(feature.geometry)) {
+        if (line.length < 2 || !inView(line)) continue;
+        const mid = line[Math.floor(line.length / 2)];
+        const dist = meters(camLng, camLat, mid[0], mid[1]);
+        const key = `trail:${line[0][0].toFixed(5)}:${line[0][1].toFixed(5)}:${line.length}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        const drawn = filletLine(line);
+        seatLine(cls, drawn, false, 3.2, dist, true, line);
+      }
+    }
   }
   if (out.fills.length < 8) {
     for (const extra of horizonRoadLines(map)) {
       const width = ribbonWidthM(extra.cls, zoom, ex);
       if (width == null) continue;
-      seatLine(extra.cls, extra.line, false, width);
+      seatLine(extra.cls, extra.line, false, width, 0, false, extra.line);
       if (out.fills.length >= ROAD_CAP) break;
     }
   }
@@ -387,11 +449,27 @@ function pushRoad(
   fillColor: [number, number, number, number],
   walkColor: [number, number, number, number],
   bridge = false,
+  trail = false,
+  flatten = true,
+  bedProfile: ProfileSample[] | null = null,
 ): void {
   const path = roadPath(profile, exaggeration);
   const half = width / 2;
-  out.fills.push({ path, width, color: fillColor, casing: _edgeColorHex, floor: roadFloorPx(cls) });
-  const sidewalk = zoom >= SIDEWALK_MIN_ZOOM && wantsSidewalk(cls);
+  const stroke: RoadStroke = {
+    path,
+    width,
+    color: fillColor,
+    casing: _edgeColorHex,
+    floor: roadFloorPx(cls),
+    quads: ribbonQuads(profile, half, exaggeration),
+    curb: ribbonQuads(profile, half + 0.7, exaggeration, ROAD_LIFT_M - 0.05),
+  };
+  if (trail) out.trails.push(stroke);
+  else out.fills.push(stroke);
+  if (!trail && zoom >= 15 && width >= 8) {
+    out.marks.push({ ...stroke, width: 0.42, color: [188, 192, 196, Math.round(fillColor[3] * 0.78)] });
+  }
+  const sidewalk = !trail && zoom >= SIDEWALK_MIN_ZOOM && wantsSidewalk(cls);
   if (sidewalk) {
     const shift = curbOffsetMeters(width);
     for (const side of [shift, -shift]) {
@@ -401,13 +479,16 @@ function pushRoad(
         color: walkColor,
         casing: walkColor,
         floor: 1.2,
+        quads: [],
+        curb: [],
       });
     }
   }
   const bed = half + (sidewalk ? SIDEWALK_WIDTH_M + 1 : 0);
-  if (!bridge) out.corridors.push({
-    id: `${cls}:${profile[0].lng.toFixed(5)}:${profile[0].lat.toFixed(5)}:${profile[profile.length - 1].lng.toFixed(5)}:${profile.length}`,
-    samples: profile.map((s) => ({ lng: s.lng, lat: s.lat, z: s.z })),
+  const corridor = bedProfile && bedProfile.length >= 2 ? bedProfile : null;
+  if (!bridge && flatten && corridor) out.corridors.push({
+    id: `${cls}:${corridor[0].lng.toFixed(5)}:${corridor[0].lat.toFixed(5)}:${corridor[corridor.length - 1].lng.toFixed(5)}:${corridor.length}`,
+    samples: corridor.map((s) => ({ lng: s.lng, lat: s.lat, z: s.z })),
     halfWidthM: bed,
   });
   out.seats.push(...edgeSeats(profile, half, exaggeration));
@@ -418,7 +499,7 @@ function floorMinPx(floor: number, zoom: number): { fill: number; casing: number
   return roadMinPixels(cls, zoom);
 }
 
-function roadLayers(roads: RoadGeometry, lat: number, night: number, zoom: number): PathLayer<RoadStroke>[] {
+function roadLayers(roads: RoadGeometry, lat: number, night: number, zoom: number): (PathLayer<RoadStroke> | PolygonLayer<{ polygon: [number, number, number][]; color: [number, number, number, number] }>)[] {
   const common = {
     widthUnits: 'meters' as const,
     widthScale: ribbonWidthScale(lat),
@@ -430,35 +511,73 @@ function roadLayers(roads: RoadGeometry, lat: number, night: number, zoom: numbe
     material: { unlit: true, ambient: 1, diffuse: 0, shininess: 1, specularColor: [0, 0, 0] } as const,
     updateTriggers: { getColor: `${night.toFixed(2)}:${zoom.toFixed(1)}` },
   };
-  const layers: PathLayer<RoadStroke>[] = [];
-  const byFloor = new Map<number, RoadStroke[]>();
-  for (const row of roads.fills) {
-    const bucket = byFloor.get(row.floor) ?? [];
-    bucket.push(row);
-    byFloor.set(row.floor, bucket);
-  }
-  const floors = [...byFloor.keys()].sort((a, b) => a - b);
-  for (const floor of floors) {
-    const data = byFloor.get(floor) ?? [];
-    const px = floorMinPx(floor, zoom);
+  const layers: (PathLayer<RoadStroke> | PolygonLayer<{ polygon: [number, number, number][]; color: [number, number, number, number] }>)[] = [];
+  const surfaces = [...roads.trails, ...roads.fills];
+  const curb = surfaces.flatMap((row) => row.curb.map((polygon) => ({ polygon, color: row.casing })));
+  const fill = surfaces.flatMap((row) => row.quads.map((polygon) => ({ polygon, color: row.color })));
+  if (roads.trails.length) {
+    // A 3 m trail is under a pixel at this zoom. The floor keeps the mapped
+    // path visible, and the casing gives it an edge. Roads paint after this.
     layers.push(new PathLayer<RoadStroke>({
       ...common,
-      id: `tpl-road-casing-${floor}`,
-      data,
-      widthMinPixels: px.casing,
+      id: 'tpl-road-trail-casing',
+      data: roads.trails,
+      widthMinPixels: 3.1,
       parameters: ROAD_PASS,
-      getPolygonOffset: () => [-1, -1],
       getPath: (row) => row.path,
       getColor: (row) => row.casing,
-      getWidth: (row) => row.width + 1.7,
+      getWidth: (row) => row.width + 1.1,
     }));
     layers.push(new PathLayer<RoadStroke>({
       ...common,
-      id: `tpl-road-fill-${floor}`,
-      data: data.map((row) => ({ ...row })),
-      widthMinPixels: px.fill,
+      id: 'tpl-road-trail-fill',
+      data: roads.trails,
+      widthMinPixels: 2.2,
       parameters: ROAD_PASS,
+      getPath: (row) => row.path,
+      getColor: (row) => row.color,
+      getWidth: (row) => row.width,
+    }));
+  }
+  if (curb.length) {
+    layers.push(new PolygonLayer<{ polygon: [number, number, number][]; color: [number, number, number, number] }>({
+      id: 'tpl-road-casing-surface',
+      data: curb,
+      pickable: false,
+      filled: true,
+      stroked: false,
+      extruded: false,
+      material: { unlit: true, ambient: 1, diffuse: 0, shininess: 1, specularColor: [0, 0, 0] } as never,
+      // Write depth so a creek drawn later cannot paint across the deck.
+      parameters: { depthCompare: 'less-equal', depthWriteEnabled: true },
       getPolygonOffset: () => [-1, -1],
+      getPolygon: (row) => row.polygon,
+      getFillColor: (row) => row.color,
+    }));
+  }
+  if (fill.length) {
+    layers.push(new PolygonLayer<{ polygon: [number, number, number][]; color: [number, number, number, number] }>({
+      id: 'tpl-road-fill-surface',
+      data: fill,
+      pickable: false,
+      filled: true,
+      stroked: false,
+      extruded: false,
+      material: { unlit: true, ambient: 1, diffuse: 0, shininess: 1, specularColor: [0, 0, 0] } as never,
+      parameters: { depthCompare: 'less-equal', depthWriteEnabled: true },
+      getPolygonOffset: () => [-2, -2],
+      getPolygon: (row) => row.polygon,
+      getFillColor: (row) => row.color,
+    }));
+  }
+  if (roads.marks.length) {
+    layers.push(new PathLayer<RoadStroke>({
+      ...common,
+      id: 'tpl-road-center',
+      data: roads.marks,
+      widthMinPixels: 1.15,
+      parameters: ROAD_PASS,
+      getPolygonOffset: () => [-3, -3],
       getPath: (row) => row.path,
       getColor: (row) => row.color,
       getWidth: (row) => row.width,
@@ -747,6 +866,7 @@ function publishMasses(map: MapLibreMap, night: number): void {
   if (roads.fills.length) heldRoads = { night: nightPaint, roads };
   else if (heldRoads && heldRoads.night === nightPaint && zoom >= STREET_MIN_ZOOM) roads = heldRoads.roads;
   const roadsDrawing = roads.fills.length > 0 && !roads.missedDem;
+  trailsLive = roads.trails.length > 0;
   if (surface?.pending || (zoom >= STREET_MIN_ZOOM && !roadsDrawing)) waitingForDem = true;
   else waitingForDem = false;
   // Hide the stock stroke only once a ribbon is actually on the mesh.

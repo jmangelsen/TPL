@@ -35,7 +35,7 @@ import { keepVisibleLabels, labelBox, setPlaceLabelBoxes } from '../map/labelCol
 import { PLACE_NOTE_HALO_PX, PLACE_NOTE_LIFT_M, PLACE_NOTE_MAX_WIDTH_EM, PLACE_NOTE_OFFSET, PLANNING_NOTE, placeNoteAnchor, primaryName, selectPlaceLabels, showsPlanningTag, UNMAPPED_MIN_ZOOM } from '../map/labels';
 import { cssLabelSize, projectLabel, type StreetView } from '../terrain/streetLabels';
 import { sampleSeatingTerrain } from '../terrain/drawnElevation';
-import { waterBodyColor, waterClock, waterwayWidthPx } from '../terrain/cityStyle';
+import { roadWidthMeters, waterBodyColor, waterClock, waterwayWidthPx } from '../terrain/cityStyle';
 import { cleanLineElevations, shorelineElevation, waterParts } from '../terrain/surfaceHeights';
 
 export type PlaceBBox = { id: string; west: number; south: number; east: number; north: number };
@@ -486,6 +486,112 @@ const WATER_LIFT_M = 0.35;
 const POLE_NATIVE_M = 12;
 const DISTRIBUTION_ARM_M = 1.8;
 
+type RoadBlock = { ax: number; ay: number; bx: number; by: number; half: number; lat: number };
+
+function roadBlocks(map: { getSource?: (id: string) => unknown; querySourceFeatures?: (source: string, options: { sourceLayer: string }) => { properties?: Record<string, unknown> | null; geometry?: { type?: string; coordinates?: unknown } }[] }): RoadBlock[] {
+  if (!map.getSource?.('openmaptiles') || !map.querySourceFeatures) return [];
+  const blocks: RoadBlock[] = [];
+  let features: { properties?: Record<string, unknown> | null; geometry?: { type?: string; coordinates?: unknown } }[] = [];
+  try {
+    features = map.querySourceFeatures('openmaptiles', { sourceLayer: 'transportation' });
+  } catch {
+    return [];
+  }
+  const pushLine = (line: [number, number][], half: number) => {
+    for (let i = 1; i < line.length; i++) {
+      const a = line[i - 1];
+      const b = line[i];
+      blocks.push({ ax: a[0], ay: a[1], bx: b[0], by: b[1], half, lat: (a[1] + b[1]) / 2 });
+    }
+  };
+  for (const feature of features) {
+    const cls = String(feature.properties?.class ?? '');
+    const street = roadWidthMeters(cls);
+    const half = street != null ? street / 2 + 0.8 : (cls === 'path' || cls === 'footway' || cls === 'cycleway' || cls === 'pedestrian' ? 2.2 : 0);
+    if (half <= 0) continue;
+    const geom = feature.geometry;
+    if (!geom) continue;
+    if (geom.type === 'LineString' && Array.isArray(geom.coordinates)) pushLine(geom.coordinates as [number, number][], half);
+    if (geom.type === 'MultiLineString' && Array.isArray(geom.coordinates)) {
+      for (const line of geom.coordinates as [number, number][][]) pushLine(line, half);
+    }
+  }
+  return blocks;
+}
+
+function blockIndex(blocks: RoadBlock[]): Map<string, RoadBlock[]> {
+  const index = new Map<string, RoadBlock[]>();
+  for (const block of blocks) {
+    const minLng = Math.min(block.ax, block.bx);
+    const maxLng = Math.max(block.ax, block.bx);
+    const minLat = Math.min(block.ay, block.by);
+    const maxLat = Math.max(block.ay, block.by);
+    const padLng = 0.0004;
+    const padLat = 0.0003;
+    const x0 = Math.floor((minLng - padLng) / 0.002);
+    const x1 = Math.floor((maxLng + padLng) / 0.002);
+    const y0 = Math.floor((minLat - padLat) / 0.002);
+    const y1 = Math.floor((maxLat + padLat) / 0.002);
+    for (let x = x0; x <= x1; x++) {
+      for (let y = y0; y <= y1; y++) {
+        const key = `${x}:${y}`;
+        const list = index.get(key);
+        if (list) list.push(block);
+        else index.set(key, [block]);
+      }
+    }
+  }
+  return index;
+}
+
+function hitsRoad(lng: number, lat: number, index: Map<string, RoadBlock[]>): boolean {
+  const list = index.get(`${Math.floor(lng / 0.002)}:${Math.floor(lat / 0.002)}`);
+  if (!list) return false;
+  for (const block of list) {
+    const mx = 111320 * Math.cos(block.lat * Math.PI / 180);
+    const my = 110540;
+    const px = (lng - block.ax) * mx;
+    const py = (lat - block.ay) * my;
+    const bx = (block.bx - block.ax) * mx;
+    const by = (block.by - block.ay) * my;
+    const len2 = bx * bx + by * by;
+    const t = len2 > 0 ? Math.max(0, Math.min(1, (px * bx + py * by) / len2)) : 0;
+    const dx = px - bx * t;
+    const dy = py - by * t;
+    if (dx * dx + dy * dy <= block.half * block.half) return true;
+  }
+  return false;
+}
+
+/** Drop the stretch of creek that lies on a road or bridge deck. */
+function clearRoadCrossings(path: [number, number, number][], blocks: RoadBlock[], index: Map<string, RoadBlock[]>): [number, number, number][][] {
+  if (!blocks.length || path.length < 2) return [path];
+  const dense: [number, number, number][] = [path[0]];
+  for (let i = 1; i < path.length; i++) {
+    const a = path[i - 1];
+    const b = path[i];
+    const mx = 111320 * Math.cos(((a[1] + b[1]) / 2) * Math.PI / 180);
+    const dist = Math.hypot((b[0] - a[0]) * mx, (b[1] - a[1]) * 110540);
+    const steps = Math.max(1, Math.ceil(dist / 3));
+    for (let s = 1; s <= steps; s++) {
+      const t = s / steps;
+      dense.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]);
+    }
+  }
+  const runs: [number, number, number][][] = [];
+  let run: [number, number, number][] = [];
+  for (const point of dense) {
+    if (hitsRoad(point[0], point[1], index)) {
+      if (run.length >= 2) runs.push(run);
+      run = [];
+      continue;
+    }
+    run.push(point);
+  }
+  if (run.length >= 2) runs.push(run);
+  return runs;
+}
+
 function seatPath(path: LngLat[], terrain: (lng: number, lat: number) => number | null, lift: number): [number, number, number][] | null {
   const cleaned = cleanLineElevations(
     path.map(([lng, lat]) => terrain(lng, lat)),
@@ -608,7 +714,7 @@ function syncMappedYards(map: YardMap, extract: PlaceExtract | null, night = 1):
 }
 
 /** Lamps, local water, substations, and lines that have no mapped structures. */
-export function syncPlaceLayers(map: { getBounds: () => { getWest: () => number; getSouth: () => number; getEast: () => number; getNorth: () => number }; getCenter: () => { lng: number; lat: number }; getZoom: () => number; getTerrain?: () => { exaggeration?: number } | null; queryTerrainElevation?: (lngLat: [number, number]) => number | null }, night: number | boolean = false): void {
+export function syncPlaceLayers(map: { getBounds: () => { getWest: () => number; getSouth: () => number; getEast: () => number; getNorth: () => number }; getCenter: () => { lng: number; lat: number }; getZoom: () => number; getTerrain?: () => { exaggeration?: number } | null; queryTerrainElevation?: (lngLat: [number, number]) => number | null; getSource?: (id: string) => unknown; querySourceFeatures?: (source: string, options: { sourceLayer: string }) => { properties?: Record<string, unknown> | null; geometry?: { type?: string; coordinates?: unknown } }[] }, night: number | boolean = false): void {
   const bounds = map.getBounds();
   const bbox: BBox = { west: bounds.getWest(), south: bounds.getSouth(), east: bounds.getEast(), north: bounds.getNorth() };
   const place = placeHits(bbox);
@@ -622,7 +728,9 @@ export function syncPlaceLayers(map: { getBounds: () => { getWest: () => number;
   const zoom = map.getZoom();
   const exaggeration = map.getTerrain?.()?.exaggeration ?? 1;
   const water = waterBodyColor(depth);
-  const key = `${place.id}|${waterClock(depth)}|${Math.round(zoom)}|${exaggeration.toFixed(2)}|${map.getCenter().lng.toFixed(2)}|${map.getCenter().lat.toFixed(2)}|read2`;
+  const blocks = roadBlocks(map);
+  const blockGrid = blockIndex(blocks);
+  const key = `${place.id}|${waterClock(depth)}|${Math.round(zoom)}|${exaggeration.toFixed(2)}|${map.getCenter().lng.toFixed(2)}|${map.getCenter().lat.toFixed(2)}|read2|${blocks.length}`;
   if (key === layerKey && layerCache.length) return;
   void loadPlace(place).then((extract) => {
     syncMappedYards(map as YardMap, extract, depth);
@@ -657,27 +765,30 @@ export function syncPlaceLayers(map: { getBounds: () => { getWest: () => number;
     const waterLines: SeatedPath[] = [];
     const riparian: SeatedPath[] = [];
     for (const way of extract.waterWays) {
-      const path = seatPath(way.geom, terrain, 0.6);
+      // Below the road lift, so the creek stays under the deck at a crossing.
+      const path = seatPath(way.geom, terrain, 0.12);
       if (!path) continue;
       const width = waterwayWidthPx(way.waterway, zoom);
-      waterLines.push({
-        path,
-        width,
-        color: water.way,
-        ecology: 'waterway',
-        name: way.name ?? null,
-        source: extract.source,
-        sourceDate: extract.date.slice(0, 10),
-      });
-      riparian.push({
-        path,
-        width: Math.max(width * 9, 14),
-        color: depth >= 0.5 ? [24, 72, 48, 150] : [32, 86, 56, 140],
-        ecology: 'waterway',
-        name: way.name ?? null,
-        source: extract.source,
-        sourceDate: extract.date.slice(0, 10),
-      });
+      for (const run of clearRoadCrossings(path, blocks, blockGrid)) {
+        waterLines.push({
+          path: run,
+          width,
+          color: water.way,
+          ecology: 'waterway',
+          name: way.name ?? null,
+          source: extract.source,
+          sourceDate: extract.date.slice(0, 10),
+        });
+        riparian.push({
+          path: run,
+          width: Math.max(width * 9, 14),
+          color: depth >= 0.5 ? [24, 72, 48, 150] : [32, 86, 56, 140],
+          ecology: 'waterway',
+          name: way.name ?? null,
+          source: extract.source,
+          sourceDate: extract.date.slice(0, 10),
+        });
+      }
     }
     const waterBodies: SeatedWater[] = [];
     for (const area of extract.waterAreas) {
@@ -810,6 +921,9 @@ export function syncPlaceLayers(map: { getBounds: () => { getWest: () => number;
         pickable: true,
         widthUnits: 'pixels',
         widthMinPixels: 3,
+        // The road surface is drawn after this band. Writing depth here would
+        // keep the creek on top of the crossing.
+        parameters: { depthCompare: 'less-equal', depthWriteEnabled: false },
         getPath: (row) => row.path,
         getColor: (row) => row.color,
         getWidth: (row) => row.width,
@@ -889,10 +1003,13 @@ export function syncPlaceLayers(map: { getBounds: () => { getWest: () => number;
       new PathLayer<SeatedPath>({
         id: 'tpl-place-waterway',
         data: waterLines,
-        billboard: true,
+        // A billboard stroke is composited after the road surface and paints
+        // across the crossing. The creek stays a ground line under the deck.
+        billboard: false,
         pickable: true,
         widthUnits: 'pixels',
         widthMinPixels: 2,
+        parameters: { depthCompare: 'less-equal', depthWriteEnabled: false },
         getPath: (row) => row.path,
         getColor: (row) => row.color,
         getWidth: (row) => row.width,
