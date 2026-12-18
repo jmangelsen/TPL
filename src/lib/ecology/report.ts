@@ -66,7 +66,10 @@ export function nhdTypeName(code: number | null | undefined): string | null {
 export function cowardinClass(code: string | null | undefined): string | null {
   if (!code || code.length < 3) return null;
   const system = COWARDIN_SYSTEM[code[0].toUpperCase()];
-  const klass = COWARDIN_CLASS[code.slice(1, 3).toUpperCase()];
+  // PEM1A is system + class. R2UBG is system + subsystem digit + class.
+  const body = code.slice(1);
+  const letters = (/^\d/.test(body) ? body.slice(1, 3) : body.slice(0, 2)).toUpperCase();
+  const klass = COWARDIN_CLASS[letters];
   if (!system || !klass) return null;
   return `${system} ${klass}`;
 }
@@ -221,6 +224,9 @@ export function ecologyCard(input: {
       { label: 'Mapped class', value: published(input.mappedClass) },
       { label: 'Source', value: input.nhd?.name || input.nhd?.ftype != null ? 'USGS National Hydrography Dataset' : published(input.mappedSource) },
       { label: 'Source date', value: 'unavailable' },
+      { label: 'NLCD class', value: untilFetched(input.nlcd?.code != null, published(input.nlcd?.label)) },
+      { label: 'NLCD source', value: untilFetched(input.nlcd?.code != null, 'USGS NLCD 2021 Land Cover') },
+      { label: 'NLCD date', value: untilFetched(input.nlcd?.code != null, '2021') },
       { label: 'Wetland type', value: published(input.nwi?.type) },
       { label: 'Wetland area', value: formatAcres(input.nwi?.acres) },
       { label: 'Wetland source', value: input.nwi?.type ? 'USFWS National Wetlands Inventory' : 'unavailable' },

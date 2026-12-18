@@ -65,17 +65,17 @@ export const GROUND_PAINT: Record<GroundClock, GroundPaint> = {
     road: '#c4b4a4',
   },
   night: {
-    background: '#07090c',
-    water: '#0c2230',
-    waterway: '#244858',
-    wood: '#1a3324',
-    grass: '#18241a',
-    wetland: '#163832',
-    farm: '#1e2a1c',
-    park: '#1a3224',
-    residential: '#182028',
-    industrial: '#141c24',
-    road: '#7a6e62',
+    background: '#101820',
+    water: '#143044',
+    waterway: '#3d7a90',
+    wood: '#345844',
+    grass: '#2c4034',
+    wetland: '#1f5856',
+    farm: '#303c2c',
+    park: '#2a4638',
+    residential: '#3a4c60',
+    industrial: '#314252',
+    road: '#c4b49c',
   },
 };
 
@@ -100,13 +100,13 @@ function landcoverOpacity(night: number): unknown[] {
   const nightish = night >= 0.55;
   return [
     'match', ['get', 'class'],
-    'wood', nightish ? 0.78 : 0.34,
-    'grass', nightish ? 0.62 : 0.3,
-    'farmland', nightish ? 0.48 : 0.42,
-    'wetland', nightish ? 0.84 : 0.62,
-    'sand', nightish ? 0.4 : 0.16,
-    'rock', nightish ? 0.7 : 0.12,
-    nightish ? 0.55 : 0.36,
+    'wood', nightish ? 0.94 : 0.34,
+    'grass', nightish ? 0.9 : 0.3,
+    'farmland', nightish ? 0.86 : 0.42,
+    'wetland', nightish ? 0.94 : 0.62,
+    'sand', nightish ? 0.8 : 0.16,
+    'rock', nightish ? 0.94 : 0.12,
+    nightish ? 0.9 : 0.36,
   ];
 }
 
@@ -141,8 +141,8 @@ function landcoverColor(paint: GroundPaint): unknown[] {
     'grass', paint.grass,
     'farmland', paint.farm,
     'wetland', paint.wetland,
-    'sand', '#2a2824',
-    'rock', '#3a4048',
+    'sand', '#3a3832',
+    'rock', '#6e7884',
     paint.grass,
   ];
 }
@@ -240,7 +240,12 @@ export function ensureVectorGround(map: MaplibreMap, night = 0): void {
     if (layer.type !== 'line' || !layer.id.startsWith('highway_')) continue;
     if (layer.id.includes('name')) continue;
     const casing = layer.id.includes('casing') || layer.id.includes('subtle');
-    try { map.setPaintProperty(layer.id, 'line-color', casing ? '#3e3a36' : paint.road); } catch { /* optional */ }
+    try {
+      map.setPaintProperty(layer.id, 'line-color', casing ? '#4a433c' : paint.road);
+      if (!casing) {
+        map.setPaintProperty(layer.id, 'line-width', ['interpolate', ['linear'], ['zoom'], 12, 1.8, 15, 2.8, 17, 3.6]);
+      }
+    } catch { /* optional */ }
   }
   if (map.getLayer(HYPSO_LAYER_ID) && !xrayOn()) {
     // The ramp is clear. Opacity stays 0 so a failed color stop cannot paint a white ridge.
@@ -265,7 +270,8 @@ export function seatGroundStack(map: MaplibreMap): void {
     }
   }
   if (!anchor) return;
-  const stack = [RANGE_PHOTO_LAYER, 'tpl-night-veil', LANDCOVER_ID, LANDUSE_ID, 'tpl-hillshade', 'tpl-nwi'];
+  // Hillshade shades landcover (ridges, forest, rock). Opaque landuse stays above it so the city is not crushed black.
+  const stack = [RANGE_PHOTO_LAYER, 'tpl-night-veil', LANDCOVER_ID, 'tpl-hillshade', LANDUSE_ID, 'tpl-nwi'];
   for (const id of stack) {
     if (!map.getLayer(id) || id === anchor) continue;
     try { map.moveLayer(id, anchor); } catch { /* style settling */ }

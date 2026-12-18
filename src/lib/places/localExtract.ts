@@ -516,9 +516,28 @@ export function subscribePlaceDeckLayers(listener: () => void): () => void {
   return () => listeners.delete(listener);
 }
 
+let transmissionLines = false;
+const lineListeners = new Set<() => void>();
+
+/** True while mapped Longmont catenary is in the deck, so the flat voltage stroke can step aside. */
+export function placeLinesLive(): boolean {
+  return transmissionLines;
+}
+
+export function subscribePlaceLines(listener: () => void): () => void {
+  lineListeners.add(listener);
+  return () => lineListeners.delete(listener);
+}
+
 function publish(next: Layer[]): void {
   layerCache = next;
+  const conductors = next.find((layer) => layer.id === 'tpl-place-conductors');
+  const data = (conductors?.props as { data?: unknown[] } | undefined)?.data;
+  const live = Array.isArray(data) && data.length > 0;
+  const changed = live !== transmissionLines;
+  transmissionLines = live;
   for (const listener of listeners) listener();
+  if (changed) for (const listener of lineListeners) listener();
 }
 
 /** Lamps, local water, substations, and lines that have no mapped structures. */
@@ -535,7 +554,7 @@ export function syncPlaceLayers(map: { getBounds: () => { getWest: () => number;
   const exaggeration = map.getTerrain?.()?.exaggeration ?? 1;
   const depth = typeof night === 'boolean' ? (night ? 1 : 0) : night;
   const water = waterBodyColor(depth);
-  const key = `${place.id}|${waterClock(depth)}|${Math.round(zoom)}|${exaggeration.toFixed(2)}|${map.getCenter().lng.toFixed(2)}|${map.getCenter().lat.toFixed(2)}`;
+  const key = `${place.id}|${waterClock(depth)}|${Math.round(zoom)}|${exaggeration.toFixed(2)}|${map.getCenter().lng.toFixed(2)}|${map.getCenter().lat.toFixed(2)}|read2`;
   if (key === layerKey && layerCache.length) return;
   void loadPlace(place).then((extract) => {
     const terrain = (lng: number, lat: number) => sampleSeatingTerrain(map as never, lng, lat);
@@ -584,7 +603,7 @@ export function syncPlaceLayers(map: { getBounds: () => { getWest: () => number;
       riparian.push({
         path,
         width: Math.max(width * 9, 14),
-        color: depth >= 0.5 ? [28, 78, 50, 220] : [32, 78, 52, 160],
+        color: depth >= 0.5 ? [36, 118, 68, 220] : [42, 124, 74, 180],
         ecology: 'waterway',
         name: way.name ?? null,
         source: extract.source,
@@ -710,19 +729,13 @@ export function syncPlaceLayers(map: { getBounds: () => { getWest: () => number;
       data: seatedStructures.structures.filter((row) => row.model === kind),
       scenegraph: modelAsset(kind),
       pickable: false,
-      _lighting: 'pbr',
+      _lighting: 'flat',
       sizeScale: 1,
       onError: (error: Error) => {
         console.warn(`[place] model ${kind}`, error);
       },
       getPosition: (row) => row.position,
-      getScale: (row) => {
-        const mpp = (156543.03392 * Math.cos((row.position[1] * Math.PI) / 180)) / 2 ** zoom;
-        const px = mpp > 0 ? row.heightM / mpp : 20;
-        const boost = px < 14 ? Math.min(2.2, 14 / Math.max(px, 3)) : 1;
-        const scale = row.scale * boost;
-        return [scale, scale, scale] as [number, number, number];
-      },
+      getScale: (row) => [row.scale, row.scale, row.scale] as [number, number, number],
       getColor: (row) => row.color,
       getOrientation: (row) => [0, row.heading, 0],
     }));
@@ -742,10 +755,11 @@ export function syncPlaceLayers(map: { getBounds: () => { getWest: () => number;
       new PathLayer<SeatedPath>({
         id: 'tpl-place-conductors',
         data: seatedStructures.wires,
-        billboard: false,
+        billboard: true,
         pickable: false,
         widthUnits: 'meters',
-        widthMinPixels: 1.4,
+        widthMinPixels: 2.4,
+        widthMaxPixels: 4,
         getPath: (row) => row.path,
         getColor: (row) => row.color,
         getWidth: (row) => row.width,
@@ -759,7 +773,7 @@ export function syncPlaceLayers(map: { getBounds: () => { getWest: () => number;
         pickable: true,
         getPolygonOffset: () => [-3, -3],
         getPolygon: (row) => row.polygon,
-        getFillColor: (row) => (row.ecology === 'wetland' ? (depth >= 0.5 ? [20, 78, 62, 225] : [28, 92, 86, 200]) : water.fill),
+        getFillColor: (row) => (row.ecology === 'wetland' ? (depth >= 0.5 ? [28, 108, 92, 230] : [36, 120, 104, 210]) : water.fill),
         getLineColor: water.edge,
         getLineWidth: 2.6,
         lineWidthUnits: 'pixels',
@@ -803,7 +817,7 @@ export function syncPlaceLayers(map: { getBounds: () => { getWest: () => number;
         billboard: true,
         pickable: true,
         widthUnits: 'pixels',
-        widthMinPixels: 0.45,
+        widthMinPixels: 2,
         getPath: (row) => row.path,
         getColor: (row) => row.color,
         getWidth: (row) => row.width,

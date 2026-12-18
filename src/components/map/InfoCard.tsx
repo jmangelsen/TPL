@@ -134,13 +134,20 @@ export function InfoCard({ inspected, mapWidth, mapHeight, onClose, children }: 
   }, [mapWidth, mapHeight, inspected.id, inspected.kind]);
 
   let pos: Rect = { left, top, width: CARD_W, height: cardH };
+  const margin = 12;
+  const cardWidth = phone && pinned ? Math.min(CARD_W, Math.max(220, box.right - box.left - margin * 2)) : CARD_W;
+  if (pos.left + cardWidth > box.right - margin) pos.left = Math.max(box.left + margin, box.right - margin - cardWidth);
+  if (pos.left < box.left + margin) pos.left = box.left + margin;
+  const knownH = size.h > 80 ? size.h : cardH;
+  if (pos.top + knownH > box.bottom - margin) pos.top = Math.max(margin, box.bottom - margin - Math.min(knownH, box.bottom - margin * 2));
+  if (pos.top < margin) pos.top = margin;
   let sheetStyle: React.CSSProperties = {};
   if (pinned && dock === 'sheet') {
-    if (drag) { const H = box.bottom; sheetStyle = { left: box.left, right: 0, bottom: 0, top: 'auto', width: 'auto', height: drag.height, maxHeight: drag.height }; void H; }
+    if (drag) { const H = box.bottom; sheetStyle = { left: box.left, right: 0, bottom: 0, top: 'auto', width: 'auto', height: drag.height, maxHeight: drag.height, overflow: 'hidden', display: 'flex', flexDirection: 'column' }; void H; }
     else {
     const H = box.bottom;
-    const h = Math.min(Math.max(placement.sheetH ?? Math.round(H * 0.45), 140), Math.round(H * 0.88));
-    sheetStyle = { left: box.left, right: 0, bottom: 0, top: 'auto', width: 'auto', height: h, maxHeight: h };
+    const h = Math.min(Math.max(placement.sheetH ?? Math.round(H * 0.62), 140), Math.round(H * 0.88));
+    sheetStyle = { left: box.left, right: 0, bottom: 0, top: 'auto', width: 'auto', height: h, maxHeight: h, overflow: 'hidden', display: 'flex', flexDirection: 'column' };
     }
   } else if (pinned && dock === 'free' && placement.x != null && placement.y != null) {
     pos = clampRect({ left: placement.x, top: placement.y, width: size.w, height: size.h }, box);
@@ -148,10 +155,11 @@ export function InfoCard({ inspected, mapWidth, mapHeight, onClose, children }: 
     pos = dockRect(dock, box, size.w, size.h);
   }
   if (drag) pos = drag;
+  const fittedMax = Math.max(168, Math.min(MAX_H, box.bottom - pos.top - margin));
 
   const style: React.CSSProperties = (pinned && dock === 'sheet')
     ? sheetStyle
-    : { left: pos.left, top: pos.top, width: phone && pinned ? Math.min(CARD_W, box.right - box.left - 20) : CARD_W, maxHeight: MAX_H };
+    : { left: pos.left, top: pos.top, width: cardWidth, maxHeight: fittedMax, overflow: 'hidden', display: 'flex', flexDirection: 'column' };
 
   // ---- drag by header (mouse + touch via pointer events) ----
   const onHeaderPointerDown = (e: React.PointerEvent) => {
@@ -221,8 +229,9 @@ export function InfoCard({ inspected, mapWidth, mapHeight, onClose, children }: 
          onMouseDown={e => e.stopPropagation()} onWheel={e => e.stopPropagation()} onDoubleClick={e => e.stopPropagation()}>
       {pinned && (
         <div className={'tpl-card-handle' + (dock === 'sheet' ? ' is-sheet' : '')}
+             title={dock === 'sheet' ? undefined : 'Drag to move. Drop near an edge to snap.'}
              onPointerDown={onHeaderPointerDown}>
-          {dock === 'sheet' ? <span className="tpl-sheet-grip" /> : <><GripVertical size={12} /><span>Drag to move · drop near an edge to snap</span></>}
+          {dock === 'sheet' ? <span className="tpl-sheet-grip" /> : <GripVertical size={12} />}
           <div className="tpl-dock-ctl">
             <button type="button" className="tpl-dock-btn" aria-label="Pin position" title="Pin position" onClick={() => setMenuOpen(o => !o)}><LayoutGrid size={12} /></button>
             {menuOpen && (

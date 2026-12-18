@@ -99,9 +99,9 @@ function shadePaint(): {
   return {
     direction: ((sunDirection % 360) + 360) % 360,
     altitude: moon ? Math.max(28, Math.min(40, sunAltitude)) : Math.max(32, Math.min(48, sunAltitude)),
-    shadow: moon ? 'rgba(4, 8, 16, 0.62)' : RIDGE_SHADOW,
-    highlight: moon ? 'rgba(150, 164, 180, 0.05)' : RIDGE_HIGHLIGHT,
-    accent: moon ? 'rgba(22, 30, 42, 0.28)' : RIDGE_ACCENT,
+    shadow: moon ? 'rgba(8, 14, 24, 0.32)' : RIDGE_SHADOW,
+    highlight: moon ? 'rgba(196, 208, 222, 0.28)' : RIDGE_HIGHLIGHT,
+    accent: moon ? 'rgba(70, 86, 108, 0.24)' : RIDGE_ACCENT,
     exaggeration: clampHillshadeExaggeration(base * getVisualFilters().terrainShade),
   };
 }

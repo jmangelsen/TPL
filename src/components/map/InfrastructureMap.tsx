@@ -44,6 +44,7 @@ import { scheduleWetlandOverlay } from '../../lib/ecology/overlay';
 import { bindCameraUrl, launchView } from '../../lib/map/cameraLink';
 import { isCameraMoving, subscribeCameraMotion } from '../../lib/map/cameraMotion';
 import { flatLineStrength, flatLinesHidden } from '../../lib/grid3d/lod';
+import { placeLinesLive, subscribePlaceLines } from '../../lib/places/localExtract';
 
 const TerrainStudio = React.lazy(() => import('./terrain/TerrainStudio'));
 import { DockSkeleton, MapShortcuts } from './terrain/shortcuts';
@@ -99,6 +100,7 @@ export const InfrastructureMap = () => {
     lon: -98.5795, lat: 39.8283, zoom: 4, pitch: 0, bearing: 0,
   }));
   const [mode3d, setMode3d] = useState(launch.pitched);
+  const [placeLines, setPlaceLines] = useState(false);
   const [analysisColumns, setAnalysisColumns] = useState(false);
   const mode3dRef = useRef(launch.pitched);
   mode3dRef.current = mode3d;
@@ -423,9 +425,30 @@ const txColorExpr = (): ExpressionSpecification => [
           dcReq.current++;
           setSelection(null);
           setInspected(ecology);
-          void enrichEcology(ecology).then((next) => {
+          const heldPitch = map.getPitch();
+          const heldBearing = map.getBearing();
+          if (heldPitch > 1) {
+            const restore = () => {
+              if (map.getPitch() > 1) return;
+              try {
+                map.setMaxPitch(VIEW3D_MAX_PITCH);
+                map.jumpTo({ pitch: heldPitch, bearing: heldBearing });
+              } catch { /* map already removed */ }
+            };
+            const timer = window.setInterval(restore, 160);
+            window.setTimeout(() => window.clearInterval(timer), 1400);
+          }
+          const applyEnrich = (next: InspectedFeature) => {
             if (token !== waterReq.current) return;
-            setInspected((prev) => prev && prev.id === ecology.id ? { ...next, screenPoint: prev.screenPoint, pinned: true } : prev);
+            setInspected((prev) => prev && prev.id === ecology.id
+              ? { ...next, id: prev.id, screenPoint: prev.screenPoint, pinned: true }
+              : prev);
+          };
+          void enrichEcology(ecology).then(applyEnrich).catch(() => {
+            applyEnrich({
+              ...ecology,
+              rows: (ecology.rows ?? []).map((row) => row.value === 'Loading' ? { ...row, value: 'unavailable' } : row),
+            });
           });
           return;
         }
@@ -509,8 +532,11 @@ const txColorExpr = (): ExpressionSpecification => [
 
     // 2. Transmission Visibility & Filtering
     const txLayers = TX_BAND_DEFS.flatMap(b => [`tx-${b.id}`, `tx-glow-${b.id}`]);
-    const ribbonsOff = flatLinesHidden(mode3d, grid3d.linesLive, cameraMoving, viewZoom);
-    const flatStrength = flatLineStrength(mode3d, grid3d.linesLive, cameraMoving, viewZoom);
+    const linesLive = grid3d.linesLive || placeLines;
+    // Once the catenary is drawing, the flat voltage stroke stays hidden. A stuck
+    // "moving" flag was leaving the yellow line under the wires.
+    const ribbonsOff = flatLinesHidden(mode3d, linesLive, false, viewZoom);
+    const flatStrength = flatLineStrength(mode3d, linesLive, false, viewZoom);
 
     txLayers.forEach(id => {
       if (map.getLayer(id)) {
@@ -554,7 +580,7 @@ const txColorExpr = (): ExpressionSpecification => [
     });
     if (map.getTerrain()) syncDrapedSheets(map, true);
 
-  }, [plantsVisible, transmissionVisible, techVisibility, txBands, dcsVisible, substationsVisible, waterVisible, mapLoaded, mapData, layersAdded, mode3d, gridView, grid3d.detail, grid3d.linesLive, analysisColumns, cameraMoving, viewZoom]);
+  }, [plantsVisible, transmissionVisible, techVisibility, txBands, dcsVisible, substationsVisible, waterVisible, mapLoaded, mapData, layersAdded, mode3d, gridView, grid3d.detail, grid3d.linesLive, placeLines, analysisColumns, cameraMoving, viewZoom]);
 
   useEffect(() => {
     const map = mapRef.current;
@@ -1276,6 +1302,7 @@ const txColorExpr = (): ExpressionSpecification => [
     };
   }, [inspected]);
 
+  useEffect(() => subscribePlaceLines(() => setPlaceLines(placeLinesLive())), []);
   useTerrainCamera(mapRef, mapLoaded, mode3d);
   useEffect(() => {
     const map = mapRef.current;

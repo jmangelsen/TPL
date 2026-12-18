@@ -11,6 +11,7 @@ test('unpublished ecology values stay unavailable', () => {
   assert.equal(nlcdLabel(71), 'Grassland/Herbaceous');
   assert.equal(nlcdLabel(99), null);
   assert.equal(cowardinClass('PEM1A'), 'Palustrine emergent');
+  assert.equal(cowardinClass('R2UBG'), 'Riverine unconsolidated bottom');
   assert.equal(cowardinClass('ZZ9'), null);
 });
 

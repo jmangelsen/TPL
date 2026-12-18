@@ -131,7 +131,7 @@
   display: flex; flex-direction: column;
 }
 .tpl-ic-content-scroll {
-  overflow-y: auto; overflow-x: hidden; flex: 1; margin-top: 4px;
+  overflow-y: auto; overflow-x: hidden; flex: 1 1 auto; min-height: 0; margin-top: 4px;
 }
 .tpl-ic-content-scroll::-webkit-scrollbar { width: 4px; }
 .tpl-ic-content-scroll::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.1); border-radius: 2px; }

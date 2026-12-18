@@ -288,7 +288,7 @@ function lattice(mesh: Mesh): void {
     [[4.2, 4.2, 0], [1.2, 1.2, h]],
     [[-4.2, 4.2, 0], [-1.2, 1.2, h]],
   ];
-  for (const [a, b] of legs) mesh.addBeam(a, b, 0.42);
+  for (const [a, b] of legs) mesh.addBeam(a, b, 0.72);
   const levels = [0, 8, 16, 24, 32];
   const rings: Vec3[][] = [];
   for (const z of levels) {
@@ -296,12 +296,12 @@ function lattice(mesh: Mesh): void {
     const w = 4.2 + (1.2 - 4.2) * t;
     const ring: Vec3[] = [[-w, -w, z], [w, -w, z], [w, w, z], [-w, w, z]];
     rings.push(ring);
-    for (let i = 0; i < 4; i++) mesh.addBeam(ring[i], ring[(i + 1) % 4], 0.22);
+    for (let i = 0; i < 4; i++) mesh.addBeam(ring[i], ring[(i + 1) % 4], 0.38);
   }
   for (let level = 0; level < rings.length - 1; level++) {
     const lower = rings[level];
     const upper = rings[level + 1];
-    for (let i = 0; i < 4; i++) mesh.addBeam(lower[i], upper[(i + 1) % 4], 0.16);
+    for (let i = 0; i < 4; i++) mesh.addBeam(lower[i], upper[(i + 1) % 4], 0.32);
   }
   // Crossarm stays at the attachment fraction so the conductor meets the insulators.
   const armZ = h * 0.84;
@@ -317,13 +317,13 @@ function monopole(mesh: Mesh): void {
 
 function hframe(mesh: Mesh): void {
   const h = MODEL_NATIVE_HEIGHT['h-frame'];
-  mesh.addFrustum(-5.4, 0, 0, h, 0.62, 0.3, 6);
-  mesh.addFrustum(5.4, 0, 0, h, 0.62, 0.3, 6);
+  mesh.addFrustum(-5.4, 0, 0, h, 0.85, 0.42, 6);
+  mesh.addFrustum(5.4, 0, 0, h, 0.85, 0.42, 6);
   const armZ = h * 0.93;
   mesh.addBox(0, 0, armZ, 18, 0.85, 1.05);
   for (const x of [-7.2, 0, 7.2]) mesh.addBox(x, 0, armZ - 1.2, 0.24, 0.24, 1.7);
-  mesh.addBeam([-5.4, 0, h * 0.42], [5.4, 0, h * 0.62], 0.14);
-  mesh.addBeam([5.4, 0, h * 0.42], [-5.4, 0, h * 0.62], 0.14);
+  mesh.addBeam([-5.4, 0, h * 0.42], [5.4, 0, h * 0.62], 0.28);
+  mesh.addBeam([5.4, 0, h * 0.42], [-5.4, 0, h * 0.62], 0.28);
 }
 
 function turbineTower(mesh: Mesh): void {

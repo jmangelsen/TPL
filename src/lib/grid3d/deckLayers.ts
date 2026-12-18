@@ -2,7 +2,7 @@ import type { Layer } from '@deck.gl/core';
 import { PathLayer, PolygonLayer, ScatterplotLayer } from '@deck.gl/layers';
 import { ScenegraphLayer, SimpleMeshLayer } from '@deck.gl/mesh-layers';
 import { GRID3D_LAYER_IDS } from './ids';
-import { buildModelMesh, MODEL_NATIVE_HEIGHT, modelAsset, type ModelKind } from './gltf';
+import { buildModelMesh, modelAsset, type ModelKind } from './gltf';
 import { detailFade } from './lod';
 import { plantRgba, plantShadeRgba } from './styleAdapter';
 import { STANDARD_MATERIAL } from '../seating';
@@ -126,27 +126,18 @@ const PANEL_MESH = (() => {
   };
 })();
 
-/** Screen pixels for a conductor whose width is given in meters. Clamped so a close view stays about 1–5 px. */
+/** Screen pixels for a conductor whose width is given in meters. Clamped so a close view stays a line, not a band. */
 export function conductorPixels(widthM: number, lat: number, zoom: number): number {
   const mpp = (156543.03392 * Math.cos((lat * Math.PI) / 180)) / 2 ** zoom;
-  if (!Number.isFinite(mpp) || mpp <= 0) return 1.5;
-  return Math.min(5, Math.max(1.15, widthM / mpp));
+  if (!Number.isFinite(mpp) || mpp <= 0) return 2;
+  return Math.min(5, Math.max(1.8, widthM / mpp));
 }
 
 const towerPosition = (row: SeatedTower) => row.position;
 
-/**
- * A true-height lattice is only a few pixels at the city camera. Lift it just
- * enough to read, and leave a close view at the mapped height.
- */
-export function towerScreenScale(row: SeatedTower, zoom: number): [number, number, number] {
-  const lat = row.position[1] ?? 40;
-  const mpp = (156543.03392 * Math.cos((lat * Math.PI) / 180)) / 2 ** zoom;
-  const native = MODEL_NATIVE_HEIGHT[row.model] || 40;
-  const px = mpp > 0 ? (row.scale * native) / mpp : 20;
-  const boost = px < 14 ? Math.min(2.2, 14 / Math.max(px, 3)) : 1;
-  const scale = row.scale * boost;
-  return [scale, scale, scale];
+/** Mapped height only. Readability is contrast and member weight, not a screen-size boost. */
+function towerScale(row: SeatedTower): [number, number, number] {
+  return [row.scale, row.scale, row.scale];
 }
 const towerColor = (row: SeatedTower) => row.color;
 const towerOrientation = (row: SeatedTower): [number, number, number] => [0, row.heading, 0];
@@ -187,10 +178,11 @@ export function staticGridLayers(scene: SeatedScene, zoom = 16, palette: PlantPa
     if (!id || !rows.length) continue;
     layers.push(modelLayer(id, kind, rows, {
       getPosition: towerPosition,
-      getScale: (row) => towerScreenScale(row, zoom),
+      getScale: towerScale,
       getColor: towerColor,
       getOrientation: towerOrientation,
       opacity: fade,
+      lighting: 'flat',
     }));
   }
 
@@ -207,8 +199,8 @@ export function staticGridLayers(scene: SeatedScene, zoom = 16, palette: PlantPa
         capRounded: false,
         widthUnits: 'meters',
         widthScale,
-        widthMinPixels: 0.35,
-        widthMaxPixels: 2.6,
+        widthMinPixels: 1.2,
+        widthMaxPixels: 3.2,
         getPath: wirePath,
         getColor: wireGlowColor,
         getWidth: wireGlowWidth,
@@ -225,8 +217,8 @@ export function staticGridLayers(scene: SeatedScene, zoom = 16, palette: PlantPa
       capRounded: false,
       widthUnits: 'meters',
       widthScale,
-      widthMinPixels: 0.9,
-      widthMaxPixels: 2.1,
+      widthMinPixels: 2.2,
+      widthMaxPixels: 3.6,
       getPath: wirePath,
       getColor: wireColor,
       getWidth: wireMeterWidth,
@@ -335,6 +327,8 @@ function modelLayer<T extends Pickable>(
     getColor: ((row: T) => [number, number, number, number]) | [number, number, number, number];
     getOrientation: ((row: T) => [number, number, number]) | [number, number, number];
     opacity?: number;
+    /** Flat keeps steel at the authored color. PBR night light was crushing the lattice to the ground. */
+    lighting?: 'flat' | 'pbr';
   },
 ): ScenegraphLayer<T> {
   return new ScenegraphLayer<T>({
@@ -343,9 +337,7 @@ function modelLayer<T extends Pickable>(
     scenegraph: modelAsset(model),
     pickable: true,
     opacity: accessors.opacity ?? 1,
-    // PBR so a deck LightingEffect (sun, ambient, night) shades the mesh.
-    // The glTF base color stays white and getColor tints it.
-    _lighting: 'pbr',
+    _lighting: accessors.lighting ?? 'pbr',
     sizeScale: 1,
     onError: (error: Error) => {
       console.error(`[grid3d] model ${id}`, error);

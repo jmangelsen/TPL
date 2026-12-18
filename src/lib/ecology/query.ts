@@ -15,14 +15,16 @@ function publishedHit(kind: EcologyService, payload: unknown): boolean {
 
 async function fetchOnce(kind: EcologyService, lng: number, lat: number): Promise<unknown> {
   const local = `/api/ecology?kind=${kind}&lng=${lng}&lat=${lat}`;
+  // High priority so a tile flood cannot leave the card on Loading.
+  const init = () => ({ signal: AbortSignal.timeout(8000), priority: 'high' }) as RequestInit;
   try {
-    const res = await fetch(local);
+    const res = await fetch(local, init());
     if (res.ok) return await res.json();
   } catch {
     /* same-origin proxy missing; try the public service */
   }
   try {
-    const res = await fetch(publicEcologyUrl(kind, lng, lat));
+    const res = await fetch(publicEcologyUrl(kind, lng, lat), init());
     if (res.ok) return await res.json();
   } catch {
     /* public service missed this attempt */
@@ -47,7 +49,7 @@ export async function enrichEcology(card: InspectedFeature, fetchJson: typeof fe
   const [lng, lat] = card.lngLat;
   const wantNwi = kind === 'wetland' || kind === 'waterway';
   const wantNhd = kind === 'waterway' || kind === 'wetland';
-  const wantNlcd = kind === 'forest' || kind === 'wetland';
+  const wantNlcd = kind === 'forest' || kind === 'wetland' || kind === 'waterway';
   const [nwiRaw, nhdRaw, nlcdRaw] = await Promise.all([
     wantNwi ? fetchJson('nwi', lng, lat).catch(() => null) : Promise.resolve(null),
     wantNhd ? fetchJson('nhd', lng, lat).catch(() => null) : Promise.resolve(null),

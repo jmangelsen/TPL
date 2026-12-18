@@ -2,16 +2,19 @@ import type { InspectedFeature } from '../../components/map/InfoCard';
 import { wetlandAt } from './overlay';
 import { classifyCover, ecologyCard, pickEcology, type EcologyKind } from './report';
 
+type DeckHit = {
+  layer?: { id?: string };
+  object?: {
+    ecology?: string;
+    name?: string | null;
+    source?: string;
+    sourceDate?: string | null;
+  };
+};
+
 type DeckLike = {
-  pickObject?: (opts: { x: number; y: number; radius?: number }) => {
-    layer?: { id?: string };
-    object?: {
-      ecology?: string;
-      name?: string | null;
-      source?: string;
-      sourceDate?: string | null;
-    };
-  } | null;
+  pickObject?: (opts: { x: number; y: number; radius?: number }) => DeckHit | null;
+  pickObjects?: (opts: { x: number; y: number; radius?: number }) => DeckHit[];
 } | null;
 
 type QueryMap = {
@@ -34,14 +37,29 @@ export function inspectEcology(
 ): InspectedFeature | null {
   const ids = LAYERS.filter((id) => map.getLayer(id));
   const around = collect(map, ids, x, y, 8);
-  // The creek line wins only when the click is on the line. The wetland polygon wins everywhere else it covers.
-  const line = collect(map, ids, x, y, 2).find((hit) => hit.kind === 'waterway');
+  // A click on the creek identifies the waterway. The wetland polygon still wins in the open water of a pond.
+  const line = collect(map, ids, x, y, 16).find((hit) => hit.kind === 'waterway');
+  const deckWay = waterwayPick(deck, x, y);
+  if (line) return cardFromFeature(line.kind, line.properties, lng, lat, x, y);
+  if (deckWay) {
+    return ecologyCard({
+      kind: 'waterway',
+      lng,
+      lat,
+      screen: { x, y },
+      mappedName: deckWay.object?.name ?? null,
+      mappedClass: 'waterway',
+      mappedSource: deckWay.object?.source ?? 'OpenStreetMap',
+      mappedDate: deckWay.object?.sourceDate ?? null,
+      pending: true,
+    });
+  }
   const held = wetlandAt(map, lng, lat);
   const wetland = around.find((hit) => hit.layerId === 'tpl-nwi')
     ?? around.find((hit) => hit.kind === 'wetland')
     ?? (held ? { kind: 'wetland' as const, layerId: 'tpl-nwi', properties: held } : undefined);
   const forest = around.find((hit) => hit.kind === 'forest');
-  const chosen = line ?? wetland ?? forest;
+  const chosen = wetland ?? forest;
   if (chosen) return cardFromFeature(chosen.kind, chosen.properties, lng, lat, x, y);
   const deckHit = deck?.pickObject?.({ x, y, radius: 16 });
   const object = deckHit?.object;
@@ -62,6 +80,21 @@ export function inspectEcology(
   const hit = pickEcology(collect(map, ids, x, y, 12));
   if (!hit) return null;
   return cardFromFeature(hit.kind, hit.properties, lng, lat, x, y);
+}
+
+function waterwayPick(deck: DeckLike, x: number, y: number): DeckHit | null {
+  let hits: DeckHit[] = [];
+  try {
+    hits = deck?.pickObjects?.({ x, y, radius: 16 }) ?? [];
+  } catch {
+    hits = [];
+  }
+  const line = hits.find((hit) => {
+    const id = hit.layer?.id ?? '';
+    if (/riparian|wetland|lake/i.test(id)) return false;
+    return hit.object?.ecology === 'waterway' || /waterway/i.test(id);
+  });
+  return line ?? null;
 }
 
 function collect(map: QueryMap, ids: string[], x: number, y: number, pad: number) {
