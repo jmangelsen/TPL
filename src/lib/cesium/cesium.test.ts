@@ -208,7 +208,8 @@ test('night water, marble continuity, and voltage stay distinct', () => {
   assert.equal(NIGHT_EXPOSURE, 1);
   assert.equal(NIGHT_SKY.toLowerCase(), '#08101d');
   assert.equal(NIGHT_HORIZON.toLowerCase(), '#16243a');
-  assert.equal(NIGHT_GROUND.toLowerCase(), '#1a202a');
+  assert.equal(NIGHT_GROUND.toLowerCase(), '#161d2b');
+  assert.deepEqual(hexRgb(NIGHT_GROUND), [22, 29, 43]);
   assert.equal(MOON_LIGHT.color.toLowerCase(), '#708ab5');
   assert.equal(NIGHT_ATMOSPHERE.skySaturation, 0);
   assert.ok(NIGHT_ATMOSPHERE.lightIntensity <= 2.5);
@@ -321,7 +322,7 @@ test('VIIRS level 8 meets across Denver and the Longmont row', () => {
   assert.equal(roadTileZoom(13.4), 13);
   assert.equal(roadTileZoom(15.8), 14);
   assert.ok(roadTileLimit(10) >= 80);
-  assert.equal(roadTileLimit(13.4), 64);
+  assert.equal(roadTileLimit(13.4), 160);
   const southUp = new Uint8ClampedArray([
     1, 1, 1, 255, 1, 1, 1, 255,
     9, 9, 9, 255, 9, 9, 9, 255,
@@ -469,9 +470,14 @@ test('foreground roads stay lit and the horizon clip holds at city zoom', () => 
   const nearPx = roadWidthPx(0, 18, 4.6);
   assert.ok(nearPx.core >= 2 && nearPx.core <= 5);
   assert.ok(nearPx.halo >= 6 && nearPx.halo <= 10);
-  const farPx = roadWidthPx(4000, 18, 4.6);
+  const farPx = roadWidthPx(4000, 18, 4.6, 13.4);
+  assert.equal(farPx.halo, 18);
+  assert.equal(farPx.core, 4.6);
   assert.ok(farPx.halo > nearPx.halo);
-  assert.equal(roadFarM(13.4), 22000);
+  const regionalPx = roadWidthPx(8000, 6.2, 2.2, 10);
+  assert.ok(regionalPx.halo < 6.2);
+  assert.ok(regionalPx.core < 2.2);
+  assert.equal(roadFarM(13.4), 48000);
   assert.ok(roadFarM(10) > 100000);
   const line: [number, number][] = [[-105.1, 40.16], [-105.1, 40.5]];
   const parts = clipRoadLine(line, -105.1, 40.16);
@@ -508,22 +514,30 @@ test('longmont night builds arterial and residential roads when day flips to nig
     { cls: 'primary', name: 'Main St', line: [[-105.11, 40.15], [-105.095, 40.18]] as [number, number][], distM: 180 },
     { cls: 'minor', name: '3rd Ave', line: [[-105.108, 40.164], [-105.096, 40.17]] as [number, number][], distM: 220 },
     { cls: 'residential', name: 'Pratt St', line: [[-105.106, 40.162], [-105.097, 40.172]] as [number, number][], distM: 240 },
+    { cls: 'residential', name: 'Lyons', line: [[-105.28, 40.22], [-105.26, 40.23]] as [number, number][], distM: 14000 },
   ];
   const dropped = buildRoadGlow(roads, 9.2, 1, pose.cameraLon, pose.cameraLat);
   assert.equal(dropped.filter((piece) => piece.bucket === 'neighborhood').length, 0);
   const day = buildRoadGlow(roads, zoom, 0, pose.cameraLon, pose.cameraLat);
-  assert.ok(day.length >= 3);
+  assert.ok(day.length >= 4);
   assert.ok(day.every((piece) => !piece.night));
   const night = buildRoadGlow(roads, zoom, 1, pose.cameraLon, pose.cameraLat);
   const arterial = night.filter((piece) => piece.bucket === 'arterial');
   const neighborhood = night.filter((piece) => piece.bucket === 'neighborhood');
   assert.ok(arterial.length >= 1);
-  assert.ok(neighborhood.length >= 2);
-  for (const piece of [...arterial, ...neighborhood]) {
+  assert.ok(neighborhood.length >= 3);
+  for (const piece of arterial) {
+    assert.equal(piece.night, true);
+    assert.equal(piece.haloPx, 18);
+    assert.equal(piece.corePx, 4.6);
+    assert.ok(piece.haloAlpha > 0.2);
+    assert.ok(piece.coreAlpha > 0.8);
+  }
+  for (const piece of neighborhood) {
     assert.equal(piece.night, true);
     assert.ok(piece.line.length >= 2);
-    assert.ok(piece.corePx > 0);
-    assert.ok(piece.haloPx > 0);
+    assert.ok(piece.haloPx >= 5);
+    assert.ok(piece.corePx >= 1.5);
     assert.ok(piece.coreAlpha > 0.3);
   }
 });

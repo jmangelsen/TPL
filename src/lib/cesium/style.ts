@@ -22,8 +22,13 @@ export const VIIRS_CREDIT = 'Night lights: NASA VIIRS Black Marble';
  */
 export const ANALYSIS_IMAGERY = 'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}';
 export const ANALYSIS_DAY = 'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}';
-/** Unloaded night tiles. Matches the moon-tinted dark gray, about RGB (26, 32, 42). */
-export const NIGHT_GROUND = '#1a202a';
+/**
+ * Unloaded night globe. The ESRI dark-gray tiles land on screen at about
+ * RGB (22, 29, 43). Cesium's default base is (0, 0, 0.5), which lights up
+ * to the lighter sky blue (36, 57, 85) and draws a rectangle wherever a
+ * tile has not arrived.
+ */
+export const NIGHT_GROUND = '#161d2b';
 /** Zenith of the night sky. The horizon band is {@link NIGHT_HORIZON}. */
 export const NIGHT_SKY = '#08101d';
 /** Horizon of the night sky. Deep indigo, not the cyan Rayleigh sky and not black. */

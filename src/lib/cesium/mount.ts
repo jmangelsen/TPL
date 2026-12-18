@@ -81,7 +81,7 @@ import {
   transmissionPixels,
   waterHex,
 } from './style';
-import { buildingTiles, coveringTiles, padBoxTowardHeading, roadTileLimit, roadTileZoom } from './tiles';
+import { buildingTiles, coveringTiles, headingAim, padBoxTowardHeading, roadTileLimit, roadTileZoom, CITY_ROAD_ZOOM } from './tiles';
 import { createMassGeometry } from './massGeometry';
 import { appendFootprint, buildingFade, emptyMesh, footprintDistance, massBucket, type MeshDraft } from './masses';
 import { createTerrariumTerrain } from './terrain';
@@ -281,6 +281,7 @@ export function mountCesium(
   scene.postProcessStages.bloom.uniforms.stepSize = BLOOM.stepSize;
   scene.fog.enabled = true;
   scene.fog.minimumBrightness = 0.03;
+  scene.globe.baseColor = Cesium.Color.fromCssColorString(DAY_GROUND);
   scene.globe.showGroundAtmosphere = true;
   scene.globe.depthTestAgainstTerrain = true;
   scene.globe.tileCacheSize = 120;
@@ -1554,9 +1555,12 @@ async function loadVectors(box: BBox, view: CameraView, signal: AbortSignal): Pr
   const useZ = z || placeZ;
   if (!useZ) return [];
   const template = await vectorTemplate();
+  const aim = view.zoom >= CITY_ROAD_ZOOM
+    ? headingAim(view.lon, view.lat, view.bearing, box)
+    : { lon: view.lon, lat: view.lat };
   const tiles = coveringTiles(
     box.west, box.south, box.east, box.north,
-    useZ, view.lon, view.lat, roadTileLimit(view.zoom),
+    useZ, aim.lon, aim.lat, roadTileLimit(view.zoom),
   );
   const items = await fetchVectorTiles(template, tiles, signal);
   // Zoom-14 footprints across the same padded frustum the roads use.

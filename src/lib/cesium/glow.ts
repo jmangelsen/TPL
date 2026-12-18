@@ -118,7 +118,9 @@ function selectRoads(roads: RoadLine[], zoom: number, cap?: number): RoadLine[] 
       .sort((a, b) => RANK[glowBucket(a.cls)] - RANK[glowBucket(b.cls)] || a.distM - b.distM)
       .slice(0, cap ?? 6000);
   }
-  const quotas: Record<GlowBucket, number> = { neighborhood: 2200, collector: 700, arterial: 700, rural: 400 };
+  // High enough that an oblique town (Longmont through Lyons) is not trimmed
+  // down to the nearest downtown segments.
+  const quotas: Record<GlowBucket, number> = { neighborhood: 5000, collector: 2000, arterial: 2000, rural: 600 };
   const buckets: Record<GlowBucket, RoadLine[]> = { arterial: [], collector: [], neighborhood: [], rural: [] };
   for (const road of visible) buckets[glowBucket(road.cls)].push(road);
   const picked: RoadLine[] = [];
@@ -204,7 +206,7 @@ export function buildRoadGlow(
     for (const line of pieces) {
       if (line.length < 2) continue;
       const dist = roadDistance(line, camLng, camLat);
-      const px = roadWidthPx(dist, run.haloPx, run.corePx);
+      const px = roadWidthPx(dist, run.haloPx, run.corePx, zoom);
       out.push({
         bucket: run.bucket,
         line,
@@ -266,13 +268,19 @@ export function roadGlowAlpha(distM: number): number {
 /**
  * Pixel width of a draped road. Within 500 m of the camera the core sits in
  * 2–5 px and the halo in 6–10 px, so the street under the lens stays lit
- * without becoming a band. Farther out, the style width scales down with distance.
+ * without becoming a band. At city zoom the rest of the road keeps the style
+ * width (an 18 px arterial halo, a 5 px neighborhood halo). Scaling those by
+ * distance turned the oblique Longmont grid into 1 px threads. Regional zoom
+ * still thins with distance so a highway stays a ribbon.
  */
-export function roadWidthPx(distM: number, haloPx: number, corePx: number): { halo: number; core: number } {
-  const scale = roadPixelScale(Math.max(distM, 500));
-  const farHalo = haloPx * scale;
-  const farCore = corePx * scale;
-  if (distM >= 500) return { halo: haloPx * roadPixelScale(distM), core: corePx * roadPixelScale(distM) };
+export function roadWidthPx(distM: number, haloPx: number, corePx: number, zoom = CITY_ROAD_ZOOM): { halo: number; core: number } {
+  const city = zoom >= CITY_ROAD_ZOOM;
+  const farHalo = city ? haloPx : haloPx * roadPixelScale(Math.max(distM, 500));
+  const farCore = city ? corePx : corePx * roadPixelScale(Math.max(distM, 500));
+  if (distM >= 500) {
+    if (city) return { halo: haloPx, core: corePx };
+    return { halo: haloPx * roadPixelScale(distM), core: corePx * roadPixelScale(distM) };
+  }
   const t = Math.max(0, distM / 500);
   const s = t * t;
   return {
@@ -281,9 +289,9 @@ export function roadWidthPx(distM: number, haloPx: number, corePx: number): { ha
   };
 }
 
-/** City zoom still stops short of the horizon. Regional zoom keeps the highway web. */
+/** City zoom reaches Lyons without the horizon dash. Regional zoom keeps the highway web. */
 export function roadFarM(zoom: number): number {
-  return zoom >= 12 ? ROAD_FAR_M : 160000;
+  return zoom >= CITY_ROAD_ZOOM ? 48000 : 160000;
 }
 
 /** Distant halos stay thin. A constant 18 px halo reads as a band across the view. */

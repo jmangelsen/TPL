@@ -124,10 +124,14 @@ export function roadTileZoom(zoom: number): number {
   return 12;
 }
 
-/** How many road tiles to pull. Regional zoom needs the metro. City zoom stays on the town. */
+/**
+ * How many road tiles to pull. Regional zoom needs the metro highway web.
+ * City zoom covers the oblique frustum, from the foreground through Lyons,
+ * not only the downtown tile.
+ */
 export function roadTileLimit(zoom: number): number {
   if (zoom < 8.5) return 8;
   if (zoom < CITY_ROAD_ZOOM) return 96;
-  if (zoom >= 13) return 64;
-  return 24;
+  if (zoom >= 13) return 160;
+  return 48;
 }
