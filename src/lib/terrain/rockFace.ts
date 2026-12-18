@@ -126,16 +126,17 @@ export function rockFaceRgba(
       const dzdy = (at(sx, sy + 1) - at(sx, sy - 1)) / (2 * metersPerPx);
       if (!Number.isFinite(dzdx) || !Number.isFinite(dzdy)) continue;
       const slope = Math.atan(Math.hypot(dzdx, dzdy)) * (180 / Math.PI);
-      if (slope < 11) continue;
+      if (slope < 18) continue;
+      const slopeRad = Math.atan(Math.hypot(dzdx, dzdy));
       const shade = Math.max(0, Math.min(1,
-        Math.sin(altitude) * Math.cos(Math.atan(Math.hypot(dzdx, dzdy)))
-        + Math.cos(altitude) * Math.sin(Math.atan(Math.hypot(dzdx, dzdy)))
+        Math.sin(altitude) * Math.cos(slopeRad)
+        + Math.cos(altitude) * Math.sin(slopeRad)
         * Math.cos(azimuth - Math.atan2(dzdy, -dzdx)),
       ));
-      const alpha = Math.round(Math.min(230, ((slope - 11) / 22) * 230));
-      rgba[i] = Math.round(48 + shade * 78);
-      rgba[i + 1] = Math.round(46 + shade * 70);
-      rgba[i + 2] = Math.round(44 + shade * 62);
+      const alpha = Math.round(Math.min(230, ((slope - 18) / 18) * 230));
+      rgba[i] = Math.round(36 + shade * 98);
+      rgba[i + 1] = Math.round(32 + shade * 78);
+      rgba[i + 2] = Math.round(28 + shade * 62);
       rgba[i + 3] = alpha;
     }
   }

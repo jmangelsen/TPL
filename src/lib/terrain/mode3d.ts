@@ -98,8 +98,11 @@ export function syncVoltageLift(map: Map, on: boolean, highlightPx = 14): void {
   for (const id of HIGHLIGHT_IDS) setLineLift(map, id, hi);
   if (map.getLayer('tx-voltage-labels')) {
     try {
+      // At a close pitch the line label lands on the yard face. The line color still carries voltage.
+      const close = on && map.getZoom() >= 16;
+      map.setLayoutProperty('tx-voltage-labels', 'visibility', close ? 'none' : 'visible');
       map.setPaintProperty('tx-voltage-labels', 'text-translate-anchor', 'viewport');
-      map.setPaintProperty('tx-voltage-labels', 'text-translate', on ? [0, -Math.round(highlightPx * 0.6)] : [0, 0]);
+      map.setPaintProperty('tx-voltage-labels', 'text-translate', on ? [0, -28] : [0, 0]);
     } catch {
       /* symbol paint differs across styles */
     }
@@ -390,9 +393,20 @@ export function applyCamera3d(map: Map, on: boolean, animate: boolean): () => vo
       try { detachLight(); } catch { /* replace the camera listener */ }
       try { detachLight = attachSceneLighting(map); } catch { /* lighting is optional */ }
     };
-    const onZoom = () => { syncMeshExaggeration(map); };
-    const onZoomEnd = () => { syncMeshExaggeration(map, true); };
-    const onIdle = () => { try { syncDrapedSheets(map, true); } catch { /* fills are optional */ } };
+    const onZoom = () => {
+      syncMeshExaggeration(map);
+      try { syncVoltageLift(map, true); } catch { /* labels are optional */ }
+    };
+    const onZoomEnd = () => {
+      syncMeshExaggeration(map, true);
+      try { syncVoltageLift(map, true); } catch { /* labels are optional */ }
+    };
+    const onIdle = () => {
+      try { syncDrapedSheets(map, true); } catch { /* fills are optional */ }
+      // The rock raster waits for a seated mesh, so it has to be asked for again after the DEM arrives.
+      try { syncHillshade(map, true, true); } catch { /* hillshade is optional */ }
+      try { syncVoltageLift(map, true); } catch { /* labels are optional */ }
+    };
     map.on('style.load', onStyle);
     map.on('zoom', onZoom);
     map.on('zoomend', onZoomEnd);

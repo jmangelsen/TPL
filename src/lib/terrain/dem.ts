@@ -84,7 +84,9 @@ export function ensureReliefSource(map: Map): boolean {
       encoding: 'terrarium',
       tileSize: 256,
       minzoom: 0,
-      maxzoom: TERRAIN_MAX_ZOOM,
+      // The mesh stays at z15. Hillshade stops at z12 so a city street is not
+      // stamped into the shade. Ridges remain; curb-height bumps do not.
+      maxzoom: 12,
       attribution: TERRAIN_ATTRIBUTION,
     });
     return true;

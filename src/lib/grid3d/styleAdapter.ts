@@ -48,7 +48,7 @@ export function voltageRgba(kv: number | null, alpha = 230): [number, number, nu
 }
 
 const CONDUCTOR_STEEL: [number, number, number] = [62, 78, 96];
-const TOWER_STEEL: [number, number, number] = [206, 210, 214];
+const TOWER_STEEL: [number, number, number] = [168, 174, 182];
 
 function mixRgb(
   base: [number, number, number],

@@ -15,8 +15,8 @@ function publishedHit(kind: EcologyService, payload: unknown): boolean {
 
 async function fetchOnce(kind: EcologyService, lng: number, lat: number): Promise<unknown> {
   const local = `/api/ecology?kind=${kind}&lng=${lng}&lat=${lat}`;
-  // The proxy and the public service run together. A hung proxy must not
-  // hold the card on Loading after the public service has already answered.
+  // Relief tiles share this origin. A queued local request must not hold the
+  // card after the public service has already answered.
   const init = () => ({ signal: AbortSignal.timeout(20000), priority: 'high' }) as RequestInit;
   const read = async (url: string): Promise<unknown> => {
     try {
@@ -27,9 +27,16 @@ async function fetchOnce(kind: EcologyService, lng: number, lat: number): Promis
       return null;
     }
   };
-  const localHit = await read(local);
+  const localP = read(local);
+  const publicP = read(publicEcologyUrl(kind, lng, lat));
+  const published = async (pending: Promise<unknown>): Promise<unknown> => {
+    const hit = await pending;
+    return publishedHit(kind, hit) ? hit : null;
+  };
+  const winner = await Promise.race([published(localP), published(publicP)]);
+  if (winner) return winner;
+  const [localHit, publicHit] = await Promise.all([localP, publicP]);
   if (publishedHit(kind, localHit)) return localHit;
-  const publicHit = await read(publicEcologyUrl(kind, lng, lat));
   if (publishedHit(kind, publicHit)) return publicHit;
   return localHit ?? publicHit;
 }

@@ -551,6 +551,7 @@ type YardMap = {
   addSource?: (id: string, spec: unknown) => void;
   getLayer?: (id: string) => unknown;
   addLayer?: (layer: unknown, before?: string) => void;
+  setPaintProperty?: (layer: string, name: string, value: unknown) => void;
 };
 
 function yardFeature(id: string, kind: string, height: number, ring: LngLat[]) {
@@ -566,9 +567,15 @@ function yardFeature(id: string, kind: string, height: number, ring: LngLat[]) {
   };
 }
 
+function yardPaint(night: number): [string, string] {
+  if (night >= 0.55) return ['#323c48', '#3c4856'];
+  return ['#6a727c', '#8b939c'];
+}
+
 /** Mapped substation and plant footprints as MapLibre volumes. Deck pads were not reaching the local preview. */
-function syncMappedYards(map: YardMap, extract: PlaceExtract | null): void {
+function syncMappedYards(map: YardMap, extract: PlaceExtract | null, night = 1): void {
   if (typeof map.getSource !== 'function' || typeof map.addSource !== 'function' || typeof map.addLayer !== 'function' || typeof map.getLayer !== 'function') return;
+  const [yardColor, subColor] = yardPaint(night);
   const features = extract ? [
     ...extract.substations.flatMap((sub) => {
       const feature = yardFeature(`sub-${sub.id}`, 'substation', 6, sub.geom);
@@ -590,11 +597,13 @@ function syncMappedYards(map: YardMap, extract: PlaceExtract | null): void {
       type: 'fill-extrusion',
       source: 'tpl-place-yards',
       paint: {
-        'fill-extrusion-color': ['match', ['get', 'kind'], 'yard', '#6a727c', '#8b939c'],
+        'fill-extrusion-color': ['match', ['get', 'kind'], 'yard', yardColor, subColor],
         'fill-extrusion-height': ['get', 'height'],
         'fill-extrusion-opacity': 0.94,
       },
     }, anchor);
+  } else if (typeof map.setPaintProperty === 'function') {
+    map.setPaintProperty('tpl-place-yard-volume', 'fill-extrusion-color', ['match', ['get', 'kind'], 'yard', yardColor, subColor]);
   }
 }
 
@@ -603,20 +612,20 @@ export function syncPlaceLayers(map: { getBounds: () => { getWest: () => number;
   const bounds = map.getBounds();
   const bbox: BBox = { west: bounds.getWest(), south: bounds.getSouth(), east: bounds.getEast(), north: bounds.getNorth() };
   const place = placeHits(bbox);
+  const depth = typeof night === 'boolean' ? (night ? 1 : 0) : night;
   if (!place) {
     if (layerCache.length) publish([]);
     syncPlaceNoteLayer(map, []);
-    syncMappedYards(map as YardMap, null);
+    syncMappedYards(map as YardMap, null, depth);
     return;
   }
   const zoom = map.getZoom();
   const exaggeration = map.getTerrain?.()?.exaggeration ?? 1;
-  const depth = typeof night === 'boolean' ? (night ? 1 : 0) : night;
   const water = waterBodyColor(depth);
   const key = `${place.id}|${waterClock(depth)}|${Math.round(zoom)}|${exaggeration.toFixed(2)}|${map.getCenter().lng.toFixed(2)}|${map.getCenter().lat.toFixed(2)}|read2`;
   if (key === layerKey && layerCache.length) return;
   void loadPlace(place).then((extract) => {
-    syncMappedYards(map as YardMap, extract);
+    syncMappedYards(map as YardMap, extract, depth);
     const terrain = (lng: number, lat: number) => sampleSeatingTerrain(map as never, lng, lat);
     const center = map.getCenter();
     const lamps: SeatedLamp[] = [];
@@ -815,7 +824,7 @@ export function syncPlaceLayers(map: { getBounds: () => { getWest: () => number;
         widthMinPixels: 2.6,
         widthMaxPixels: 3.4,
         getPath: (row) => row.path,
-        getColor: () => [118, 124, 132, 230],
+        getColor: () => [168, 174, 182, 230],
         getWidth: 2.8,
       }),
       new PathLayer<SeatedPath>({

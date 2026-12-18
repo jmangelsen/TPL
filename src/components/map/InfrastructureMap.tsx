@@ -561,8 +561,9 @@ const txColorExpr = (): ExpressionSpecification => [
       }
     });
     if (map.getLayer('tx-voltage-labels')) {
-      // The wide ribbon hides once a 3D span is drawing. The voltage text stays.
-      map.setLayoutProperty('tx-voltage-labels', 'visibility', transmissionVisible ? 'visible' : 'none');
+      // Close to a yard the line label sits on the building face. The line color still carries voltage.
+      const labelsOn = transmissionVisible && !(mode3d && viewZoom >= 16);
+      map.setLayoutProperty('tx-voltage-labels', 'visibility', labelsOn ? 'visible' : 'none');
     }
 
     // 3. Substations Visibility

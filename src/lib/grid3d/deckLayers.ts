@@ -185,7 +185,7 @@ export function staticGridLayers(scene: SeatedScene, zoom = 16, palette: PlantPa
         widthMinPixels: 2.6,
         widthMaxPixels: 3.4,
         getPath: (row) => row.path,
-        getColor: () => [118, 124, 132, 230],
+        getColor: () => [168, 174, 182, 230],
         getWidth: 2.8,
       opacity: fade,
     }));

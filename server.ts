@@ -225,7 +225,7 @@ export function createApiApp() {
       res.status(400).json({ error: "tile" });
       return;
     }
-    const file = path.join(reliefDir, `${z}-${x}-${y}-rock1.png`);
+    const file = path.join(reliefDir, `${z}-${x}-${y}-rock2.png`);
     try {
       if (fs.existsSync(file) && fs.statSync(file).size > 80) {
         res.setHeader("Cache-Control", "public, max-age=86400");

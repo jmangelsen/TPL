@@ -89,6 +89,7 @@ export function groundPaintConflicts(paint: GroundPaint): string[] {
 }
 
 const LANDCOVER_ID = 'tpl-landcover';
+const COVER_ID = 'tpl-landcover-cover';
 const LANDUSE_ID = 'tpl-landuse';
 
 type Host = MaplibreMap & { __tplGroundClock?: GroundClock };
@@ -204,6 +205,23 @@ export function ensureVectorGround(map: MaplibreMap, night = 0): void {
   } else {
     map.setPaintProperty(LANDCOVER_ID, 'fill-color', landcoverColor(paint) as never);
   }
+  if (!map.getLayer(COVER_ID)) {
+    map.addLayer({
+      id: COVER_ID,
+      type: 'fill',
+      source: 'openmaptiles',
+      'source-layer': 'landcover',
+      filter: ['match', ['get', 'class'], ['wood', 'wetland'], true, false],
+      paint: {
+        'fill-color': landcoverColor(paint) as never,
+        'fill-opacity': landcoverOpacity(night) as never,
+        'fill-antialias': true,
+      },
+    }, before);
+  } else {
+    map.setPaintProperty(COVER_ID, 'fill-color', landcoverColor(paint) as never);
+    map.setPaintProperty(COVER_ID, 'fill-opacity', landcoverOpacity(night) as never);
+  }
   if (!map.getLayer(LANDUSE_ID)) {
     map.addLayer({
       id: LANDUSE_ID,
@@ -276,7 +294,9 @@ export function seatGroundStack(map: MaplibreMap): void {
   }
   if (!anchor) return;
   // Hillshade is above the land color. Opaque landcover was burying the ridges.
-  const stack = [RANGE_PHOTO_LAYER, 'tpl-night-veil', 'tpl-slope-face', LANDCOVER_ID, LANDUSE_ID, 'tpl-hillshade', 'tpl-nwi'];
+  // Rock sits on the ground color. Wood and wetland are painted again above it
+  // so a steep face cannot replace forest or a greenway.
+  const stack = [RANGE_PHOTO_LAYER, 'tpl-night-veil', LANDCOVER_ID, LANDUSE_ID, 'tpl-slope-face', COVER_ID, 'tpl-hillshade', 'tpl-nwi'];
   for (const id of stack) {
     if (!map.getLayer(id) || id === anchor) continue;
     try { map.moveLayer(id, anchor); } catch { /* style settling */ }
