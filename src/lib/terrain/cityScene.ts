@@ -8,6 +8,7 @@ import { syncPlaceLayers } from '../places/localExtract';
 import { centerInLongmont, longmontPavementLayers, whenRoadSurfaceReady } from '../places/roadSurface';
 import { pointInRing, seatFootprint, seatOnTerrain, type LngLat } from '../seating';
 import { glowRgba, shadeAmbient } from '../map/visualFilters';
+import { BUILDING_VOLUME_ID, syncBuildingVolume } from './buildingVolume';
 import { getCityDeckLayers, setCityDeckLayers } from './cityBridge';
 import {
   BUILDING_FACADE_TEXTURE,
@@ -523,11 +524,12 @@ function hideFlatFootprints(map: MapLibreMap, hide: boolean): void {
   if (fillOpacity === undefined) {
     try { fillOpacity = map.getPaintProperty(BUILDING_FILL, 'fill-opacity'); } catch { fillOpacity = 1; }
   }
+  // The flat fill stays until a volume is actually on the map. Hiding it early left street outlines.
+  const reallyHide = hide && Boolean(map.getLayer(BUILDING_VOLUME_ID));
   try {
-    // Opacity 0 left the stock outline, which read as a white parcel line once the fill vanished.
-    map.setLayoutProperty(BUILDING_FILL, 'visibility', hide ? 'none' : 'visible');
-    map.setPaintProperty(BUILDING_FILL, 'fill-opacity', hide ? 0 : fillOpacity as never);
-    if (hide) map.setPaintProperty(BUILDING_FILL, 'fill-outline-color', 'rgba(0,0,0,0)');
+    map.setLayoutProperty(BUILDING_FILL, 'visibility', reallyHide ? 'none' : 'visible');
+    map.setPaintProperty(BUILDING_FILL, 'fill-opacity', reallyHide ? 0 : fillOpacity as never);
+    if (reallyHide) map.setPaintProperty(BUILDING_FILL, 'fill-outline-color', 'rgba(0,0,0,0)');
   } catch { /* the fill is optional */ }
 }
 
@@ -728,6 +730,7 @@ function publishMasses(map: MapLibreMap, night: number): void {
     massStamp = 'off';
     return;
   }
+  try { syncBuildingVolume(map, night); } catch { /* vector tiles still loading */ }
   const center = map.getCenter();
   const zoom = map.getZoom();
   const ex = meshExaggeration(map);
@@ -978,33 +981,9 @@ function publishMasses(map: MapLibreMap, night: number): void {
         return;
       }
     }
-    hideFlatFootprints(map, slices.length + rows.length > 0);
-    setCityDeckLayers([
-      ...surfaceLayers,
-      ...roadLayers(roads, center.lat, night, zoom),
-      ...skylineDeck(map, night),
-      new TextLayer<StreetGlyph>({
-        id: 'tpl-street-names',
-        data: streetLabels,
-        pickable: false,
-        billboard: true,
-        fontFamily: 'Noto Sans, sans-serif',
-        fontSettings: { sdf: true },
-        outlineWidth: 4,
-        outlineColor: [11, 16, 22, 230],
-        getPosition: (row) => row.position,
-        getText: (row) => row.text,
-        getSize: (row) => row.sizePx,
-        sizeUnits: 'pixels',
-        sizeMaxPixels: 13,
-        getColor: (row) => [231, 237, 244, row.opacity],
-        getTextAnchor: 'middle',
-        getAlignmentBaseline: 'center',
-        parameters: {
-          depthCompare: 'less-equal',
-          depthWriteEnabled: true,
-        },
-      }),
+    const volumeOn = Boolean(map.getLayer(BUILDING_VOLUME_ID));
+    hideFlatFootprints(map, volumeOn);
+    const masses = volumeOn ? [] : [
       new PolygonLayer<FarMass>({
         id: 'tpl-building-far',
         data: rows,
@@ -1071,6 +1050,34 @@ function publishMasses(map: MapLibreMap, night: number): void {
         widthUnits: 'pixels',
         widthMinPixels: 1,
       }),
+    ];
+    setCityDeckLayers([
+      ...surfaceLayers,
+      ...roadLayers(roads, center.lat, night, zoom),
+      ...skylineDeck(map, night),
+      new TextLayer<StreetGlyph>({
+        id: 'tpl-street-names',
+        data: streetLabels,
+        pickable: false,
+        billboard: true,
+        fontFamily: 'Noto Sans, sans-serif',
+        fontSettings: { sdf: true },
+        outlineWidth: 4,
+        outlineColor: [11, 16, 22, 230],
+        getPosition: (row) => row.position,
+        getText: (row) => row.text,
+        getSize: (row) => row.sizePx,
+        sizeUnits: 'pixels',
+        sizeMaxPixels: 13,
+        getColor: (row) => [231, 237, 244, row.opacity],
+        getTextAnchor: 'middle',
+        getAlignmentBaseline: 'center',
+        parameters: {
+          depthCompare: 'less-equal',
+          depthWriteEnabled: true,
+        },
+      }),
+      ...masses,
     ]);
   };
   const visibleFar = () => {

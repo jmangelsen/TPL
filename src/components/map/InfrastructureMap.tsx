@@ -442,7 +442,7 @@ const txColorExpr = (): ExpressionSpecification => [
               if (!prev || prev.kind !== 'ecology' || !prev.rows?.some((row) => row.value === 'Loading')) return prev;
               return { ...prev, rows: prev.rows.map((row) => row.value === 'Loading' ? { ...row, value: 'unavailable' } : row) };
             });
-          }, 12000);
+          }, 16000);
           void enrichEcology(ecology).then((next) => {
             window.clearTimeout(stopLoading);
             applyEnrich(next);

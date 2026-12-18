@@ -25,6 +25,7 @@ test('public payloads keep only returned fields', () => {
   assert.equal(nhd.ftype, 558);
   const nlcd = readNlcd({ features: [{ properties: { PALETTE_INDEX: 42 } }] });
   assert.equal(nlcd.label, 'Evergreen Forest');
+  assert.equal(readNlcd({ features: [{ properties: { Value: 95 } }] }).label, 'Emergent Herbaceous Wetlands');
   const empty = ecologyCard({ kind: 'forest', lng: -105.3, lat: 40.1, nlcd: { code: null, label: null } });
   assert.equal(empty.kind, 'ecology');
   assert.ok(empty.rows?.some((row) => row.label === 'Species population' && row.value === 'unavailable'));
@@ -70,6 +71,30 @@ test('a waterway takes the NHD name when that service answers, and a miss does n
   assert.equal(named.title, 'Saint Vrain Creek');
   assert.equal(named.rows?.find((row) => row.label === 'Source')?.value, 'USGS National Hydrography Dataset');
   assert.equal(named.rows?.find((row) => row.label === 'NLCD class')?.value, 'unavailable');
+  const answered = ecologyCard({
+    kind: 'waterway',
+    lng: -105.1271,
+    lat: 40.1639,
+    mappedName: 'Saint Vrain River',
+    mappedClass: 'river',
+    mappedSource: 'OpenStreetMap',
+    nhd: { name: 'Saint Vrain Creek', ftype: 558, lengthKm: 4.34 },
+    nlcd: { code: 95, label: 'Emergent Herbaceous Wetlands' },
+  });
+  assert.equal(answered.title, 'Saint Vrain Creek');
+  assert.equal(answered.rows?.find((row) => row.label === 'NLCD class')?.value, 'Emergent Herbaceous Wetlands');
+  assert.equal(answered.rows?.find((row) => row.label === 'Habitat population')?.value, 'unavailable');
+  const forest = ecologyCard({
+    kind: 'forest',
+    lng: -105.31,
+    lat: 40.03,
+    mappedClass: 'wood',
+    mappedSource: 'OpenStreetMap',
+    nlcd: { code: 42, label: 'Evergreen Forest' },
+  });
+  assert.equal(forest.rows?.find((row) => row.label === 'NLCD class')?.value, 'Evergreen Forest');
+  assert.equal(forest.rows?.find((row) => row.label === 'NLCD code')?.value, '42');
+  assert.equal(forest.rows?.find((row) => row.label === 'Species population')?.value, 'unavailable');
   const missed = ecologyCard({
     kind: 'waterway',
     lng: -105.1271,

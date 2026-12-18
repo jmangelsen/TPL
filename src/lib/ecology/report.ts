@@ -165,8 +165,11 @@ export function readNhd(payload: unknown): NhdRecord {
 export function readNlcd(payload: unknown): NlcdRecord {
   const row = attr(payload);
   if (!row) return { code: null, label: null };
-  const code = Number(row.PALETTE_INDEX ?? row.palette_index ?? row.GRAY_INDEX);
-  if (!Number.isFinite(code)) return { code: null, label: null };
+  const named = Number(row.PALETTE_INDEX ?? row.palette_index ?? row.GRAY_INDEX ?? row.Value ?? row.value);
+  const code = Number.isFinite(named) && nlcdLabel(named)
+    ? named
+    : Object.values(row).map((value) => Number(value)).find((value) => Number.isFinite(value) && nlcdLabel(value) != null);
+  if (code == null || !Number.isFinite(code)) return { code: null, label: null };
   return { code, label: nlcdLabel(code) };
 }
 

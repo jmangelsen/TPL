@@ -17,7 +17,7 @@ async function fetchOnce(kind: EcologyService, lng: number, lat: number): Promis
   const local = `/api/ecology?kind=${kind}&lng=${lng}&lat=${lat}`;
   // The proxy and the public service run together. A hung proxy must not
   // hold the card on Loading after the public service has already answered.
-  const init = () => ({ signal: AbortSignal.timeout(8000), priority: 'high' }) as RequestInit;
+  const init = () => ({ signal: AbortSignal.timeout(14000), priority: 'high' }) as RequestInit;
   const read = async (url: string): Promise<unknown> => {
     try {
       const res = await fetch(url, init());

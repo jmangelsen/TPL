@@ -201,7 +201,7 @@ export function useGrid3dAssets(opts: {
         if (live.getZoom() < GRID3D_DETAIL_MIN_ZOOM) {
           coveredPaths = [];
           const count = refreshFallback(live);
-          setLinesLive(count > 0);
+          setLinesLive(false);
           setDetail(false);
           setGrid3dDeckLayers(extra);
           seatBuildingsUnderLines(live);
@@ -215,7 +215,7 @@ export function useGrid3dAssets(opts: {
       if (!detailNow) {
         coveredPaths = [];
         const count = refreshFallback(live);
-        setLinesLive(count > 0);
+        setLinesLive(false);
         runtime.resetLayers();
         setGrid3dDeckLayers(extra);
         seatBuildingsUnderLines(live);
@@ -252,7 +252,7 @@ export function useGrid3dAssets(opts: {
         }
         coveredPaths = [];
         const count = refreshFallback(live);
-        setLinesLive(count > 0);
+        setLinesLive(false);
         setGrid3dDeckLayers(extra);
         try { seatBuildingsUnderLines(live); } catch { /* style still loading */ }
         const centerSeated = terrain(center.lng, center.lat) != null || meshDrawn;
@@ -264,7 +264,8 @@ export function useGrid3dAssets(opts: {
       seatedFade = detailFade(zoom);
       perfMark('grid-seat', performance.now() - seatStarted, `towers=${scene.towers.length} wires=${scene.wires.length}`);
       const fallbackCount = refreshFallback(live);
-      setLinesLive(scene.towers.length > 0 || scene.wires.length > 0 || fallbackCount > 0);
+      // Wires and the flat fallback are not structures. The voltage stroke stays until a tower is drawn.
+      setLinesLive(scene.towers.length > 0);
       const exaggeration = live.getTerrain()?.exaggeration || 1;
       const pads: TerrainPad[] = [];
       for (const plant of scene.plants) {
@@ -355,7 +356,7 @@ export function useGrid3dAssets(opts: {
         setDetail(false);
         coveredPaths = [];
         const count = refreshFallback(live);
-        setLinesLive(count > 0);
+        setLinesLive(false);
         runtime.resetLayers();
         setGrid3dDeckLayers(extra);
         seatBuildingsUnderLines(live);

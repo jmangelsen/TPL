@@ -182,11 +182,11 @@ export function staticGridLayers(scene: SeatedScene, zoom = 16, palette: PlantPa
       pickable: false,
       billboard: true,
       widthUnits: 'pixels',
-      widthMinPixels: 1.5,
-      widthMaxPixels: 2.2,
-      getPath: (row) => row.path,
-      getColor: (row) => row.color,
-      getWidth: 1.6,
+        widthMinPixels: 2.6,
+        widthMaxPixels: 3.4,
+        getPath: (row) => row.path,
+        getColor: () => [228, 232, 236, 255],
+        getWidth: 2.8,
       opacity: fade,
     }));
   }

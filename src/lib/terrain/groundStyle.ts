@@ -10,6 +10,7 @@
 import type { Map as MaplibreMap } from 'maplibre-gl';
 import { conflictsWithVoltage } from './cityStyle';
 import { xrayOn } from '../map/xray';
+import { syncBuildingVolume } from './buildingVolume';
 import { RANGE_PHOTO_LAYER, syncRangePhoto } from './rangePhoto';
 
 const HYPSO_LAYER_ID = 'tpl-hypsometry';
@@ -68,8 +69,8 @@ export const GROUND_PAINT: Record<GroundClock, GroundPaint> = {
     background: '#101820',
     water: '#143044',
     waterway: '#3d7a90',
-    wood: '#1a3328',
-    grass: '#24342c',
+    wood: '#2c4a3c',
+    grass: '#2a4034',
     wetland: '#1a4846',
     farm: '#2a3428',
     park: '#1e3a30',
@@ -142,7 +143,7 @@ function landcoverColor(paint: GroundPaint): unknown[] {
     'farmland', paint.farm,
     'wetland', paint.wetland,
     'sand', '#3a3832',
-    'rock', '#8a929c',
+    'rock', '#9aa3ac',
     'ice', '#c5ced6',
     'glacier', '#c5ced6',
     'snow', '#c5ced6',
@@ -246,7 +247,7 @@ export function ensureVectorGround(map: MaplibreMap, night = 0): void {
     try {
       map.setPaintProperty(layer.id, 'line-color', casing ? '#4a433c' : paint.road);
       if (!casing) {
-        map.setPaintProperty(layer.id, 'line-width', ['interpolate', ['linear'], ['zoom'], 12, 1.8, 15, 2.8, 17, 3.6]);
+        map.setPaintProperty(layer.id, 'line-width', ['interpolate', ['linear'], ['zoom'], 12, 2.8, 15, 4.4, 17, 5.2]);
       }
     } catch { /* optional */ }
   }
@@ -255,6 +256,7 @@ export function ensureVectorGround(map: MaplibreMap, night = 0): void {
     try { map.setPaintProperty(HYPSO_LAYER_ID, 'color-relief-opacity', 0); } catch { /* optional */ }
   }
   seatGroundStack(map);
+  try { syncBuildingVolume(map, night); } catch { /* building source still loading */ }
   (map as Host).__tplGroundClock = groundClock(night);
 }
 
@@ -273,8 +275,8 @@ export function seatGroundStack(map: MaplibreMap): void {
     }
   }
   if (!anchor) return;
-  // Hillshade shades landcover (ridges, forest, rock). Opaque landuse stays above it so the city is not crushed black.
-  const stack = [RANGE_PHOTO_LAYER, 'tpl-night-veil', LANDCOVER_ID, 'tpl-hillshade', LANDUSE_ID, 'tpl-nwi'];
+  // Hillshade is above the land color. Opaque landcover was burying the ridges.
+  const stack = [RANGE_PHOTO_LAYER, 'tpl-night-veil', LANDCOVER_ID, LANDUSE_ID, 'tpl-hillshade', 'tpl-nwi'];
   for (const id of stack) {
     if (!map.getLayer(id) || id === anchor) continue;
     try { map.moveLayer(id, anchor); } catch { /* style settling */ }

@@ -189,10 +189,11 @@ export function createApiApp() {
       });
       const text = await upstream.text();
       res.status(upstream.ok ? 200 : 502);
-      res.setHeader("Cache-Control", "public, max-age=86400");
+      res.setHeader("Cache-Control", upstream.ok ? "public, max-age=86400" : "no-store");
       res.type("application/json").send(text);
     } catch (error) {
       console.error("ecology lookup failed", error);
+      res.setHeader("Cache-Control", "no-store");
       res.status(502).json({ error: "ecology lookup failed" });
     }
   });

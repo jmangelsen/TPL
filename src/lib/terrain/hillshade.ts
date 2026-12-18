@@ -60,9 +60,10 @@ export function writeHillshade(on: boolean): void {
  * under the grid. Otherwise it sits under the first overlay.
  */
 function beforeId(map: Map): string | undefined {
-  // Shade the photo and the open ground. City landuse stays above it.
-  if (map.getLayer('tpl-landuse')) return 'tpl-landuse';
-  if (map.getLayer('tpl-landcover')) return 'tpl-landcover';
+  // Above landcover and landuse. A 0.94 forest fill was burying the shade.
+  if (map.getLayer('tpl-nwi')) return 'tpl-nwi';
+  if (map.getLayer('waterway')) return 'waterway';
+  if (map.getLayer('water')) return 'water';
   const layers = map.getStyle()?.layers ?? [];
   for (const layer of layers) {
     if (layer.id === HILLSHADE_LAYER_ID || layer.id === 'tpl-usgs-imagery' || layer.id === 'tpl-range-photo' || layer.id === 'tpl-night-veil' || layer.id === 'tpl-viirs') continue;
@@ -95,13 +96,13 @@ function shadePaint(): {
   exaggeration: number;
 } {
   const moon = sunNight > 0.55;
-  const base = moon ? 0.48 : reliefOn ? RIDGE_SHADE : 0.42;
+  const base = moon ? 0.78 : reliefOn ? RIDGE_SHADE : 0.42;
   return {
     direction: ((sunDirection % 360) + 360) % 360,
-    altitude: moon ? Math.max(36, Math.min(48, sunAltitude)) : Math.max(32, Math.min(48, sunAltitude)),
-    shadow: moon ? 'rgba(6, 10, 18, 0.55)' : RIDGE_SHADOW,
-    highlight: moon ? 'rgba(186, 196, 208, 0.1)' : RIDGE_HIGHLIGHT,
-    accent: moon ? 'rgba(40, 52, 68, 0.16)' : RIDGE_ACCENT,
+    altitude: moon ? Math.max(32, Math.min(42, sunAltitude)) : Math.max(32, Math.min(48, sunAltitude)),
+    shadow: moon ? 'rgba(6, 10, 18, 0.46)' : RIDGE_SHADOW,
+    highlight: moon ? 'rgba(214, 220, 228, 0.2)' : RIDGE_HIGHLIGHT,
+    accent: moon ? 'rgba(120, 128, 136, 0.2)' : RIDGE_ACCENT,
     exaggeration: clampHillshadeExaggeration(base * getVisualFilters().terrainShade),
   };
 }

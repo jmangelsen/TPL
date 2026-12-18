@@ -58,5 +58,9 @@ export function towerMarks(row: MarkedTower): [number, number, number][][] {
     [at(-4.2, 4.2, 0), at(-1.2, 1.2, height)],
     [at(-11, 0, arm), at(11, 0, arm)],
     [at(-2.7, -2.7, height * 0.5), at(2.7, -2.7, height * 0.5), at(2.7, 2.7, height * 0.5), at(-2.7, 2.7, height * 0.5), at(-2.7, -2.7, height * 0.5)],
+    [at(-4.2, -4.2, height * 0.22), at(4.2, -4.2, height * 0.68)],
+    [at(4.2, -4.2, height * 0.22), at(-4.2, -4.2, height * 0.68)],
+    [at(-4.2, 4.2, height * 0.22), at(4.2, 4.2, height * 0.68)],
+    [at(4.2, 4.2, height * 0.22), at(-4.2, 4.2, height * 0.68)],
   ];
 }

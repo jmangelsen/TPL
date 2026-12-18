@@ -472,7 +472,6 @@ type SeatedPath = {
   source?: string;
   sourceDate?: string | null;
 };
-type SeatedRing = { ring: [number, number, number][] };
 type SeatedWater = {
   polygon: [number, number, number][][];
   ecology?: 'wetland' | 'lake';
@@ -534,11 +533,69 @@ function publish(next: Layer[]): void {
   layerCache = next;
   const conductors = next.find((layer) => layer.id === 'tpl-place-conductors');
   const data = (conductors?.props as { data?: unknown[] } | undefined)?.data;
-  const live = Array.isArray(data) && data.length > 0;
+  const structures = next.some((layer) => {
+    const id = String(layer.id);
+    if (!/tpl-place-(lattice|monopole|h-frame|tower-mark)/.test(id)) return false;
+    const rows = (layer.props as { data?: unknown[] } | undefined)?.data;
+    return Array.isArray(rows) && rows.length > 0;
+  });
+  const live = Array.isArray(data) && data.length > 0 && structures;
   const changed = live !== transmissionLines;
   transmissionLines = live;
   for (const listener of listeners) listener();
   if (changed) for (const listener of lineListeners) listener();
+}
+
+type YardMap = {
+  getSource?: (id: string) => { setData?: (data: unknown) => void } | undefined;
+  addSource?: (id: string, spec: unknown) => void;
+  getLayer?: (id: string) => unknown;
+  addLayer?: (layer: unknown, before?: string) => void;
+};
+
+function yardFeature(id: string, kind: string, height: number, ring: LngLat[]) {
+  if (ring.length < 3) return null;
+  const coords = ring.map(([lng, lat]) => [lng, lat]);
+  const first = coords[0];
+  const last = coords[coords.length - 1];
+  if (first[0] !== last[0] || first[1] !== last[1]) coords.push([first[0], first[1]]);
+  return {
+    type: 'Feature',
+    properties: { id, kind, height },
+    geometry: { type: 'Polygon', coordinates: [coords] },
+  };
+}
+
+/** Mapped substation and plant footprints as MapLibre volumes. Deck pads were not reaching the local preview. */
+function syncMappedYards(map: YardMap, extract: PlaceExtract | null): void {
+  if (typeof map.getSource !== 'function' || typeof map.addSource !== 'function' || typeof map.addLayer !== 'function' || typeof map.getLayer !== 'function') return;
+  const features = extract ? [
+    ...extract.substations.flatMap((sub) => {
+      const feature = yardFeature(`sub-${sub.id}`, 'substation', 6, sub.geom);
+      return feature ? [feature] : [];
+    }),
+    ...extract.utilities.flatMap((site) => {
+      const feature = yardFeature(`yard-${site.id}`, 'yard', 8, site.geom);
+      return feature ? [feature] : [];
+    }),
+  ] : [];
+  const data = { type: 'FeatureCollection', features };
+  const existing = map.getSource('tpl-place-yards');
+  if (existing?.setData) existing.setData(data);
+  else map.addSource('tpl-place-yards', { type: 'geojson', data });
+  if (!map.getLayer('tpl-place-yard-volume')) {
+    const anchor = map.getLayer('waterway') ? 'waterway' : map.getLayer('water') ? 'water' : undefined;
+    map.addLayer({
+      id: 'tpl-place-yard-volume',
+      type: 'fill-extrusion',
+      source: 'tpl-place-yards',
+      paint: {
+        'fill-extrusion-color': ['match', ['get', 'kind'], 'yard', '#6a727c', '#8b939c'],
+        'fill-extrusion-height': ['get', 'height'],
+        'fill-extrusion-opacity': 0.94,
+      },
+    }, anchor);
+  }
 }
 
 /** Lamps, local water, substations, and lines that have no mapped structures. */
@@ -549,6 +606,7 @@ export function syncPlaceLayers(map: { getBounds: () => { getWest: () => number;
   if (!place) {
     if (layerCache.length) publish([]);
     syncPlaceNoteLayer(map, []);
+    syncMappedYards(map as YardMap, null);
     return;
   }
   const zoom = map.getZoom();
@@ -558,6 +616,7 @@ export function syncPlaceLayers(map: { getBounds: () => { getWest: () => number;
   const key = `${place.id}|${waterClock(depth)}|${Math.round(zoom)}|${exaggeration.toFixed(2)}|${map.getCenter().lng.toFixed(2)}|${map.getCenter().lat.toFixed(2)}|read2`;
   if (key === layerKey && layerCache.length) return;
   void loadPlace(place).then((extract) => {
+    syncMappedYards(map as YardMap, extract);
     const terrain = (lng: number, lat: number) => sampleSeatingTerrain(map as never, lng, lat);
     const center = map.getCenter();
     const lamps: SeatedLamp[] = [];
@@ -686,22 +745,10 @@ export function syncPlaceLayers(map: { getBounds: () => { getWest: () => number;
       noted.add(cell);
       notes.push({ position: [at[0], at[1], at[2] + 14], text: NOTE });
     }
-    const yards: SeatedRing[] = [];
-    for (const site of extract.utilities) {
-      const path = seatPath(site.geom, terrain, 0.4);
-      if (!path || path.length < 3) continue;
-      const closed = path[0][0] === path[path.length - 1][0] && path[0][1] === path[path.length - 1][1] ? path : [...path, path[0]];
-      yards.push({ ring: closed });
-    }
-    const subs: SeatedRing[] = [];
     const subLabels: NoteRow[] = [];
     for (const sub of extract.substations) {
       const path = seatPath(sub.geom, terrain, 0.5);
       if (!path) continue;
-      if (path.length >= 3) {
-        const closed = path[0][0] === path[path.length - 1][0] ? path : [...path, path[0]];
-        subs.push({ ring: closed });
-      }
       const at = path[0];
       subLabels.push({ lng: at[0], lat: at[1], text: primaryName(sub.name) || 'Substation', kind: 'named', sort: 3 });
     }
@@ -759,11 +806,11 @@ export function syncPlaceLayers(map: { getBounds: () => { getWest: () => number;
         pickable: false,
         billboard: true,
         widthUnits: 'pixels',
-        widthMinPixels: 1.5,
-        widthMaxPixels: 2.2,
+        widthMinPixels: 2.6,
+        widthMaxPixels: 3.4,
         getPath: (row) => row.path,
-        getColor: (row) => row.color,
-        getWidth: 1.6,
+        getColor: () => [228, 232, 236, 255],
+        getWidth: 2.8,
       }),
       new PathLayer<SeatedPath>({
         id: 'tpl-place-conductors',
@@ -835,34 +882,7 @@ export function syncPlaceLayers(map: { getBounds: () => { getWest: () => number;
         getColor: (row) => row.color,
         getWidth: (row) => row.width,
       }),
-      new PolygonLayer<SeatedRing>({
-        id: 'tpl-place-utility',
-        data: yards,
-        extruded: true,
-        filled: true,
-        stroked: true,
-        pickable: false,
-        getElevation: 8,
-        getPolygon: (row) => row.ring,
-        getFillColor: [62, 66, 72, 230],
-        getLineColor: [140, 148, 156, 200],
-        getLineWidth: 1.1,
-        lineWidthUnits: 'pixels',
-      }),
-      new PolygonLayer<SeatedRing>({
-        id: 'tpl-place-substation',
-        data: subs,
-        extruded: true,
-        filled: true,
-        stroked: true,
-        pickable: false,
-        getElevation: 6,
-        getPolygon: (row) => row.ring,
-        getFillColor: [88, 92, 98, 230],
-        getLineColor: [176, 182, 188, 210],
-        getLineWidth: 1.4,
-        lineWidthUnits: 'pixels',
-      }),
+      // The deck pads lit as a black slab over the mapped yard. The MapLibre volume is the pad.
       new PathLayer<SeatedPath>({
         id: 'tpl-place-unmapped',
         data: unmapped,
