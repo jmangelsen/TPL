@@ -82,6 +82,7 @@ test('a waterway takes the NHD name when that service answers, and a miss does n
     nlcd: { code: 95, label: 'Emergent Herbaceous Wetlands' },
   });
   assert.equal(answered.title, 'Saint Vrain Creek');
+  assert.equal(answered.headline, undefined);
   assert.equal(answered.rows?.find((row) => row.label === 'NLCD class')?.value, 'Emergent Herbaceous Wetlands');
   assert.equal(answered.rows?.find((row) => row.label === 'Habitat population')?.value, 'unavailable');
   const forest = ecologyCard({
@@ -92,6 +93,8 @@ test('a waterway takes the NHD name when that service answers, and a miss does n
     mappedSource: 'OpenStreetMap',
     nlcd: { code: 42, label: 'Evergreen Forest' },
   });
+  assert.equal(forest.title, 'Forest');
+  assert.equal(forest.headline, undefined);
   assert.equal(forest.rows?.find((row) => row.label === 'NLCD class')?.value, 'Evergreen Forest');
   assert.equal(forest.rows?.find((row) => row.label === 'NLCD code')?.value, '42');
   assert.equal(forest.rows?.find((row) => row.label === 'Species population')?.value, 'unavailable');

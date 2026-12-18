@@ -3,7 +3,7 @@ import type { Map as MaplibreMap } from 'maplibre-gl';
 /** MapLibre extrusion. Deck masses were not reaching the local preview. */
 export const BUILDING_VOLUME_ID = 'tpl-building-volume';
 
-const NIGHT_MASS = '#465060';
+const NIGHT_MASS = '#526070';
 const DAY_MASS = '#8d98a4';
 
 /**

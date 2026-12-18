@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { MODEL_NATIVE_HEIGHT } from './gltf.ts';
-import { towerMarks } from './towerMark.ts';
+import { markStaysLocal, towerMarks } from './towerMark.ts';
 
 test('a lattice mark stays at the mapped height and the mapped footprint', () => {
   const height = 40;
@@ -24,4 +24,6 @@ test('a lattice mark stays at the mapped height and the mapped footprint', () =>
   assert.ok(Math.abs(maxZ - 1540) < 0.05, `top ${maxZ}`);
   assert.ok(Math.abs(minZ - 1500) < 0.05, `foot ${minZ}`);
   assert.ok(maxZ - minZ <= height + 0.05);
+  assert.ok(marks.every(markStaysLocal));
+  assert.equal(markStaysLocal([[-105.1, 40.16, 1500], [0, 0, 1500]]), false);
 });

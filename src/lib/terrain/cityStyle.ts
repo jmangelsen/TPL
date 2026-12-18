@@ -251,10 +251,10 @@ export function ribbonPixels(widthM: number, lat: number, zoom: number): number 
 export function roadMinPixels(cls: string, zoom: number): { fill: number; casing: number } {
   const z = Number.isFinite(zoom) ? zoom : 13;
   const span = Math.min(1, Math.max(0, (z - 14) / 1.25));
-  const wide = cls === 'motorway' || cls === 'trunk' ? 3.6
-    : cls === 'primary' || cls === 'secondary' ? 3.0
-    : cls === 'tertiary' ? 2.6
-    : 2.2;
+  const wide = cls === 'motorway' || cls === 'trunk' ? 6.4
+    : cls === 'primary' || cls === 'secondary' ? 5.6
+    : cls === 'tertiary' ? 4.8
+    : 4.4;
   const fill = wide + (0.55 - wide) * span;
   const casing = fill + 1.35 + (0.25 - 1.35) * span;
   return { fill, casing };
@@ -275,12 +275,12 @@ export function settledRoadNight(followUp: number, fullNight: boolean): number {
  * step lighter than residential. Yellow and orange stay with the voltage bands.
  */
 export const NIGHT_ROAD: Record<string, [number, number, number]> = {
-  motorway: [176, 160, 142],
-  trunk: [172, 156, 140],
-  primary: [168, 154, 138],
-  secondary: [158, 144, 128],
-  tertiary: [152, 138, 124],
-  residential: [148, 134, 120],
+  motorway: [186, 158, 132],
+  trunk: [180, 154, 130],
+  primary: [176, 152, 130],
+  secondary: [168, 144, 126],
+  tertiary: [164, 140, 124],
+  residential: [158, 136, 122],
 };
 
 export function nightRoadRgb(cls: string): [number, number, number] {

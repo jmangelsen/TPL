@@ -543,9 +543,9 @@ const txColorExpr = (): ExpressionSpecification => [
 
     // 2. Transmission Visibility & Filtering
     const txLayers = TX_BAND_DEFS.flatMap(b => [`tx-${b.id}`, `tx-glow-${b.id}`]);
-    const linesLive = grid3d.linesLive || placeLines;
-    // Once the catenary is drawing, the flat voltage stroke stays hidden. A stuck
-    // "moving" flag was leaving the yellow line under the wires.
+    // A 40 m tower at zoom 13 is a few pixels. The voltage stroke stays until the
+    // mesh is close enough to read, so the corridor is not only a row of ticks.
+    const linesLive = viewZoom >= 15.2 && (grid3d.linesLive || placeLines);
     const ribbonsOff = flatLinesHidden(mode3d, linesLive, false, viewZoom);
     const flatStrength = flatLineStrength(mode3d, linesLive, false, viewZoom);
 

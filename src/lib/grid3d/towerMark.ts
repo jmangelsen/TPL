@@ -64,3 +64,21 @@ export function towerMarks(row: MarkedTower): [number, number, number][][] {
     [at(4.2, 4.2, height * 0.22), at(-4.2, 4.2, height * 0.68)],
   ];
 }
+
+/** A member line that jumps across the map is a bad seat, not a tower. Drop it. */
+export function markStaysLocal(path: [number, number, number][]): boolean {
+  if (path.length < 2) return false;
+  let minLng = Infinity;
+  let maxLng = -Infinity;
+  let minLat = Infinity;
+  let maxLat = -Infinity;
+  for (const [lng, lat, z] of path) {
+    if (!Number.isFinite(lng) || !Number.isFinite(lat) || !Number.isFinite(z)) return false;
+    if (Math.abs(lng) > 180 || Math.abs(lat) > 90) return false;
+    minLng = Math.min(minLng, lng);
+    maxLng = Math.max(maxLng, lng);
+    minLat = Math.min(minLat, lat);
+    maxLat = Math.max(maxLat, lat);
+  }
+  return maxLng - minLng < 0.002 && maxLat - minLat < 0.002;
+}

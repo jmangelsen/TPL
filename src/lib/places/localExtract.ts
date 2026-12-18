@@ -14,7 +14,7 @@ import type { Layer } from '@deck.gl/core';
 import { PathLayer, PolygonLayer } from '@deck.gl/layers';
 import { ScenegraphLayer, SimpleMeshLayer } from '@deck.gl/mesh-layers';
 import { modelAsset } from '../grid3d/gltf';
-import { towerMarks } from '../grid3d/towerMark';
+import { markStaysLocal, towerMarks } from '../grid3d/towerMark';
 import { isLocalDistributionSpan, seatMappedStructures, type SeatedStructure } from './placeStructures';
 import type { SpanDraft, TowerDraft } from '../grid3d/assemble';
 import { bearingDeg, haversineM, polylineLengthM, type BBox, type LngLat } from '../grid3d/geo';
@@ -663,7 +663,7 @@ export function syncPlaceLayers(map: { getBounds: () => { getWest: () => number;
       riparian.push({
         path,
         width: Math.max(width * 9, 14),
-        color: depth >= 0.5 ? [36, 118, 68, 220] : [42, 124, 74, 180],
+        color: depth >= 0.5 ? [24, 72, 48, 150] : [32, 86, 56, 140],
         ecology: 'waterway',
         name: way.name ?? null,
         source: extract.source,
@@ -747,10 +747,10 @@ export function syncPlaceLayers(map: { getBounds: () => { getWest: () => number;
     }
     const subLabels: NoteRow[] = [];
     for (const sub of extract.substations) {
-      const path = seatPath(sub.geom, terrain, 0.5);
-      if (!path) continue;
-      const at = path[0];
-      subLabels.push({ lng: at[0], lat: at[1], text: primaryName(sub.name) || 'Substation', kind: 'named', sort: 3 });
+      if (sub.geom.length < 1) continue;
+      // The first vertex is often the corner a tower stands on. The north edge sits off that structure.
+      const north = sub.geom.reduce((best, point) => (point[1] > best[1] ? point : best), sub.geom[0]);
+      subLabels.push({ lng: north[0], lat: north[1], text: primaryName(sub.name) || 'Substation', kind: 'named', sort: 3 });
     }
     const utilLabels: NoteRow[] = [];
     for (const site of extract.utilities) {
@@ -802,14 +802,14 @@ export function syncPlaceLayers(map: { getBounds: () => { getWest: () => number;
       ...structureLayers,
       new PathLayer<{ path: [number, number, number][]; color: [number, number, number, number] }>({
         id: 'tpl-place-tower-mark',
-        data: seatedStructures.structures.flatMap((row) => towerMarks(row).map((path) => ({ path, color: row.color }))),
+        data: seatedStructures.structures.flatMap((row) => towerMarks(row).filter(markStaysLocal).map((path) => ({ path, color: row.color }))),
         pickable: false,
         billboard: true,
         widthUnits: 'pixels',
         widthMinPixels: 2.6,
         widthMaxPixels: 3.4,
         getPath: (row) => row.path,
-        getColor: () => [228, 232, 236, 255],
+        getColor: () => [176, 182, 190, 230],
         getWidth: 2.8,
       }),
       new PathLayer<SeatedPath>({

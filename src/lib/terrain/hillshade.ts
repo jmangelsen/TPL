@@ -96,13 +96,13 @@ function shadePaint(): {
   exaggeration: number;
 } {
   const moon = sunNight > 0.55;
-  const base = moon ? 0.78 : reliefOn ? RIDGE_SHADE : 0.42;
+  const base = moon ? 0.58 : reliefOn ? RIDGE_SHADE : 0.42;
   return {
     direction: ((sunDirection % 360) + 360) % 360,
-    altitude: moon ? Math.max(32, Math.min(42, sunAltitude)) : Math.max(32, Math.min(48, sunAltitude)),
-    shadow: moon ? 'rgba(6, 10, 18, 0.46)' : RIDGE_SHADOW,
-    highlight: moon ? 'rgba(214, 220, 228, 0.2)' : RIDGE_HIGHLIGHT,
-    accent: moon ? 'rgba(120, 128, 136, 0.2)' : RIDGE_ACCENT,
+    altitude: moon ? Math.max(28, Math.min(36, sunAltitude)) : Math.max(32, Math.min(48, sunAltitude)),
+    shadow: moon ? 'rgba(4, 8, 14, 0.52)' : RIDGE_SHADOW,
+    highlight: moon ? 'rgba(186, 194, 204, 0.05)' : RIDGE_HIGHLIGHT,
+    accent: moon ? 'rgba(70, 78, 88, 0.12)' : RIDGE_ACCENT,
     exaggeration: clampHillshadeExaggeration(base * getVisualFilters().terrainShade),
   };
 }

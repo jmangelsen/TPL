@@ -752,7 +752,7 @@ function publishMasses(map: MapLibreMap, night: number): void {
   // Hide the stock stroke only once a ribbon is actually on the mesh.
   // An empty ribbon set used to leave the foothills with no roads at all.
   // Roads off hides both the ribbons and the stock stroke.
-  suppressStock(map, zoom, roadsOn && roads.fills.length === 0);
+  suppressStock(map, zoom, roadsOn && (zoom < 15 || roads.fills.length === 0));
   const surfaceLayers = surface?.layers ?? [];
   if (zoom < STREET_MIN_ZOOM) {
     syncCorridors(map, zoom, [], center.lng, center.lat);
@@ -1187,7 +1187,7 @@ function refresh(map: MapLibreMap): void {
   if (!sceneOn || !map.getStyle()) return;
   try {
     dropPixelStreets(map);
-    suppressStock(map, map.getZoom(), roadsOn && !roadRibbonsDrawn());
+    suppressStock(map, map.getZoom(), roadsOn && (map.getZoom() < 15 || !roadRibbonsDrawn()));
     if (buildingsOn && map.getZoom() >= MASS_MIN_ZOOM && !BUILDING_FACADE_TEXTURE) stockRoadNames(map, false);
     legibleRoadNames(map);
     const center = map.getCenter();
@@ -1251,7 +1251,7 @@ function hook(map: MapLibreMap): void {
     const hide = map.getZoom() >= STREET_MIN_ZOOM;
     if (hide === stockHidden) return;
     stockHidden = hide;
-    suppressStock(map, map.getZoom(), roadsOn && !roadRibbonsDrawn());
+    suppressStock(map, map.getZoom(), roadsOn && (map.getZoom() < 15 || !roadRibbonsDrawn()));
   });
   map.on('sourcedata', (event) => {
     if (!sceneOn) return;
@@ -1290,7 +1290,7 @@ export function syncCityScene(map: MapLibreMap, night = nightT, fromLighting = f
   hook(map);
   try {
     dropPixelStreets(map);
-    suppressStock(map, map.getZoom(), roadsOn && !roadRibbonsDrawn());
+    suppressStock(map, map.getZoom(), roadsOn && (map.getZoom() < 15 || !roadRibbonsDrawn()));
   } catch (err) {
     console.warn('[city] streets skipped', err);
   }

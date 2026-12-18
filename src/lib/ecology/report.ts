@@ -254,7 +254,6 @@ export function ecologyCard(input: {
     title: name || TITLE[kind],
     subtitle: TITLE[kind],
     accent: ACCENT[kind],
-    headline: name || TITLE[kind],
     metrics: [],
     lngLat: [input.lng, input.lat],
     screenPoint: input.screen,

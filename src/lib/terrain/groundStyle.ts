@@ -76,7 +76,7 @@ export const GROUND_PAINT: Record<GroundClock, GroundPaint> = {
     park: '#1e3a30',
     residential: '#1a2430',
     industrial: '#161e28',
-    road: '#c4b49c',
+    road: '#d2b898',
   },
 };
 
@@ -114,7 +114,7 @@ function landcoverOpacity(night: number): unknown[] {
 /** Cities stay opaque. Woods, wetland, and rock stay the analysis colors at night. */
 function landuseOpacity(night: number): unknown[] {
   const nightish = night >= 0.55;
-  const wild = nightish ? 0.72 : 0.38;
+  const wild = nightish ? 0.32 : 0.38;
   return [
     'match', ['get', 'class'],
     'residential', 1,
@@ -247,7 +247,7 @@ export function ensureVectorGround(map: MaplibreMap, night = 0): void {
     try {
       map.setPaintProperty(layer.id, 'line-color', casing ? '#4a433c' : paint.road);
       if (!casing) {
-        map.setPaintProperty(layer.id, 'line-width', ['interpolate', ['linear'], ['zoom'], 12, 2.8, 15, 4.4, 17, 5.2]);
+        map.setPaintProperty(layer.id, 'line-width', ['interpolate', ['linear'], ['zoom'], 12, 4.6, 14, 5.4, 17, 3.2]);
       }
     } catch { /* optional */ }
   }
