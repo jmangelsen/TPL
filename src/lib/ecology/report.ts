@@ -191,8 +191,11 @@ export function ecologyCard(input: {
   nwi?: NwiRecord | null;
   nhd?: NhdRecord | null;
   nlcd?: NlcdRecord | null;
+  /** True while the public service has not answered yet. A miss after that stays unavailable. */
+  pending?: boolean;
 }): InspectedFeature {
   const { kind } = input;
+  const untilFetched = (ready: boolean, value: string): string => (ready ? value : input.pending ? 'Loading' : 'unavailable');
   const rows: InspectedFeature['rows'] = [];
   const name = kind === 'waterway'
     ? (input.nhd?.name || input.mappedName || input.nwi?.type || null)
@@ -205,9 +208,9 @@ export function ecologyCard(input: {
       { label: 'Area', value: formatAcres(input.nwi?.acres) },
       { label: 'Source', value: input.nwi ? 'USFWS National Wetlands Inventory' : published(input.mappedSource) },
       { label: 'Source date', value: 'unavailable' },
-      { label: 'NLCD class', value: published(input.nlcd ? (input.nlcd.label ?? null) : null) },
-      { label: 'NLCD source', value: input.nlcd?.code != null ? 'USGS NLCD 2021 Land Cover' : 'unavailable' },
-      { label: 'NLCD date', value: input.nlcd?.code != null ? '2021' : 'unavailable' },
+      { label: 'NLCD class', value: untilFetched(input.nlcd?.code != null, published(input.nlcd?.label)) },
+      { label: 'NLCD source', value: untilFetched(input.nlcd?.code != null, 'USGS NLCD 2021 Land Cover') },
+      { label: 'NLCD date', value: untilFetched(input.nlcd?.code != null, '2021') },
       { label: 'Species population', value: 'unavailable' },
     );
   } else if (kind === 'waterway') {
@@ -228,10 +231,10 @@ export function ecologyCard(input: {
       { label: 'Mapped cover', value: published(input.mappedClass ?? 'wood') },
       { label: 'Mapped source', value: published(input.mappedSource ?? 'OpenStreetMap') },
       { label: 'Mapped date', value: published(input.mappedDate) },
-      { label: 'NLCD class', value: published(input.nlcd?.label) },
-      { label: 'NLCD code', value: published(input.nlcd?.code) },
-      { label: 'Source', value: input.nlcd?.code != null ? 'USGS NLCD 2021 Land Cover' : 'unavailable' },
-      { label: 'Source date', value: input.nlcd?.code != null ? '2021' : 'unavailable' },
+      { label: 'NLCD class', value: untilFetched(input.nlcd?.code != null, published(input.nlcd?.label)) },
+      { label: 'NLCD code', value: untilFetched(input.nlcd?.code != null, published(input.nlcd?.code)) },
+      { label: 'Source', value: untilFetched(input.nlcd?.code != null, 'USGS NLCD 2021 Land Cover') },
+      { label: 'Source date', value: untilFetched(input.nlcd?.code != null, '2021') },
       { label: 'Stand area', value: 'unavailable' },
       { label: 'Species population', value: 'unavailable' },
     );

@@ -228,8 +228,9 @@ export function useGrid3dAssets(opts: {
       const terrain = (lng: number, lat: number) => sampleSeatingTerrain(live, lng, lat);
       const center = live.getCenter();
       const bboxKey = `${center.lng.toFixed(3)}:${center.lat.toFixed(3)}:${zoom.toFixed(1)}:${opts.plantsVisible}:${opts.transmissionVisible}`;
+      const canvas = live.getCanvas();
       const scene = runtime.seatBundle(snapshot.bundle, {
-        bbox: groundBBox(center.lng, center.lat, zoom, 1, 1),
+        bbox: groundBBox(center.lng, center.lat, zoom, canvas?.clientWidth || 0, canvas?.clientHeight || 0),
         bands: opts.bands,
         techOn: opts.techOn,
         plantsVisible: opts.plantsVisible,
@@ -237,13 +238,25 @@ export function useGrid3dAssets(opts: {
         eia: opts.plants,
       }, terrain, bboxKey, zoom);
       if (dead || token !== generation) return false;
-      if (!scene.ready && scene.towers.length + scene.wires.length === 0) {
+      const drawn = scene.towers.length + scene.wires.length + scene.plants.length + scene.turbines.length;
+      if (!scene.ready && drawn === 0) {
+        let meshDrawn = false;
+        try {
+          const elev = live.queryTerrainElevation?.([center.lng, center.lat]);
+          meshDrawn = typeof elev === 'number' && Number.isFinite(elev);
+        } catch { /* terrain still settling */ }
+        const held = lastScene && (lastScene.towers.length + lastScene.wires.length + lastScene.plants.length) > 0;
+        if (held && meshDrawn) {
+          setNote('');
+          return false;
+        }
         coveredPaths = [];
         const count = refreshFallback(live);
         setLinesLive(count > 0);
         setGrid3dDeckLayers(extra);
         try { seatBuildingsUnderLines(live); } catch { /* style still loading */ }
-        setNote(count > 0 ? '' : 'Waiting for terrain tiles…');
+        const centerSeated = terrain(center.lng, center.lat) != null || meshDrawn;
+        setNote(count > 0 || centerSeated ? '' : 'Waiting for terrain tiles…');
         return false;
       }
       coveredPaths = scene.coveredPaths;

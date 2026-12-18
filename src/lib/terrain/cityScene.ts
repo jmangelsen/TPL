@@ -614,6 +614,24 @@ function plantCover(map: MapLibreMap): (lng: number, lat: number) => boolean {
   return (lng, lat) => rings.some((ring) => pointInRing(lng, lat, ring));
 }
 
+function ringIsRound(ring: LngLat[]): boolean {
+  if (ring.length < 8) return false;
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minY = Infinity;
+  let maxY = -Infinity;
+  for (const [lng, lat] of ring) {
+    if (lng < minX) minX = lng;
+    if (lng > maxX) maxX = lng;
+    if (lat < minY) minY = lat;
+    if (lat > maxY) maxY = lat;
+  }
+  const w = maxX - minX;
+  const h = maxY - minY;
+  if (w <= 0 || h <= 0) return false;
+  return Math.max(w, h) / Math.min(w, h) < 1.35;
+}
+
 function heightOf(props: Record<string, unknown> | null | undefined): { lift: number; height: number } {
   const top = Number(props?.render_height);
   const base = Number(props?.render_min_height);
@@ -871,15 +889,18 @@ function publishMasses(map: MapLibreMap, night: number): void {
     const graded = seatFootprint(item.ring, terrain);
     const point = graded ? graded.padElev : seatOnTerrain(item.center[0], item.center[1], terrain);
     if (point == null) continue;
-    const { lift, height } = heightOf(item.props);
-    const base = point + lift + BUILDING_CLEAR_M;
-    const spill = spillAt(item.center[0], item.center[1]);
+    const baseSpill = spillAt(item.center[0], item.center[1]);
     const open = item.ring.length > 1 && item.ring[0][0] === item.ring[item.ring.length - 1][0] && item.ring[0][1] === item.ring[item.ring.length - 1][1]
       ? item.ring.slice(0, -1)
       : item.ring;
+    const sized = heightOf(item.props);
+    let height = sized.height;
+    const lift = sized.lift;
+    if (!Number.isFinite(Number(item.props?.render_height)) && ringIsRound(open) && height < 18) height = 18;
+    const base = point + lift + BUILDING_CLEAR_M;
     const verts = simplifyFootprint(open, 48);
     if (verts.length < 3) continue;
-    for (const band of wallBands(height, night, spill)) {
+    for (const band of wallBands(height, night, baseSpill)) {
       slices.push({
         ring: verts.map(([lng, lat]) => [lng, lat, base + band.fromM]),
         height: band.heightM + 0.08,

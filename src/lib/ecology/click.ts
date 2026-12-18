@@ -56,6 +56,7 @@ export function inspectEcology(
       mappedClass: deckKind,
       mappedSource: object?.source ?? 'OpenStreetMap',
       mappedDate: object?.sourceDate ?? null,
+      pending: true,
     });
   }
   const hit = pickEcology(collect(map, ids, x, y, 12));
@@ -100,6 +101,7 @@ function cardFromFeature(
       code: props.ATTRIBUTE ? String(props.ATTRIBUTE) : null,
       acres: Number.isFinite(acres) ? acres : null,
     } : null,
+    pending: true,
   });
 }
 

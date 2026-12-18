@@ -27,12 +27,12 @@ export function syncRangePhoto(map: Map, night: number): void {
     }
   }
   const fullNight = night >= 0.72;
-  const opacity = fullNight ? 1 : night >= 0.28 ? 0.55 : 0.4;
-  // Night stays dark slate. Contrast is only enough to separate rock from forest, not enough to clip a ridge to white.
-  const brightness = fullNight ? 0.5 : night >= 0.28 ? 0.7 : 0.78;
-  const saturation = fullNight ? -0.35 : -0.04;
-  const contrast = fullNight ? 0.14 : 0.06;
-  const brightnessMin = fullNight ? 0.02 : 0;
+  // Night is the analysis ground. The photograph stays under the veil as a dark texture, not a daytime picture.
+  const opacity = fullNight ? 0.22 : night >= 0.28 ? 0.4 : 0.4;
+  const brightness = fullNight ? 0.16 : night >= 0.28 ? 0.55 : 0.78;
+  const saturation = fullNight ? -0.85 : -0.04;
+  const contrast = fullNight ? 0.02 : 0.06;
+  const brightnessMin = 0;
   const clock = `${fullNight ? 'night' : night >= 0.28 ? 'dusk' : 'day'}|${opacity}|${brightness}|${contrast}`;
   if (!map.getLayer(RANGE_PHOTO_LAYER)) {
     const before = map.getLayer('tpl-landcover') ? 'tpl-landcover' : map.getLayer('water') ? 'water' : undefined;

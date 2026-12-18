@@ -2,7 +2,18 @@ import type { InspectedFeature } from '../../components/map/InfoCard';
 import { ecologyCard, readNhd, readNlcd, readNwi, type EcologyKind, type NhdRecord, type NlcdRecord, type NwiRecord } from './report';
 import { publicEcologyUrl, type EcologyService } from './sources';
 
-async function fetchService(kind: EcologyService, lng: number, lat: number): Promise<unknown> {
+function publishedHit(kind: EcologyService, payload: unknown): boolean {
+  if (!payload) return false;
+  if (kind === 'nlcd') return readNlcd(payload).code != null;
+  if (kind === 'nwi') {
+    const row = readNwi(payload);
+    return row.code != null || row.type != null;
+  }
+  const row = readNhd(payload);
+  return row.name != null || row.ftype != null;
+}
+
+async function fetchOnce(kind: EcologyService, lng: number, lat: number): Promise<unknown> {
   const local = `/api/ecology?kind=${kind}&lng=${lng}&lat=${lat}`;
   try {
     const res = await fetch(local);
@@ -10,9 +21,24 @@ async function fetchService(kind: EcologyService, lng: number, lat: number): Pro
   } catch {
     /* same-origin proxy missing; try the public service */
   }
-  const res = await fetch(publicEcologyUrl(kind, lng, lat));
-  if (!res.ok) return null;
-  return await res.json();
+  try {
+    const res = await fetch(publicEcologyUrl(kind, lng, lat));
+    if (res.ok) return await res.json();
+  } catch {
+    /* public service missed this attempt */
+  }
+  return null;
+}
+
+/** Phone and desktop share this fetch. A miss is retried before a field is called unpublished. */
+async function fetchService(kind: EcologyService, lng: number, lat: number): Promise<unknown> {
+  let last: unknown = null;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    last = await fetchOnce(kind, lng, lat);
+    if (publishedHit(kind, last)) return last;
+    if (attempt < 2) await new Promise((resolve) => setTimeout(resolve, 350 * (attempt + 1)));
+  }
+  return last;
 }
 
 export async function enrichEcology(card: InspectedFeature, fetchJson: typeof fetchService = fetchService): Promise<InspectedFeature> {

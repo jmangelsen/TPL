@@ -2,7 +2,7 @@ import type { Layer } from '@deck.gl/core';
 import { PathLayer, PolygonLayer, ScatterplotLayer } from '@deck.gl/layers';
 import { ScenegraphLayer, SimpleMeshLayer } from '@deck.gl/mesh-layers';
 import { GRID3D_LAYER_IDS } from './ids';
-import { buildModelMesh, modelAsset, type ModelKind } from './gltf';
+import { buildModelMesh, MODEL_NATIVE_HEIGHT, modelAsset, type ModelKind } from './gltf';
 import { detailFade } from './lod';
 import { plantRgba, plantShadeRgba } from './styleAdapter';
 import { STANDARD_MATERIAL } from '../seating';
@@ -134,7 +134,20 @@ export function conductorPixels(widthM: number, lat: number, zoom: number): numb
 }
 
 const towerPosition = (row: SeatedTower) => row.position;
-const towerScale = (row: SeatedTower) => [row.scale, row.scale, row.scale] as [number, number, number];
+
+/**
+ * A true-height lattice is only a few pixels at the city camera. Lift it just
+ * enough to read, and leave a close view at the mapped height.
+ */
+export function towerScreenScale(row: SeatedTower, zoom: number): [number, number, number] {
+  const lat = row.position[1] ?? 40;
+  const mpp = (156543.03392 * Math.cos((lat * Math.PI) / 180)) / 2 ** zoom;
+  const native = MODEL_NATIVE_HEIGHT[row.model] || 40;
+  const px = mpp > 0 ? (row.scale * native) / mpp : 20;
+  const boost = px < 14 ? Math.min(2.2, 14 / Math.max(px, 3)) : 1;
+  const scale = row.scale * boost;
+  return [scale, scale, scale];
+}
 const towerColor = (row: SeatedTower) => row.color;
 const towerOrientation = (row: SeatedTower): [number, number, number] => [0, row.heading, 0];
 const wireGlowWidth = (row: SeatedWire) => conductorWorldMeters(row.width) * 1.4;
@@ -174,7 +187,7 @@ export function staticGridLayers(scene: SeatedScene, zoom = 16, palette: PlantPa
     if (!id || !rows.length) continue;
     layers.push(modelLayer(id, kind, rows, {
       getPosition: towerPosition,
-      getScale: towerScale,
+      getScale: (row) => towerScreenScale(row, zoom),
       getColor: towerColor,
       getOrientation: towerOrientation,
       opacity: fade,

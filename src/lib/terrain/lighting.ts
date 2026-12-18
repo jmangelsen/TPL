@@ -141,11 +141,12 @@ export function sceneEffects(map: Map): LightingEffect[] {
     : dusk > 0.35
       ? [255, 168, 96]
       : [255, 246, 230];
-  const ambientColor: [number, number, number] = night > 0.55 ? [64, 78, 112] : [255, 244, 228];
+  const ambientColor: [number, number, number] = night > 0.55 ? [118, 128, 146] : [255, 244, 228];
   const ambient = new AmbientLight({
     color: ambientColor,
-    // High enough that a shadow map which misses the terrain cannot turn day into night.
-    intensity: night > 0.55 ? 0.58 : 0.62,
+    // High enough that a shadow map which misses the terrain cannot turn day into night,
+    // and a night lattice still reads as steel instead of a hole in the ground.
+    intensity: night > 0.55 ? 0.86 : 0.62,
   });
   const sun = new _SunLight({
     timestamp: date,

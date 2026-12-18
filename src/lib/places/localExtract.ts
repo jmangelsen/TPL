@@ -583,8 +583,8 @@ export function syncPlaceLayers(map: { getBounds: () => { getWest: () => number;
       });
       riparian.push({
         path,
-        width: Math.max(width * 6, 8),
-        color: depth >= 0.5 ? [18, 52, 40, 190] : [32, 78, 52, 160],
+        width: Math.max(width * 9, 14),
+        color: depth >= 0.5 ? [28, 78, 50, 220] : [32, 78, 52, 160],
         ecology: 'waterway',
         name: way.name ?? null,
         source: extract.source,
@@ -666,6 +666,13 @@ export function syncPlaceLayers(map: { getBounds: () => { getWest: () => number;
       noted.add(cell);
       notes.push({ position: [at[0], at[1], at[2] + 14], text: NOTE });
     }
+    const yards: SeatedRing[] = [];
+    for (const site of extract.utilities) {
+      const path = seatPath(site.geom, terrain, 0.4);
+      if (!path || path.length < 3) continue;
+      const closed = path[0][0] === path[path.length - 1][0] && path[0][1] === path[path.length - 1][1] ? path : [...path, path[0]];
+      yards.push({ ring: closed });
+    }
     const subs: SeatedRing[] = [];
     const subLabels: NoteRow[] = [];
     for (const sub of extract.substations) {
@@ -709,7 +716,13 @@ export function syncPlaceLayers(map: { getBounds: () => { getWest: () => number;
         console.warn(`[place] model ${kind}`, error);
       },
       getPosition: (row) => row.position,
-      getScale: (row) => [row.scale, row.scale, row.scale],
+      getScale: (row) => {
+        const mpp = (156543.03392 * Math.cos((row.position[1] * Math.PI) / 180)) / 2 ** zoom;
+        const px = mpp > 0 ? row.heightM / mpp : 20;
+        const boost = px < 14 ? Math.min(2.2, 14 / Math.max(px, 3)) : 1;
+        const scale = row.scale * boost;
+        return [scale, scale, scale] as [number, number, number];
+      },
       getColor: (row) => row.color,
       getOrientation: (row) => [0, row.heading, 0],
     }));
@@ -732,7 +745,7 @@ export function syncPlaceLayers(map: { getBounds: () => { getWest: () => number;
         billboard: false,
         pickable: false,
         widthUnits: 'meters',
-        widthMinPixels: 1,
+        widthMinPixels: 1.4,
         getPath: (row) => row.path,
         getColor: (row) => row.color,
         getWidth: (row) => row.width,
@@ -746,7 +759,7 @@ export function syncPlaceLayers(map: { getBounds: () => { getWest: () => number;
         pickable: true,
         getPolygonOffset: () => [-3, -3],
         getPolygon: (row) => row.polygon,
-        getFillColor: (row) => (row.ecology === 'wetland' ? (depth >= 0.5 ? [22, 72, 68, 210] : [28, 92, 86, 200]) : water.fill),
+        getFillColor: (row) => (row.ecology === 'wetland' ? (depth >= 0.5 ? [20, 78, 62, 225] : [28, 92, 86, 200]) : water.fill),
         getLineColor: water.edge,
         getLineWidth: 2.6,
         lineWidthUnits: 'pixels',
@@ -796,17 +809,31 @@ export function syncPlaceLayers(map: { getBounds: () => { getWest: () => number;
         getWidth: (row) => row.width,
       }),
       new PolygonLayer<SeatedRing>({
+        id: 'tpl-place-utility',
+        data: yards,
+        extruded: true,
+        filled: true,
+        stroked: true,
+        pickable: false,
+        getElevation: 8,
+        getPolygon: (row) => row.ring,
+        getFillColor: [62, 66, 72, 230],
+        getLineColor: [140, 148, 156, 200],
+        getLineWidth: 1.1,
+        lineWidthUnits: 'pixels',
+      }),
+      new PolygonLayer<SeatedRing>({
         id: 'tpl-place-substation',
         data: subs,
         extruded: true,
         filled: true,
         stroked: true,
         pickable: false,
-        getElevation: 2.4,
+        getElevation: 6,
         getPolygon: (row) => row.ring,
-        getFillColor: [92, 96, 102, 210],
-        getLineColor: [168, 174, 180, 200],
-        getLineWidth: 1.2,
+        getFillColor: [88, 92, 98, 230],
+        getLineColor: [176, 182, 188, 210],
+        getLineWidth: 1.4,
         lineWidthUnits: 'pixels',
       }),
       new PathLayer<SeatedPath>({
