@@ -6,7 +6,7 @@ import * as Cesium from 'cesium';
 import PrimitivePipeline from '@cesium/engine/Source/Scene/PrimitivePipeline.js';
 import ApproximateTerrainHeights from '@cesium/engine/Source/Core/ApproximateTerrainHeights.js';
 import { cesiumDegreesToMapPitch, cesiumPitchRadians, horizonSkyFraction, mapPitchToCesiumDegrees, poseToView, viewToPose } from './camera';
-import { glowBucket, planRoads, USES_BILLBOARD_LAMPS, USES_INTERSECTION_DISCS, jointsFor, clipRoadLine, ROAD_DRAPE_M, ROAD_GLOW_FADE_M, roadGlowAlpha, roadPixelScale, roadWidthPx, roadFarM, type GlowRun } from './glow';
+import { glowBucket, planRoads, USES_BILLBOARD_LAMPS, USES_INTERSECTION_DISCS, jointsFor, clipRoadLine, ROAD_DRAPE_M, ROAD_GLOW_FADE_M, roadGlowAlpha, roadPixelScale, roadWidthPx, roadFarM, buildRoadGlow, roadReloadKey, roadZoomFor, type GlowRun } from './glow';
 import {
   AMBER_CORE,
   BLOOM,
@@ -487,6 +487,45 @@ test('foreground roads stay lit and the horizon clip holds at city zoom', () => 
   }
   const street: [number, number][] = [[-105.1, 40.16], [-105.0996, 40.1603]];
   assert.ok(clipRoadLine(street, -105.1, 40.16).length >= 1);
+});
+
+test('longmont night builds arterial and residential roads when day flips to night without a camera move', () => {
+  const view = LONGMONT;
+  const pose = viewToPose(view, 900);
+  const away = haversineM([pose.cameraLon, pose.cameraLat], [view.lon, view.lat]);
+  assert.ok(pose.heightAboveTarget > 800 && pose.heightAboveTarget < 4000);
+  assert.ok(away > 1000 && away < roadFarM(view.zoom));
+  // A horizon pick reads zoom ~9 and would drop the city grid. The link zoom stays.
+  const zoom = roadZoomFor(view.zoom, 9.2, false);
+  assert.equal(zoom, 13.4);
+  assert.ok(zoom >= 11.8);
+  assert.equal(roadTileZoom(zoom), 13);
+  assert.equal(roadZoomFor(view.zoom, 15.2, true), 15.2);
+  const dayKey = roadReloadKey(zoom, view.lon, view.lat, view.pitch, view.bearing, 'day', true);
+  const nightKey = roadReloadKey(zoom, view.lon, view.lat, view.pitch, view.bearing, 'night', true);
+  assert.notEqual(dayKey, nightKey);
+  const roads = [
+    { cls: 'primary', name: 'Main St', line: [[-105.11, 40.15], [-105.095, 40.18]] as [number, number][], distM: 180 },
+    { cls: 'minor', name: '3rd Ave', line: [[-105.108, 40.164], [-105.096, 40.17]] as [number, number][], distM: 220 },
+    { cls: 'residential', name: 'Pratt St', line: [[-105.106, 40.162], [-105.097, 40.172]] as [number, number][], distM: 240 },
+  ];
+  const dropped = buildRoadGlow(roads, 9.2, 1, pose.cameraLon, pose.cameraLat);
+  assert.equal(dropped.filter((piece) => piece.bucket === 'neighborhood').length, 0);
+  const day = buildRoadGlow(roads, zoom, 0, pose.cameraLon, pose.cameraLat);
+  assert.ok(day.length >= 3);
+  assert.ok(day.every((piece) => !piece.night));
+  const night = buildRoadGlow(roads, zoom, 1, pose.cameraLon, pose.cameraLat);
+  const arterial = night.filter((piece) => piece.bucket === 'arterial');
+  const neighborhood = night.filter((piece) => piece.bucket === 'neighborhood');
+  assert.ok(arterial.length >= 1);
+  assert.ok(neighborhood.length >= 2);
+  for (const piece of [...arterial, ...neighborhood]) {
+    assert.equal(piece.night, true);
+    assert.ok(piece.line.length >= 2);
+    assert.ok(piece.corePx > 0);
+    assert.ok(piece.haloPx > 0);
+    assert.ok(piece.coreAlpha > 0.3);
+  }
 });
 
 test('x-ray keeps buried planning notes and drops mains without a source and date', () => {

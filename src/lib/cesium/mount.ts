@@ -30,11 +30,10 @@ import {
 } from './camera';
 import {
   ROAD_DRAPE_M,
-  clipRoadLine,
-  planRoads,
+  buildRoadGlow,
   roadDistance,
-  roadFarM,
-  roadWidthPx,
+  roadReloadKey,
+  roadZoomFor,
 } from './glow';
 import {
   AMBER_CORE,
@@ -360,6 +359,8 @@ export function mountCesium(
   let generation = 0;
   let active: AbortController | null = null;
   let timer = 0;
+  let inflightKey = '';
+  let lightDue = false;
   const listeners = new Map<string, Set<() => void>>();
 
   function emit(type: string) {
@@ -406,6 +407,11 @@ export function mountCesium(
       cameraLat: 0,
     }, canvasHeight());
   }
+  function settledView(): CameraView {
+    const picked = readView();
+    if (userMoved) return picked;
+    return { ...desired, zoom: roadZoomFor(desired.zoom, picked.zoom, false) };
+  }
   function pickLngLat(x: number, y: number): { lng: number; lat: number } | null {
     const ray = viewer.camera.getPickRay(new Cesium.Cartesian2(x, y));
     if (!ray) return null;
@@ -418,7 +424,7 @@ export function mountCesium(
     const canvas = viewer.canvas;
     const w = canvas.clientWidth || 1;
     const h = canvas.clientHeight || 1;
-    const view = readView();
+    const view = settledView();
     const corners = [
       pickLngLat(8, h * 0.28),
       pickLngLat(w - 8, h * 0.28),
@@ -642,44 +648,34 @@ export function mountCesium(
       line,
       distM: roadDistance(line, target.lon, target.lat),
     })));
-    const planned = planRoads(roads, view.zoom, lights);
     const asphalt = new Map<string, number[][]>();
     const halo = new Map<string, { width: number; color: Cesium.Color; lines: number[][] }>();
     const core = new Map<string, { width: number; color: Cesium.Color; lines: number[][] }>();
-    const nightRoads = lights > 0.45;
     const carto = viewer.camera.positionCartographic;
     const camLng = Cesium.Math.toDegrees(carto.longitude);
     const camLat = Cesium.Math.toDegrees(carto.latitude);
-    const farM = roadFarM(view.zoom);
-    for (const run of planned.runs) {
-      const pieces = [
-        ...clipRoadLine(run.line, camLng, camLat, 0, 500),
-        ...clipRoadLine(run.line, camLng, camLat, 500, farM),
-      ];
-      for (const piece of pieces) {
-        const flat = flatDegrees(piece);
-        const dist = roadDistance(piece, camLng, camLat);
-        const px = roadWidthPx(dist, run.haloPx, run.corePx);
-        if (!nightRoads) {
-          const width = Math.max(2.2, px.core);
-          const key = `${run.asphalt}:${width.toFixed(2)}`;
-          asphalt.set(key, [...(asphalt.get(key) ?? []), flat]);
-          continue;
-        }
-        if (run.haloAlpha > 0.02) {
-          const width = Math.max(1.15, px.halo);
-          const key = `${width.toFixed(2)}:${run.haloAlpha.toFixed(3)}`;
-          const bag = halo.get(key) ?? { width, color: unitColor(AMBER_HALO, run.haloAlpha), lines: [] };
-          bag.lines.push(flat);
-          halo.set(key, bag);
-        }
-        if (run.coreAlpha > 0.02) {
-          const width = Math.max(1.15, px.core);
-          const key = `${width.toFixed(2)}:${run.coreAlpha.toFixed(3)}`;
-          const bag = core.get(key) ?? { width, color: unitColor(AMBER_CORE, Math.min(0.95, run.coreAlpha)), lines: [] };
-          bag.lines.push(flat);
-          core.set(key, bag);
-        }
+    const built = buildRoadGlow(roads, view.zoom, lights, camLng, camLat);
+    for (const run of built) {
+      const flat = flatDegrees(run.line);
+      if (!run.night) {
+        const width = Math.max(2.2, run.corePx);
+        const key = `${run.asphalt}:${width.toFixed(2)}`;
+        asphalt.set(key, [...(asphalt.get(key) ?? []), flat]);
+        continue;
+      }
+      if (run.haloAlpha > 0.02) {
+        const width = Math.max(1.15, run.haloPx);
+        const key = `${width.toFixed(2)}:${run.haloAlpha.toFixed(3)}`;
+        const bag = halo.get(key) ?? { width, color: unitColor(AMBER_HALO, run.haloAlpha), lines: [] };
+        bag.lines.push(flat);
+        halo.set(key, bag);
+      }
+      if (run.coreAlpha > 0.02) {
+        const width = Math.max(1.15, run.corePx);
+        const key = `${width.toFixed(2)}:${run.coreAlpha.toFixed(3)}`;
+        const bag = core.get(key) ?? { width, color: unitColor(AMBER_CORE, Math.min(0.95, run.coreAlpha)), lines: [] };
+        bag.lines.push(flat);
+        core.set(key, bag);
       }
     }
     for (const [key, lines] of asphalt) {
@@ -691,9 +687,8 @@ export function mountCesium(
     for (const bag of core.values()) addPolylines(bag.lines, bag.width, bag.color);
     if (view.zoom >= 11) {
       const rails = items.filter((item) => item.kind === 'rail').flatMap((item) => item.lines.map(flatDegrees));
-      addPolylines(rails, 1.8, unitColor(nightRoads ? '#6e675f' : '#8a8178', 0.9));
+      addPolylines(rails, 1.8, unitColor(lights > 0.45 ? '#6e675f' : '#8a8178', 0.9));
     }
-    return planned.runs;
   }
 
   function drawWater(items: VectorItem[], lights: number) {
@@ -1127,17 +1122,28 @@ export function mountCesium(
     }
   }
 
-  function schedule() {
+  function schedule(delay = 420) {
+    if (delay === 0) lightDue = true;
     window.clearTimeout(timer);
-    timer = window.setTimeout(() => { void refresh(); }, 420);
+    const wait = lightDue ? 0 : delay;
+    timer = window.setTimeout(() => {
+      lightDue = false;
+      void refresh();
+    }, wait);
   }
 
   async function refresh() {
+    const view = settledView();
+    const light = getLighting();
+    const key = roadReloadKey(
+      view.zoom, view.lon, view.lat, view.pitch, view.bearing, light.preset, light.cityLights,
+    );
+    if (key === inflightKey) return;
     const token = ++generation;
+    inflightKey = key;
     active?.abort();
     const ctrl = new AbortController();
     active = ctrl;
-    const view = readView();
     const box = viewBox();
     applyLight(view);
     let items: VectorItem[] = [];
@@ -1170,6 +1176,8 @@ export function mountCesium(
     } catch (err) {
       if (ctrl.signal.aborted || destroyed) return;
       console.warn('[cesium] refresh failed', err);
+    } finally {
+      if (inflightKey === key) inflightKey = '';
     }
   }
 
@@ -1187,13 +1195,13 @@ export function mountCesium(
   };
   const onMoveEnd = () => {
     if (applying) return;
+    userMoved = true;
     emit('moveend');
     emit('idle');
     schedule();
   };
   const onCameraChanged = () => {
     if (applying) return;
-    userMoved = true;
     schedule();
   };
   function reseat() {
@@ -1220,7 +1228,7 @@ export function mountCesium(
   viewer.camera.changed.addEventListener(onCameraChanged);
   scene.globe.tileLoadProgressEvent.addEventListener(onTiles);
   const seatTimer = window.setInterval(reseat, 900);
-  const stopLight = subscribeLighting(() => { applyLight(); schedule(); });
+  const stopLight = subscribeLighting(() => { applyLight(); schedule(0); });
   const stopXray = subscribeXray(() => schedule());
 
   applyLight(options.view);

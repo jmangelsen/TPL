@@ -140,6 +140,88 @@ export function planRoads(roads: RoadLine[], zoom: number, night: number, cap?: 
   return { runs, joints: [] };
 }
 
+/**
+ * Oblique picks can report a lower zoom than the link that placed the camera.
+ * Until the user actually moves, the commanded zoom wins so a Day → Night
+ * toggle at zoom 13.4 still loads the city grid.
+ */
+export function roadZoomFor(commandedZoom: number, pickedZoom: number, userMoved: boolean): number {
+  if (!userMoved && Number.isFinite(commandedZoom)) return Math.max(commandedZoom, pickedZoom);
+  return pickedZoom;
+}
+
+/** Camera plus lighting. A preset change is a different key even when the camera is still. */
+export function roadReloadKey(
+  zoom: number,
+  lon: number,
+  lat: number,
+  pitch: number,
+  bearing: number,
+  preset: string,
+  cityLights: boolean,
+): string {
+  return [
+    preset,
+    cityLights ? '1' : '0',
+    zoom.toFixed(2),
+    lon.toFixed(4),
+    lat.toFixed(4),
+    pitch.toFixed(1),
+    bearing.toFixed(0),
+  ].join('|');
+}
+
+export type BuiltGlow = {
+  bucket: GlowBucket;
+  line: LngLat[];
+  haloPx: number;
+  corePx: number;
+  haloAlpha: number;
+  coreAlpha: number;
+  asphalt: string;
+  core: string;
+  halo: string;
+  night: boolean;
+};
+
+/** Pieces the draper will actually build for this camera. Night keeps the glow; day is asphalt. */
+export function buildRoadGlow(
+  roads: RoadLine[],
+  zoom: number,
+  night: number,
+  camLng: number,
+  camLat: number,
+): BuiltGlow[] {
+  const planned = planRoads(roads, zoom, night);
+  const nightRoads = night > 0.45;
+  const farM = roadFarM(zoom);
+  const out: BuiltGlow[] = [];
+  for (const run of planned.runs) {
+    const pieces = [
+      ...clipRoadLine(run.line, camLng, camLat, 0, 500),
+      ...clipRoadLine(run.line, camLng, camLat, 500, farM),
+    ];
+    for (const line of pieces) {
+      if (line.length < 2) continue;
+      const dist = roadDistance(line, camLng, camLat);
+      const px = roadWidthPx(dist, run.haloPx, run.corePx);
+      out.push({
+        bucket: run.bucket,
+        line,
+        haloPx: px.halo,
+        corePx: px.core,
+        haloAlpha: run.haloAlpha,
+        coreAlpha: run.coreAlpha,
+        asphalt: run.asphalt,
+        core: run.core,
+        halo: run.halo,
+        night: nightRoads,
+      });
+    }
+  }
+  return out;
+}
+
 /** A point where three or more kept roads meet. The pool is clamped to the ground. */
 export function jointsFor(runs: GlowRun[]): GlowJoint[] {
   const buckets = new Map<string, { lng: number; lat: number; n: number; rank: number }>();
