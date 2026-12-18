@@ -12,9 +12,9 @@ export const SIDEWALK_MIN_ZOOM = 16;
 export const MASS_MIN_ZOOM = 13;
 export const SIDEWALK_WIDTH_M = 2;
 
-const DAY_WALL: [number, number, number, number] = [176, 168, 156, 255];
-const DAY_ROOF: [number, number, number, number] = [132, 124, 112, 255];
-const DAY_AO: [number, number, number, number] = [124, 116, 106, 255];
+const DAY_WALL: [number, number, number, number] = [150, 142, 132, 255];
+const DAY_ROOF: [number, number, number, number] = [118, 112, 102, 255];
+const DAY_AO: [number, number, number, number] = [96, 90, 82, 255];
 /** Dark slate, the light end of #2b3138–#343b44, so a mass reads against the night basemap. */
 const NIGHT_WALL: [number, number, number, number] = [52, 59, 68, 255];
 /** A step lighter than the wall so the roof plane reads. */
@@ -275,12 +275,12 @@ export function settledRoadNight(followUp: number, fullNight: boolean): number {
  * step lighter than residential. Yellow and orange stay with the voltage bands.
  */
 export const NIGHT_ROAD: Record<string, [number, number, number]> = {
-  motorway: [176, 164, 150],
-  trunk: [176, 164, 150],
-  primary: [164, 152, 138],
-  secondary: [152, 142, 130],
-  tertiary: [142, 134, 124],
-  residential: [132, 124, 116],
+  motorway: [196, 178, 152],
+  trunk: [192, 174, 150],
+  primary: [184, 166, 148],
+  secondary: [176, 160, 142],
+  tertiary: [172, 156, 138],
+  residential: [164, 150, 134],
 };
 
 export function nightRoadRgb(cls: string): [number, number, number] {

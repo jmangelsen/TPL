@@ -153,6 +153,47 @@ export function createApiApp() {
 
   // API Routes
   app.use("/api/geocode", geocodeRouter());
+  app.get("/api/ecology", async (req, res) => {
+    const kind = String(req.query.kind || "");
+    const lng = Number(req.query.lng);
+    const lat = Number(req.query.lat);
+    if (kind !== "nwi" && kind !== "nhd" && kind !== "nlcd" && kind !== "nwi-overlay") {
+      res.status(400).json({ error: "kind" });
+      return;
+    }
+    try {
+      const { publicEcologyUrl, wetlandOverlayUrl } = await import("./src/lib/ecology/sources.ts");
+      let upstreamUrl = "";
+      if (kind === "nwi-overlay") {
+        const west = Number(req.query.west);
+        const south = Number(req.query.south);
+        const east = Number(req.query.east);
+        const north = Number(req.query.north);
+        const finite = [west, south, east, north].every((value) => Number.isFinite(value));
+        const small = east > west && north > south && east - west <= 0.25 && north - south <= 0.25;
+        if (!finite || !small || Math.abs(west) > 180 || Math.abs(east) > 180 || Math.abs(south) > 90 || Math.abs(north) > 90) {
+          res.status(400).json({ error: "bounds" });
+          return;
+        }
+        upstreamUrl = wetlandOverlayUrl(west, south, east, north);
+      } else {
+        if (!Number.isFinite(lng) || !Number.isFinite(lat) || Math.abs(lat) > 90 || Math.abs(lng) > 180) {
+          res.status(400).json({ error: "lng and lat are required" });
+          return;
+        }
+        upstreamUrl = publicEcologyUrl(kind as "nwi" | "nhd" | "nlcd", lng, lat);
+      }
+      const upstream = await fetch(upstreamUrl, { headers: { Accept: "application/json" } });
+      const text = await upstream.text();
+      res.status(upstream.ok ? 200 : 502);
+      res.setHeader("Cache-Control", "public, max-age=86400");
+      res.type("application/json").send(text);
+    } catch (error) {
+      console.error("ecology lookup failed", error);
+      res.status(502).json({ error: "ecology lookup failed" });
+    }
+  });
+
   app.get("/api/horizon", async (req, res) => {
     const lng = Number(req.query.lng);
     const lat = Number(req.query.lat);

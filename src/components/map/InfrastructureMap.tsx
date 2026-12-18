@@ -24,7 +24,7 @@ import { openOutageLinePopup, OUTAGE_LINE_LAYER_IDS, registerOutageLineLayers } 
 import { BasemapToggle } from './basemap/BasemapToggle';
 import { readBasemap, syncImagery, USGS_IMAGERY_SOURCE, writeBasemap, type BasemapMode } from './basemap/imagery';
 import { syncLongmontGround } from './basemap/groundCover';
-import { cameraSun, subscribeLighting, getLighting } from '../../lib/terrain/lighting';
+import { cameraSun, subscribeLighting, getLighting, noteVisibleGround } from '../../lib/terrain/lighting';
 import { nightFactor } from '../../lib/terrain/sun';
 import { TerrainReadout, TerrainToggle } from './terrain/TerrainControl';
 import { NorthReset, View3dToggle } from './terrain/View3dControl';
@@ -34,7 +34,13 @@ import { TERRAIN_SOURCE_ID } from '../../lib/terrain/dem';
 import { readHillshade, syncHillshade, writeHillshade } from '../../lib/terrain/hillshade';
 import { columnFeature, pickPlantColumn } from '../../lib/terrain/plantColumns';
 import { flyToFeature, isTerrainDrawing } from '../../lib/terrain/navigate';
-import { syncDrapedSheets, VIEW3D_MAX_PITCH } from '../../lib/terrain/mode3d';
+import { syncDrapedSheets, syncMeshExaggeration, VIEW3D_MAX_PITCH } from '../../lib/terrain/mode3d';
+import { measureVisibleGround } from '../../lib/map/visibleArea';
+import { inspectClickAllowed } from '../../lib/map/inspectGesture';
+import { contextMenuOpenedAt } from '../../lib/map/visualFilters';
+import { inspectEcology } from '../../lib/ecology/click';
+import { enrichEcology } from '../../lib/ecology/query';
+import { scheduleWetlandOverlay } from '../../lib/ecology/overlay';
 import { bindCameraUrl, launchView } from '../../lib/map/cameraLink';
 import { isCameraMoving, subscribeCameraMotion } from '../../lib/map/cameraMotion';
 import { flatLineStrength, flatLinesHidden } from '../../lib/grid3d/lod';
@@ -284,6 +290,11 @@ const txColorExpr = (): ExpressionSpecification => [
       }
       if (event?.sourceId === 'tpl-power-tiles' || event?.sourceId === USGS_IMAGERY_SOURCE || String(event?.error?.message || '').includes('/tiles/power/')) return;
       const message = event.error?.message || 'Basemap failed to load';
+      if (/exaggeration/i.test(message) && /minimum/i.test(message)) {
+        try { syncMeshExaggeration(map, true); } catch { /* terrain still settling */ }
+        setMapError(null);
+        return;
+      }
       setMapError(message);
     });
 
@@ -303,8 +314,24 @@ const txColorExpr = (): ExpressionSpecification => [
       // Plants, data centers, and substations first. Diamonds use a wider pad so a tap lands on the pin.
       // A live feature wins a click that also hits the plant-attached line highlight.
       // The outage-banner line tooltip is next, then ordinary transmission lines, then any other live feature, then water.
+      const sampleGround = () => {
+        try { noteVisibleGround(measureVisibleGround(map)); } catch { /* map not ready */ }
+        try { scheduleWetlandOverlay(map); } catch { /* overlay is optional */ }
+      };
+      map.on('moveend', sampleGround);
+      sampleGround();
+
       map.on('click', (e) => {
         if (isTerrainDrawing(map)) return;
+        const native = e.originalEvent;
+        if (!inspectClickAllowed({
+          button: native?.button,
+          ctrlKey: native?.ctrlKey,
+          metaKey: native?.metaKey,
+          altKey: native?.altKey,
+          contextMenuAt: contextMenuOpenedAt(),
+          now: Date.now(),
+        })) return;
         const order: [string[], InspectedKind, number][] = [
           [['plants-hit', 'plants-fill', 'plants-labels'], 'plant', 4],
           [['data-centers-fill', 'data-centers-halo'], 'dataCenter', 18],
@@ -389,6 +416,27 @@ const txColorExpr = (): ExpressionSpecification => [
             take('transmission', txHits[0]);
             return;
           }
+        }
+        const ecology = inspectEcology(map, deckRef.current, e.point.x, e.point.y, e.lngLat.lng, e.lngLat.lat);
+        if (ecology) {
+          const token = ++waterReq.current;
+          dcReq.current++;
+          setSelection(null);
+          setInspected(ecology);
+          void enrichEcology(ecology).then((next) => {
+            if (token !== waterReq.current) return;
+            setInspected((prev) => prev && prev.id === ecology.id ? { ...next, screenPoint: prev.screenPoint, pinned: true } : prev);
+          });
+          return;
+        }
+        const deckHit = deckRef.current?.pickObject?.({ x: e.point.x, y: e.point.y, radius: 4 });
+        const deckLayer = String(deckHit?.layer?.id || '');
+        if (deckHit && /building|mass|tower|conductor|lattice|monopole|h-frame|plant|substation/.test(deckLayer)) {
+          waterReq.current++;
+          dcReq.current++;
+          setSelection(null);
+          setInspected(null);
+          return;
         }
         const liveHit = tryInspectLive(map, e);
         if (liveHit) {
@@ -1362,26 +1410,7 @@ const txColorExpr = (): ExpressionSpecification => [
       <TerrainReadout mapRef={mapRef} enabled={hillshade && mapLoaded && !mode3d} />
       <MapShortcuts mapRef={mapRef} mode3d={mode3d} setMode3d={setMode3d} />
       <ClashMarkers mapRef={mapRef} ready={mapLoaded} />
-      <MapContextMenu
-        mapRef={mapRef}
-        mapReady={mapLoaded}
-        layerVis={{
-          plants: plantsVisible,
-          transmission: transmissionVisible,
-          substations: substationsVisible,
-          dataCenters: dcsVisible,
-          water: waterVisible,
-        }}
-        onToggleLayer={(key) => {
-          if (key === 'plants') setPlantsVisible(!plantsVisible);
-          if (key === 'substations') setSubstationsVisible(!substationsVisible);
-          if (key === 'dataCenters') setDcsVisible(!dcsVisible);
-          if (key === 'transmission') setTransmissionVisible(!transmissionVisible);
-          if (key === 'water') setWaterVisible(!waterVisible);
-        }}
-        txBands={txBands}
-        onToggleTxBand={(band: string) => setTxBands(prev => ({ ...prev, [band]: !prev[band] }))}
-      />
+      <MapContextMenu mapRef={mapRef} mapReady={mapLoaded} />
       <FilterPanel
         onSearchSelect={(result) => {
           const map = mapRef.current;

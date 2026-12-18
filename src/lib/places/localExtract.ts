@@ -11,15 +11,16 @@
  */
 
 import type { Layer } from '@deck.gl/core';
-import { PathLayer, PolygonLayer, ScatterplotLayer } from '@deck.gl/layers';
-import { SimpleMeshLayer } from '@deck.gl/mesh-layers';
+import { PathLayer, PolygonLayer } from '@deck.gl/layers';
+import { ScenegraphLayer, SimpleMeshLayer } from '@deck.gl/mesh-layers';
+import { modelAsset } from '../grid3d/gltf';
+import { isLocalDistributionSpan, seatMappedStructures, type SeatedStructure } from './placeStructures';
 import type { SpanDraft, TowerDraft } from '../grid3d/assemble';
 import { bearingDeg, haversineM, polylineLengthM, type BBox, type LngLat } from '../grid3d/geo';
 import { voltageRgba } from '../grid3d/styleAdapter';
 import { seatConductor } from '../grid3d/conductors';
 import {
   POLE_SPAN_MAX_M,
-  POLE_SPAN_MIN_M,
   SHIELD_ATTACHMENT_FRACTION,
   spanIsDrawn,
   attachmentFraction,
@@ -119,9 +120,7 @@ export type PlacePower = {
 const LOCAL_POLE_MIN_M = 12;
 
 function isDistributionSpan(span: SpanDraft): boolean {
-  if (span.lengthM < LOCAL_POLE_MIN_M || span.lengthM >= POLE_SPAN_MIN_M) return false;
-  if (span.voltageKv != null && span.voltageKv >= 69) return false;
-  return span.kindA === 'monopole' || span.kindB === 'monopole';
+  return isLocalDistributionSpan(span);
 }
 
 /** Longmont distribution. The national 1.5 km rule in spanIsDrawn is unchanged. */
@@ -462,9 +461,24 @@ function crossarmPoleMesh(): Mesh {
   return crossarmMeshCache;
 }
 
-type SeatedPath = { path: [number, number, number][]; width: number; color: [number, number, number, number]; text?: string };
+type SeatedPath = {
+  path: [number, number, number][];
+  width: number;
+  color: [number, number, number, number];
+  text?: string;
+  ecology?: 'waterway' | 'wetland' | 'lake';
+  name?: string | null;
+  source?: string;
+  sourceDate?: string | null;
+};
 type SeatedRing = { ring: [number, number, number][] };
-type SeatedWater = { polygon: [number, number, number][][] };
+type SeatedWater = {
+  polygon: [number, number, number][][];
+  ecology?: 'wetland' | 'lake';
+  name?: string | null;
+  source?: string;
+  sourceDate?: string | null;
+};
 type SeatedLamp = { position: [number, number, number]; glow: [number, number, number, number]; near: boolean };
 type SeatedPole = { position: [number, number, number]; scale: number; heading: number };
 
@@ -489,6 +503,7 @@ function seatPath(path: LngLat[], terrain: (lng: number, lat: number) => number 
 
 let layerKey = '';
 let layerCache: Layer[] = [];
+let placeTries = 0;
 
 const listeners = new Set<() => void>();
 
@@ -537,11 +552,44 @@ export function syncPlaceLayers(map: { getBounds: () => { getWest: () => number;
         near: !far,
       });
     }
-    if (lamps.length < extract.lamps.length * 0.5) return;
+    // A close view only has DEM under the camera. Lamps outside that tile used to
+    // cancel the whole place, including the towers that are in view.
+    if (terrain(center.lng, center.lat) == null) {
+      const wait = (globalThis as { setTimeout?: typeof setTimeout }).setTimeout;
+      if (wait && placeTries < 15) {
+        placeTries += 1;
+        wait(() => {
+          layerKey = '';
+          syncPlaceLayers(map, night);
+        }, 450);
+      }
+      return;
+    }
+    placeTries = 0;
     const waterLines: SeatedPath[] = [];
+    const riparian: SeatedPath[] = [];
     for (const way of extract.waterWays) {
       const path = seatPath(way.geom, terrain, 0.6);
-      if (path) waterLines.push({ path, width: waterwayWidthPx(way.waterway, zoom), color: water.way });
+      if (!path) continue;
+      const width = waterwayWidthPx(way.waterway, zoom);
+      waterLines.push({
+        path,
+        width,
+        color: water.way,
+        ecology: 'waterway',
+        name: way.name ?? null,
+        source: extract.source,
+        sourceDate: extract.date.slice(0, 10),
+      });
+      riparian.push({
+        path,
+        width: Math.max(width * 6, 8),
+        color: depth >= 0.5 ? [18, 52, 40, 190] : [32, 78, 52, 160],
+        ecology: 'waterway',
+        name: way.name ?? null,
+        source: extract.source,
+        sourceDate: extract.date.slice(0, 10),
+      });
     }
     const waterBodies: SeatedWater[] = [];
     for (const area of extract.waterAreas) {
@@ -554,12 +602,18 @@ export function syncPlaceLayers(map: { getBounds: () => { getWest: () => number;
         const shore = shorelineElevation(samples);
         if (shore == null) continue;
         const z = shore + WATER_LIFT_M;
+        const wet = /wetland|marsh|swamp|bog/i.test(`${area.type} ${area.water ?? ''} ${area.name ?? ''}`);
         waterBodies.push({
           polygon: part.map((ring) => ring.map(([lng, lat]) => [lng, lat, z])),
+          ecology: wet ? 'wetland' : 'lake',
+          name: area.name ?? null,
+          source: extract.source,
+          sourceDate: extract.date.slice(0, 10),
         });
       }
     }
     const power = placePower(extract, null);
+    const seatedStructures = seatMappedStructures(power, terrain, [center.lng, center.lat]);
     const distWires: SeatedPath[] = [];
     const distPoles: SeatedPole[] = [];
     const poleKey = new Set<string>();
@@ -577,7 +631,7 @@ export function syncPlaceLayers(map: { getBounds: () => { getWest: () => number;
         const key = `${at[0].toFixed(5)}|${at[1].toFixed(5)}`;
         if (poleKey.has(key)) continue;
         const tower = power.towers.find((item) => item.power === 'pole' && Math.abs(item.lng - at[0]) < 1e-5 && Math.abs(item.lat - at[1]) < 1e-5);
-        if (!tower) continue;
+        if (!tower || seatedStructures.modeledIds.has(tower.id)) continue;
         const z = terrain(at[0], at[1]);
         if (z == null) continue;
         poleKey.add(key);
@@ -644,17 +698,55 @@ export function syncPlaceLayers(map: { getBounds: () => { getWest: () => number;
       .sort((a, b) => b.sort - a.sort || haversineM([a.lng, a.lat], [center.lng, center.lat]) - haversineM([b.lng, b.lat], [center.lng, center.lat]));
     syncPlaceNoteLayer(map, screenPlaceLabels(map, selectPlaceLabels(labelRows, zoom)));
     const nearLamps = lamps.filter((lamp) => lamp.near);
+    const structureLayers = (['lattice', 'monopole', 'h-frame'] as const).map((kind) => new ScenegraphLayer<SeatedStructure>({
+      id: `tpl-place-${kind}`,
+      data: seatedStructures.structures.filter((row) => row.model === kind),
+      scenegraph: modelAsset(kind),
+      pickable: false,
+      _lighting: 'pbr',
+      sizeScale: 1,
+      onError: (error: Error) => {
+        console.warn(`[place] model ${kind}`, error);
+      },
+      getPosition: (row) => row.position,
+      getScale: (row) => [row.scale, row.scale, row.scale],
+      getColor: (row) => row.color,
+      getOrientation: (row) => [0, row.heading, 0],
+    }));
     const layers: Layer[] = [
+      new PathLayer<SeatedPath>({
+        id: 'tpl-place-riparian',
+        data: riparian,
+        billboard: false,
+        pickable: true,
+        widthUnits: 'pixels',
+        widthMinPixels: 3,
+        getPath: (row) => row.path,
+        getColor: (row) => row.color,
+        getWidth: (row) => row.width,
+      }),
+      ...structureLayers,
+      new PathLayer<SeatedPath>({
+        id: 'tpl-place-conductors',
+        data: seatedStructures.wires,
+        billboard: false,
+        pickable: false,
+        widthUnits: 'meters',
+        widthMinPixels: 1,
+        getPath: (row) => row.path,
+        getColor: (row) => row.color,
+        getWidth: (row) => row.width,
+      }),
       new PolygonLayer<SeatedWater>({
         id: 'tpl-place-water',
         data: waterBodies,
         extruded: false,
         filled: true,
         stroked: true,
-        pickable: false,
+        pickable: true,
         getPolygonOffset: () => [-3, -3],
         getPolygon: (row) => row.polygon,
-        getFillColor: water.fill,
+        getFillColor: (row) => (row.ecology === 'wetland' ? (depth >= 0.5 ? [22, 72, 68, 210] : [28, 92, 86, 200]) : water.fill),
         getLineColor: water.edge,
         getLineWidth: 2.6,
         lineWidthUnits: 'pixels',
@@ -696,7 +788,7 @@ export function syncPlaceLayers(map: { getBounds: () => { getWest: () => number;
         id: 'tpl-place-waterway',
         data: waterLines,
         billboard: true,
-        pickable: false,
+        pickable: true,
         widthUnits: 'pixels',
         widthMinPixels: 0.45,
         getPath: (row) => row.path,
@@ -706,13 +798,14 @@ export function syncPlaceLayers(map: { getBounds: () => { getWest: () => number;
       new PolygonLayer<SeatedRing>({
         id: 'tpl-place-substation',
         data: subs,
-        extruded: false,
+        extruded: true,
         filled: true,
         stroked: true,
         pickable: false,
+        getElevation: 2.4,
         getPolygon: (row) => row.ring,
-        getFillColor: [120, 124, 128, 70],
-        getLineColor: [186, 190, 194, 180],
+        getFillColor: [92, 96, 102, 210],
+        getLineColor: [168, 174, 180, 200],
         getLineWidth: 1.2,
         lineWidthUnits: 'pixels',
       }),
@@ -745,20 +838,18 @@ export function syncPlaceLayers(map: { getBounds: () => { getWest: () => number;
         getColor: WOOD,
         getOrientation: [0, 0, 0],
       }),
-      new ScatterplotLayer<SeatedLamp>({
-        id: 'tpl-place-lamp-glow',
-        data: lamps.filter((lamp) => lamp.glow[3] > 0),
-        pickable: false,
-        billboard: true,
-        radiusUnits: 'pixels',
-        radiusMinPixels: 0.8,
-        radiusMaxPixels: 4.5,
-        getPosition: (row) => row.position,
-        getRadius: (row) => (row.near ? 4.2 : 2.2),
-        getFillColor: (row) => row.glow,
-      }),
     ];
     layerKey = key;
     publish(layers);
-  }).catch(() => { /* the next settle tries again */ });
+  }).catch((err) => {
+    console.warn('[place] layers failed', err);
+    const wait = (globalThis as { setTimeout?: typeof setTimeout }).setTimeout;
+    if (wait && placeTries < 15) {
+      placeTries += 1;
+      wait(() => {
+        layerKey = '';
+        syncPlaceLayers(map, night);
+      }, 450);
+    }
+  });
 }

@@ -5,6 +5,7 @@
  */
 
 import { parseVoltageKv } from '../grid3d/voltage';
+import { labelGapScale } from './visualFilters';
 
 export const PLANNING_NOTE = 'planning only, not for excavation';
 
@@ -119,8 +120,9 @@ export function selectPlaceLabels<T extends { lng: number; lat: number; text: st
     if ((row.kind ?? 'named') === 'unmapped' || text === UNMAPPED_TEXT) unmapped.push(row);
     else named.push(row);
   }
-  const spaced = dedupeLabels(named, 360, 120);
+  const gap = labelGapScale();
+  const spaced = dedupeLabels(named, 360 * gap, 120 * gap);
   if (zoom < UNMAPPED_MIN_ZOOM) return spaced;
-  const structures = dedupeLabels(unmapped, 900, 900).slice(0, UNMAPPED_ON_SCREEN);
-  return dedupeLabels([...spaced, ...structures], 200, 120);
+  const structures = dedupeLabels(unmapped, 900 * gap, 900 * gap).slice(0, UNMAPPED_ON_SCREEN);
+  return dedupeLabels([...spaced, ...structures], 200 * gap, 120 * gap);
 }

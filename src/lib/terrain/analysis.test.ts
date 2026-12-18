@@ -11,6 +11,7 @@ import {
   slopePercentFromNeighbors,
   terrariumCellMeters,
 } from './analysis.ts';
+import { clampMeshExaggeration } from './meshClamp.ts';
 import { contourGeoJSON } from './contours.ts';
 import { forgetSavedRelief, reliefOnLoad } from './relief.ts';
 import {
@@ -152,6 +153,11 @@ function near(actual: number, expected: number, tol: number, msg: string): void 
   assert(clampTerrainExaggeration(3) === 3, 'the top of the slider passes through');
   assert(clampTerrainExaggeration(Number.NaN) === 0, 'a non-finite exaggeration becomes 0');
   assert(clampTerrainExaggeration(Number.POSITIVE_INFINITY) === 0, 'infinity becomes 0');
+  assert(clampMeshExaggeration(-3.1169821844218655) === 1, 'a negative mesh exaggeration becomes 1×, never a MapLibre error');
+  assert(clampMeshExaggeration(0) === 1, 'the mesh does not use the hillshade floor');
+  assert(clampMeshExaggeration(1) === 1 && clampMeshExaggeration(3) === 3, 'the slider ends pass through');
+  assert(clampMeshExaggeration(9) === 3, 'the mesh cannot exceed 3×');
+  assert(clampMeshExaggeration(Number.NaN) === 1, 'a non-finite mesh exaggeration resets to 1×');
   const saved = new Map<string, string>([
     ['tpl.relief', '2.6'],
     ['tpl.terrain.exaggeration', '2.6'],

@@ -37,6 +37,39 @@
   flex: none;
 }
 .tpl-context-menu .mark { margin-left: auto; color: #9aa6b2; }
+.tpl-context-menu .tpl-context-title {
+  margin: 2px 8px 6px;
+  color: #9aa6b2;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.tpl-context-menu .tpl-context-slider {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 2px 8px;
+  padding: 4px 8px;
+}
+.tpl-context-menu .tpl-context-slider input {
+  grid-column: 1 / -1;
+  width: 100%;
+  accent-color: #8aa0b4;
+}
+.tpl-context-menu .tpl-context-row {
+  display: flex;
+  gap: 4px;
+  padding: 4px;
+}
+.tpl-context-menu .tpl-context-row button {
+  justify-content: center;
+}
+.tpl-context-menu .tpl-context-row button:disabled {
+  color: #5c6772;
+  cursor: default;
+}
+.tpl-context-menu .tpl-context-note {
+  margin: 4px 8px 6px;
+  color: #8b97a3;
+}
 .tpl-context-menu hr {
   margin: 6px 4px;
   border: 0;

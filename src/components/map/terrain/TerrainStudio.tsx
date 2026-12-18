@@ -29,7 +29,7 @@ import { getLampStatus, lampStatusText, subscribeLampStatus } from '../../../lib
 import { clampReliefSlider } from '../../../lib/terrain/analysis';
 import { DEFAULT_EXAGGERATION, MAX_EXAGGERATION, MIN_EXAGGERATION, setCloseInExaggeration, syncBuildings, syncMeshExaggeration } from '../../../lib/terrain/mode3d';
 import { forgetSavedRelief } from '../../../lib/terrain/relief';
-import { cameraSun, getLighting, setLighting, subscribeLighting } from '../../../lib/terrain/lighting';
+import { cameraSun, daylightOpen, getLighting, setLighting, subscribeLighting } from '../../../lib/terrain/lighting';
 import { orbitBy, resetOrbit, setTerrainDrawing, zoomBy } from '../../../lib/terrain/navigate';
 import { readContours, subscribeContours, writeContours } from '../../../lib/terrain/uiBus';
 import './terrain.css';
@@ -733,11 +733,17 @@ export default function TerrainStudio({
               <p className="tpl-lamp-status" role="status" aria-live="polite">Lamps: {lampStatusText(lamps)}</p>
               <div className="tpl-terrain-row" role="group" aria-label="Time of day">
                 {(['day', 'dusk', 'night'] as const).map((preset) => (
-                  <button key={preset} type="button" aria-pressed={light.preset === preset} onClick={() => setLighting({ preset })}>
+                  <button
+                    key={preset}
+                    type="button"
+                    aria-pressed={light.preset === preset}
+                    disabled={preset !== 'night' && !daylightOpen()}
+                    onClick={() => setLighting({ preset })}
+                  >
                     {preset[0].toUpperCase() + preset.slice(1)}
                   </button>
                 ))}
-                <button type="button" aria-pressed={light.preset === 'now'} onClick={() => setLighting({ preset: 'now' })}>Now</button>
+                <button type="button" aria-pressed={light.preset === 'now'} disabled={!daylightOpen()} onClick={() => setLighting({ preset: 'now' })}>Now</button>
               </div>
               <label className="tpl-terrain-slider">
                 <span>Hour {hourShown.toFixed(1)} · sun {sunNow ? `${Math.round(sunNow.pose.altitudeDeg)}°` : '—'}</span>
@@ -748,6 +754,7 @@ export default function TerrainStudio({
                   step={0.25}
                   value={Math.max(0, Math.min(24, hourShown))}
                   aria-label="Time of day"
+                  disabled={!daylightOpen()}
                   onChange={(event) => setLighting({ preset: 'hour', hour: Number(event.target.value) })}
                 />
               </label>
@@ -759,7 +766,7 @@ export default function TerrainStudio({
                 <input type="checkbox" checked={light.shadows} onChange={(e) => setLighting({ shadows: e.target.checked })} />
                 Shadows
               </label>
-              <p className="tpl-terrain-hint">The map opens in Day. Dusk, Night, and the hour slider are opt-in; Now follows the clock. At night, zoomed-out views add a faint additive Black Marble glow that gives way to street lamps by zoom 10. The lamps cover the pitched view and thin out across the far tile ring, and the glow comes back past them. From zoom 14 the streets are real-width asphalt, sidewalks join at zoom 16, and buildings are plain masses seated on the terrain.</p>
+              <p className="tpl-terrain-hint">The map opens at night. Day, dusk, and the hour slider turn on only when the ground in view is more than 150 square miles, and zooming back in returns to night. Towns read from the city-light drape and warm asphalt. Street-lamp dots are not drawn. From zoom 14 the streets are real-width asphalt, sidewalks join at zoom 16, and buildings are plain masses seated on the terrain.</p>
             </>
           )}
           {tab === 'layers' && (

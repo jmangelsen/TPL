@@ -1,5 +1,4 @@
 import { VectorTile } from '@mapbox/vector-tile';
-import { ScatterplotLayer } from '@deck.gl/layers';
 import type { Map } from 'maplibre-gl';
 import { PbfReader } from 'pbf';
 import { DC3D_CAMPUSES } from '../../data/dc3d/campuses';
@@ -23,16 +22,12 @@ import {
   horizonSeam,
   roadTileCovered,
   horizonTileZoom,
-  lampRadiusCap,
   lampSpriteRadius,
   lampReach,
   lngLatToTile,
   distanceOpacity,
   LAMP_HARD_CAP,
-  lampChunkSize,
-  chunkPairs,
   limitLamps,
-  premultiplyLamp,
   usableGround,
   type LampField,
   type LineBounds,
@@ -547,65 +542,14 @@ function seat(map: Map, points: NightPoint[], field: LampField): { out: Seated[]
   return { out, missed, fallbacks };
 }
 
-const LAMP_BLEND = {
-  depthCompare: 'less-equal' as const,
-  depthWriteEnabled: false,
-  blend: true,
-  blendColorOperation: 'add' as const,
-  blendColorSrcFactor: 'one' as const,
-  blendColorDstFactor: 'one' as const,
-  blendAlphaOperation: 'add' as const,
-  blendAlphaSrcFactor: 'one' as const,
-  blendAlphaDstFactor: 'one' as const,
-};
-
-function publish(map: Map, data: Seated[], note: string): void {
-  const lamps = Math.round(data.length / 2);
-  const first = data[0];
-  const last = data[data.length - 1];
-  const next = `${lamps}|${first?.position[2] ?? 0}|${last?.position[1] ?? 0}|${note}`;
-  (globalThis as { __tplNightLights?: number }).__tplNightLights = lamps;
-  setLampStatus(wasOn ? 'ready' : 'off', lamps);
-  if (next === stamp) return;
-  stamp = next;
-  if (!data.length) {
-    setNightDeckLayers([]);
-    return;
-  }
-  const chunks = chunkPairs(data, lampChunkSize(elementLimit(map)));
-  const cap = lampRadiusCap(map.getZoom());
-  try {
-    setNightDeckLayers(chunks.map((rows, index) => {
-      // Scatterplot's prop type omits material. Pass it in the constructor so the
-      // frozen props object already carries unlit. Assigning it afterwards throws.
-      // Billboard keeps the radius in screen pixels. Flat on the ground, a pixel
-      // radius becomes a disc that grows in the foreground (the tan blocks).
-      return new ScatterplotLayer<Seated>({
-        id: `tpl-night-points-${index}`,
-        data: rows,
-        pickable: false,
-        stroked: false,
-        billboard: true,
-        radiusUnits: 'pixels',
-        radiusMinPixels: 0.8,
-        radiusMaxPixels: cap,
-        getPosition: (d) => d.position,
-        getFillColor: (d) => premultiplyLamp(d.color),
-        getRadius: (d) => (d.radius > cap ? cap : d.radius),
-        parameters: LAMP_BLEND,
-        material: {
-          unlit: true,
-          ambient: 1,
-          diffuse: 0,
-          shininess: 1,
-          specularColor: [0, 0, 0],
-        },
-      } as ConstructorParameters<typeof ScatterplotLayer<Seated>>[0]);
-    }));
-  } catch (err) {
-    console.warn('[night] lamp layer failed', err);
-    setNightDeckLayers([]);
-  }
+function publish(_map: Map, _data: Seated[], _note: string): void {
+  // Street lamps stay in the seating pass so terrain readiness is unchanged.
+  // They are not drawn: a billboard scatterplot is a floating dot, a puddle, or a half-dome.
+  (globalThis as { __tplNightLights?: number }).__tplNightLights = 0;
+  setLampStatus('off', 0);
+  if (stamp === 'off') return;
+  stamp = 'off';
+  setNightDeckLayers([]);
 }
 
 function scheduleRebuild(map: Map, delay: number): void {

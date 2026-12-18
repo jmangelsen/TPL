@@ -10,6 +10,7 @@
 import type { Map as MaplibreMap } from 'maplibre-gl';
 import { conflictsWithVoltage } from './cityStyle';
 import { xrayOn } from '../map/xray';
+import { RANGE_PHOTO_LAYER, syncRangePhoto } from './rangePhoto';
 
 const HYPSO_LAYER_ID = 'tpl-hypsometry';
 
@@ -41,13 +42,13 @@ export const GROUND_PAINT: Record<GroundClock, GroundPaint> = {
     background: '#101418',
     water: '#3f7386',
     waterway: '#7094a0',
-    wood: '#2c4634',
+    wood: '#243f30',
     grass: '#314232',
-    wetland: '#2a4c56',
+    wetland: '#1d5558',
     farm: '#3c4a32',
     park: '#356048',
     residential: '#2a3644',
-    industrial: '#222c36',
+    industrial: '#1a242c',
     road: '#b7c6d4',
   },
   dusk: {
@@ -67,9 +68,9 @@ export const GROUND_PAINT: Record<GroundClock, GroundPaint> = {
     background: '#07090c',
     water: '#0c2230',
     waterway: '#244858',
-    wood: '#16281c',
+    wood: '#1a3324',
     grass: '#18241a',
-    wetland: '#143038',
+    wetland: '#1a4550',
     farm: '#1e2a1c',
     park: '#1a3224',
     residential: '#182028',
@@ -93,6 +94,44 @@ type Host = MaplibreMap & { __tplGroundClock?: GroundClock };
 
 function paintOf(night: number): GroundPaint {
   return GROUND_PAINT[groundClock(night)];
+}
+
+function landcoverOpacity(night: number): unknown[] {
+  const nightish = night >= 0.55;
+  return [
+    'match', ['get', 'class'],
+    'wood', nightish ? 0.07 : 0.34,
+    'grass', nightish ? 0.05 : 0.3,
+    'farmland', nightish ? 0.1 : 0.42,
+    'wetland', nightish ? 0.22 : 0.62,
+    'sand', nightish ? 0.04 : 0.16,
+    'rock', nightish ? 0.03 : 0.12,
+    nightish ? 0.08 : 0.36,
+  ];
+}
+
+/** Cities stay opaque. Forest, park, and wetland let the photograph show. */
+function landuseOpacity(night: number): unknown[] {
+  const nightish = night >= 0.55;
+  const wild = nightish ? 0.16 : 0.38;
+  return [
+    'match', ['get', 'class'],
+    'residential', 1,
+    'industrial', 1,
+    'commercial', 1,
+    'retail', 1,
+    'forest', wild,
+    'park', nightish ? 0.22 : 0.42,
+    'farmland', nightish ? 0.18 : 0.4,
+    'meadow', wild,
+    'grass', wild,
+    'orchard', wild,
+    'vineyard', wild,
+    'wetland', nightish ? 0.3 : 0.7,
+    'recreation_ground', wild,
+    'cemetery', nightish ? 0.2 : 0.4,
+    1,
+  ];
 }
 
 function landcoverColor(paint: GroundPaint): unknown[] {
@@ -154,7 +193,7 @@ export function ensureVectorGround(map: MaplibreMap, night = 0): void {
       'source-layer': 'landcover',
       paint: {
         'fill-color': landcoverColor(paint) as never,
-        'fill-opacity': 1,
+        'fill-opacity': landcoverOpacity(night) as never,
         'fill-antialias': true,
       },
     }, before);
@@ -169,7 +208,7 @@ export function ensureVectorGround(map: MaplibreMap, night = 0): void {
       'source-layer': 'landuse',
       paint: {
         'fill-color': landuseColor(paint) as never,
-        'fill-opacity': 1,
+        'fill-opacity': landuseOpacity(night) as never,
         'fill-antialias': true,
       },
     }, before);
@@ -188,18 +227,49 @@ export function ensureVectorGround(map: MaplibreMap, night = 0): void {
   }
   if (map.getLayer('water-lakes-outline')) map.setPaintProperty('water-lakes-outline', 'line-color', paint.waterway);
   if (map.getLayer('water-rivers')) map.setPaintProperty('water-rivers', 'line-color', paint.waterway);
-  if (map.getLayer(LANDCOVER_ID)) map.setPaintProperty(LANDCOVER_ID, 'fill-opacity', 1);
-  if (map.getLayer(LANDUSE_ID)) map.setPaintProperty(LANDUSE_ID, 'fill-opacity', 1);
+  if (map.getLayer(LANDCOVER_ID)) map.setPaintProperty(LANDCOVER_ID, 'fill-opacity', landcoverOpacity(night) as never);
+  if (map.getLayer(LANDUSE_ID)) map.setPaintProperty(LANDUSE_ID, 'fill-opacity', landuseOpacity(night) as never);
+  for (const layer of map.getStyle()?.layers ?? []) {
+    if (layer.id === LANDCOVER_ID || layer.id === LANDUSE_ID) continue;
+    if (layer.type === 'fill' && (layer.id.startsWith('landcover') || layer.id.startsWith('landuse'))) {
+      try { map.setLayoutProperty(layer.id, 'visibility', 'none'); } catch { /* optional */ }
+    }
+  }
+  try { syncRangePhoto(map, night); } catch { /* imagery is optional */ }
   for (const layer of map.getStyle()?.layers ?? []) {
     if (layer.type !== 'line' || !layer.id.startsWith('highway_')) continue;
     if (layer.id.includes('casing') || layer.id.includes('subtle') || layer.id.includes('name')) continue;
     try { map.setPaintProperty(layer.id, 'line-color', paint.road); } catch { /* optional */ }
   }
   if (map.getLayer(HYPSO_LAYER_ID) && !xrayOn()) {
-    const fade = reliefOpacity(night, map.getPitch?.() ?? 0);
-    try { map.setPaintProperty(HYPSO_LAYER_ID, 'color-relief-opacity', fade); } catch { /* optional */ }
+    // The ramp is clear. Opacity stays 0 so a failed color stop cannot paint a white ridge.
+    try { map.setPaintProperty(HYPSO_LAYER_ID, 'color-relief-opacity', 0); } catch { /* optional */ }
   }
+  seatGroundStack(map);
   (map as Host).__tplGroundClock = groundClock(night);
+}
+
+/**
+ * The night veil is a near-black sheet that used to sit above the photograph,
+ * so the Front Range read as one flat color. The photograph, its shade, and
+ * the land fills sit above that veil and below water, roads, and city lights.
+ * Opaque city landuse still covers the photo, so towns stay the analysis color.
+ */
+export function seatGroundStack(map: MaplibreMap): void {
+  let anchor: string | undefined;
+  for (const layer of map.getStyle()?.layers ?? []) {
+    const id = layer.id;
+    if (id === 'water' || id === 'waterway' || id === 'tpl-viirs' || id.startsWith('water-') || id.startsWith('highway_')) {
+      anchor = id;
+      break;
+    }
+  }
+  if (!anchor) return;
+  const stack = ['tpl-night-veil', RANGE_PHOTO_LAYER, LANDCOVER_ID, 'tpl-hillshade', LANDUSE_ID, 'tpl-nwi'];
+  for (const id of stack) {
+    if (!map.getLayer(id) || id === anchor) continue;
+    try { map.moveLayer(id, anchor); } catch { /* style settling */ }
+  }
 }
 
 /**

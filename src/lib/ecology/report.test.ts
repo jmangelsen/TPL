@@ -1,0 +1,51 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { cowardinClass, ecologyCard, nlcdLabel, pickEcology, published, readNhd, readNlcd, readNwi } from './report.ts';
+import { publicEcologyUrl } from './sources.ts';
+
+test('unpublished ecology values stay unavailable', () => {
+  assert.equal(published(null), 'unavailable');
+  assert.equal(published(''), 'unavailable');
+  assert.equal(published('Saint Vrain Creek'), 'Saint Vrain Creek');
+  assert.equal(nlcdLabel(42), 'Evergreen Forest');
+  assert.equal(nlcdLabel(71), 'Grassland/Herbaceous');
+  assert.equal(nlcdLabel(99), null);
+  assert.equal(cowardinClass('PEM1A'), 'Palustrine emergent');
+  assert.equal(cowardinClass('ZZ9'), null);
+});
+
+test('public payloads keep only returned fields', () => {
+  const nwi = readNwi({ features: [{ attributes: { ATTRIBUTE: 'PEM1A', WETLAND_TYPE: 'Freshwater Emergent Wetland', ACRES: 1.45 } }] });
+  assert.equal(nwi.type, 'Freshwater Emergent Wetland');
+  assert.equal(nwi.code, 'PEM1A');
+  assert.ok(nwi.acres != null && Math.abs(nwi.acres - 1.45) < 1e-6);
+  const nhd = readNhd({ features: [{ attributes: { gnis_name: 'Saint Vrain Creek', ftype: 558, lengthkm: 4.34 } }] });
+  assert.equal(nhd.name, 'Saint Vrain Creek');
+  assert.equal(nhd.ftype, 558);
+  const nlcd = readNlcd({ features: [{ properties: { PALETTE_INDEX: 42 } }] });
+  assert.equal(nlcd.label, 'Evergreen Forest');
+  const empty = ecologyCard({ kind: 'forest', lng: -105.3, lat: 40.1, nlcd: { code: null, label: null } });
+  assert.equal(empty.kind, 'ecology');
+  assert.ok(empty.rows?.some((row) => row.label === 'Species population' && row.value === 'unavailable'));
+  assert.ok(empty.rows?.some((row) => row.label === 'Source date' && row.value === 'unavailable'));
+});
+
+test('a click prefers the top wetland, waterway, or forest feature', () => {
+  const hit = pickEcology([
+    { layerId: 'tpl-landcover', properties: { class: 'grass' } },
+    { layerId: 'waterway', properties: { class: 'river', name: 'Saint Vrain Creek' } },
+    { layerId: 'tpl-landcover', properties: { class: 'wood' } },
+  ]);
+  assert.equal(hit?.kind, 'waterway');
+  const wood = pickEcology([{ layerId: 'tpl-landcover', properties: { class: 'wood' } }]);
+  assert.equal(wood?.kind, 'forest');
+  const wet = pickEcology([{ layerId: 'tpl-nwi', properties: { WETLAND_TYPE: 'Freshwater Emergent Wetland' } }]);
+  assert.equal(wet?.kind, 'wetland');
+});
+
+test('ecology urls stay on the public services', () => {
+  assert.ok(publicEcologyUrl('nwi', -105.1, 40.16).startsWith('https://fwspublicservices.wim.usgs.gov/'));
+  assert.ok(publicEcologyUrl('nhd', -105.1, 40.16).includes('hydro.nationalmap.gov'));
+  assert.ok(publicEcologyUrl('nlcd', -105.1, 40.16).includes('NLCD_2021_Land_Cover_L48'));
+  assert.ok(publicEcologyUrl('nwi', -105.1, 40.16).includes('-105.1,40.16'));
+});

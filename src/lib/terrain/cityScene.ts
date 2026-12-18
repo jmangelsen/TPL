@@ -7,6 +7,7 @@ import { perfMark } from '../map/perf';
 import { syncPlaceLayers } from '../places/localExtract';
 import { centerInLongmont, longmontPavementLayers, whenRoadSurfaceReady } from '../places/roadSurface';
 import { pointInRing, seatFootprint, seatOnTerrain, type LngLat } from '../seating';
+import { glowRgba, shadeAmbient } from '../map/visualFilters';
 import { getCityDeckLayers, setCityDeckLayers } from './cityBridge';
 import {
   BUILDING_FACADE_TEXTURE,
@@ -345,7 +346,7 @@ function buildRoads(map: MapLibreMap, night: number, exaggeration: number, camLn
       missed += 1;
       return;
     }
-    const fill = hexRgba(streetColor(cls, night));
+    const fill = glowRgba(hexRgba(streetColor(cls, night)));
     for (const run of runs) {
       const deck = bridge ? bridgeDeck(run) : run;
       pushRoad(out, deck, width, cls, zoom, ex, casingColor, fill, walkColor, bridge);
@@ -978,8 +979,8 @@ function publishMasses(map: MapLibreMap, night: number): void {
         filled: true,
         stroked: false,
         wireframe: false,
-        pickable: false,
-        material: farBuildingMaterial(night),
+        pickable: true,
+        material: { ...farBuildingMaterial(night), ambient: shadeAmbient(farBuildingMaterial(night).ambient) },
         getPolygonOffset: () => [-1, -1],
         getPolygon: (row) => row.ring,
         getElevation: (row) => row.height,
@@ -992,7 +993,7 @@ function publishMasses(map: MapLibreMap, night: number): void {
         filled: true,
         stroked: false,
         pickable: false,
-        material: farBuildingMaterial(night),
+        material: { ...farBuildingMaterial(night), ambient: shadeAmbient(farBuildingMaterial(night).ambient) },
         getPolygonOffset: () => [-2, -2],
         getPolygon: (row) => row.ring.map(([lng, lat, z]) => [lng, lat, z + row.height]),
         getFillColor: () => xrayBuildingColor(farRoofColor(night)),
@@ -1004,8 +1005,8 @@ function publishMasses(map: MapLibreMap, night: number): void {
         filled: true,
         stroked: false,
         wireframe: false,
-        pickable: false,
-        material: buildingMaterial(night),
+        pickable: true,
+        material: { ...buildingMaterial(night), ambient: shadeAmbient(buildingMaterial(night).ambient) },
         getPolygonOffset: () => [-1, -1],
         getPolygon: (row) => row.ring,
         getElevation: (row) => row.height,
@@ -1018,7 +1019,7 @@ function publishMasses(map: MapLibreMap, night: number): void {
         filled: true,
         stroked: true,
         pickable: false,
-        material: buildingMaterial(night),
+        material: { ...buildingMaterial(night), ambient: shadeAmbient(buildingMaterial(night).ambient) },
         getPolygonOffset: () => [-2, -2],
         getPolygon: (row) => row.ring,
         getFillColor: (row) => xrayBuildingColor(row.color),
