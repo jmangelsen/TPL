@@ -13,6 +13,7 @@ import { geocodeRouter } from "./server/geocode/router.ts";
 import { testFitRouter } from "./server/testfit/adminGate.ts";
 import crypto from "crypto";
 import fs from "fs";
+import zlib from "zlib";
 import firebaseConfig from "./firebase-applet-config.json" with { type: "json" };
 import { mountLiveFeeds } from "./server/live/index.ts";
 import { decodeElevationTiff, encodeRgbaPng, rockFaceRgba } from "./src/lib/terrain/rockFace.ts";
@@ -143,6 +144,32 @@ export function createApiApp() {
     methods: ['GET', 'POST', 'OPTIONS'],
     allowedHeaders: ['Content-Type', 'Authorization', 'User-Agent', 'Accept']
   }));
+
+  // National GeoJSON is several megabytes uncompressed. Gzip it when the browser asks.
+  const gzipCache = new Map<string, Buffer>();
+  app.get(/^\/data\/[^/]+\.(json|geojson)$/, (req, res, next) => {
+    const rel = req.path.replace(/^\//, "");
+    const filePath = [path.join(__dirname, "public", rel), path.join(__dirname, "dist", rel)].find((candidate) => fs.existsSync(candidate));
+    if (!filePath) {
+      next();
+      return;
+    }
+    const accept = String(req.headers["accept-encoding"] || "");
+    res.setHeader("Vary", "Accept-Encoding");
+    res.setHeader("Content-Type", req.path.endsWith(".geojson") ? "application/geo+json" : "application/json");
+    res.setHeader("Cache-Control", "public, max-age=3600");
+    if (!/\bgzip\b/.test(accept)) {
+      res.sendFile(filePath);
+      return;
+    }
+    let packed = gzipCache.get(filePath);
+    if (!packed) {
+      packed = zlib.gzipSync(fs.readFileSync(filePath));
+      gzipCache.set(filePath, packed);
+    }
+    res.setHeader("Content-Encoding", "gzip");
+    res.send(packed);
+  });
 
   // Basic Security Headers (LLM/Bot friendly, iframe friendly)
   app.use((req, res, next) => {
@@ -485,8 +512,8 @@ async function startServer() {
           res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
           res.setHeader('Pragma', 'no-cache');
           res.setHeader('Expires', '0');
-        } else if (filePath.includes('/assets/')) {
-          // Cache hashed assets (CSS/JS) for 1 year
+        } else if (filePath.replace(/\\/g, '/').includes('/assets/')) {
+          // Cache hashed assets (CSS/JS) for 1 year. Windows paths use backslashes.
           res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
         }
       }

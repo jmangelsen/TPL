@@ -48,3 +48,12 @@ test('mapped transmission towers are seated and distribution poles are not dupli
   assert.ok(structureAlpha(0) > structureAlpha(40_000));
   assert.ok(structureAlpha(80_000) > 80);
 });
+
+test('a grid tower covers the same mapped point and leaves a distant tower', async () => {
+  const { nearDrawnGridTower, setDrawnGridTowers } = await import('../grid3d/towerCover.ts');
+  setDrawnGridTowers([[-105.1, 40.16]]);
+  assert.equal(nearDrawnGridTower(-105.1, 40.16), true);
+  assert.equal(nearDrawnGridTower(-105.10002, 40.16), true);
+  assert.equal(nearDrawnGridTower(-105.09, 40.16), false);
+  setDrawnGridTowers([]);
+});

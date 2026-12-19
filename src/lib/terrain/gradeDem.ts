@@ -10,7 +10,6 @@ import { CORRIDOR_BLEND_MAX_M, CORRIDOR_SHOULDER_M, STREET_MAX_GRADE } from './r
 
 /** Same ids as src/lib/terrain/dem.ts. Kept here so the two modules do not import each other. */
 const TERRAIN_SOURCE_ID = 'tpl-terrarium';
-const RELIEF_SOURCE_ID = 'tpl-terrarium-relief';
 const TERRAIN_TILES = 'https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png';
 
 export type TerrainPad = {
@@ -81,6 +80,39 @@ export function gradedTerrainTiles(): string {
   return TERRAIN_TILES.replace(/^https:\/\//, 'tpldem://');
 }
 
+const rawTileBytes = new Map<string, ArrayBuffer>();
+const rawTileInflight = new Map<string, Promise<ArrayBuffer>>();
+
+/** One network read per terrarium tile. Mesh and relief share the bytes. */
+async function loadTerrariumBytes(httpsUrl: string): Promise<ArrayBuffer> {
+  const cached = rawTileBytes.get(httpsUrl);
+  if (cached) return cached.slice(0);
+  const inflight = rawTileInflight.get(httpsUrl);
+  if (inflight) return (await inflight).slice(0);
+  const pending = (async () => {
+    let lastError: unknown = null;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        const response = await fetch(httpsUrl);
+        if (!response.ok) throw new Error(`DEM tile ${response.status}`);
+        const bytes = await response.arrayBuffer();
+        rawTileBytes.set(httpsUrl, bytes);
+        return bytes;
+      } catch (err) {
+        lastError = err;
+      }
+    }
+    const detail = lastError instanceof Error ? lastError.message : 'DEM tile failed';
+    throw new Error(`terrarium ${detail}`);
+  })();
+  rawTileInflight.set(httpsUrl, pending);
+  try {
+    return (await pending).slice(0);
+  } finally {
+    rawTileInflight.delete(httpsUrl);
+  }
+}
+
 export function installGradedDemProtocol(): void {
   if (installed) return;
   installed = true;
@@ -89,22 +121,8 @@ export function installGradedDemProtocol(): void {
   try { maplibregl.setMaxParallelImageRequests(48); } catch { /* older runtime keeps the default */ }
   maplibregl.addProtocol('tpldem', async (params, abortController) => {
     const httpsUrl = params.url.replace(/^tpldem:\/\//, 'https://').split('?')[0];
-    let original: ArrayBuffer | null = null;
-    let lastError: unknown = null;
-    for (let attempt = 0; attempt < 3 && !original; attempt++) {
-      try {
-        const response = await fetch(httpsUrl, abortController?.signal ? { signal: abortController.signal } : undefined);
-        if (!response.ok) throw new Error(`DEM tile ${response.status}`);
-        original = await response.arrayBuffer();
-      } catch (err) {
-        lastError = err;
-        if (abortController?.signal.aborted) throw err;
-      }
-    }
-    if (!original) {
-      const detail = lastError instanceof Error ? lastError.message : 'DEM tile failed';
-      throw new Error(`terrarium ${detail}`);
-    }
+    if (abortController?.signal.aborted) throw new Error('terrarium aborted');
+    const original = await loadTerrariumBytes(httpsUrl);
     const tile = parseTile(httpsUrl);
     if (!tile) {
       patchStats.unchanged += 1;
@@ -137,9 +155,10 @@ export function reloadGradedTerrain(map: MapLibreMap): void {
     if (!live) return;
     const tiles = [`${gradedTerrainTiles()}?r=${revision}`];
     let refreshed = false;
-    for (const id of [TERRAIN_SOURCE_ID, RELIEF_SOURCE_ID]) {
-      const source = live.getSource(id) as { setTiles?: (tiles: string[]) => void } | undefined;
-      if (!source?.setTiles) continue;
+    // Pads and corridors change the mesh. The relief source is the hillshade
+    // copy of the same tiles and does not need a second rebuild.
+    const source = live.getSource(TERRAIN_SOURCE_ID) as { setTiles?: (tiles: string[]) => void } | undefined;
+    if (source?.setTiles) {
       source.setTiles(tiles);
       refreshed = true;
     }

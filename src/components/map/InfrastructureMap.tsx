@@ -716,6 +716,7 @@ const txColorExpr = (): ExpressionSpecification => [
   }, [selection]);
 
   useEffect(() => {
+    if (!mapLoaded) return;
     let cancelled = false;
     async function init() {
       try {
@@ -728,9 +729,10 @@ const txColorExpr = (): ExpressionSpecification => [
         console.error('Failed to load map data', err);
       }
     }
-    init();
-    return () => { cancelled = true; };
-  }, []);
+    // Basemap and terrain start first. National plants and lines follow that paint.
+    const timer = window.setTimeout(() => { void init(); }, 0);
+    return () => { cancelled = true; window.clearTimeout(timer); };
+  }, [mapLoaded]);
 
   // Enforce visual stacking order: transmission at bottom, then substations, 
   // then plants/data centers on top. Call AFTER all layers are added.

@@ -301,6 +301,22 @@ function wantsSidewalk(cls: string): boolean {
   return cls !== 'motorway' && cls !== 'trunk';
 }
 
+/** Same street drawn in either direction is one road. */
+function roadKey(cls: string, line: [number, number][]): string {
+  const start = line[0];
+  const end = line[line.length - 1];
+  const flip = start[0] > end[0] || (start[0] === end[0] && start[1] > end[1]);
+  const oriented = flip ? line.slice().reverse() : line;
+  const a = oriented[0];
+  const b = oriented[oriented.length - 1];
+  const mid = oriented[Math.floor(oriented.length / 2)];
+  return `${cls}:${a[0].toFixed(5)}:${a[1].toFixed(5)}:${b[0].toFixed(5)}:${b[1].toFixed(5)}:${oriented.length}:${mid[0].toFixed(5)}:${mid[1].toFixed(5)}`;
+}
+
+function neighborhoodStreet(cls: string): boolean {
+  return cls === 'residential' || cls === 'living_street' || cls === 'minor' || cls === 'unclassified' || cls === 'service' || cls === 'tertiary';
+}
+
 function buildRoads(map: MapLibreMap, night: number, exaggeration: number, camLng: number, camLat: number): RoadGeometry {
   const out = emptyRoads();
   const zoom = map.getZoom();
@@ -332,7 +348,7 @@ function buildRoads(map: MapLibreMap, night: number, exaggeration: number, camLn
   const casingColor = hexRgba(roadCasingColor(night));
   const walkColor = hexRgba(concreteColor(night));
   const seen = new Set<string>();
-  const ranked: { dist: number; cls: string; line: [number, number][]; raw: [number, number][]; bridge: boolean; ramp: boolean; lanes: number | null; trail: boolean }[] = [];
+  const ranked: { dist: number; cls: string; line: [number, number][]; raw: [number, number][]; bridge: boolean; ramp: boolean; lanes: number | null; trail: boolean; curb: boolean }[] = [];
   let attempted = 0;
   let missed = 0;
   for (const feature of query(map, 'transportation', ['match', ['get', 'class'], ROAD_CLASSES, true, false])) {
@@ -349,7 +365,7 @@ function buildRoads(map: MapLibreMap, night: number, exaggeration: number, camLn
       );
       // In the view, not inside a circle around the camera. Far streets stay, dimmed.
       if (!inView(line)) continue;
-      const key = `${cls}:${line[0][0].toFixed(5)}:${line[0][1].toFixed(5)}:${end[0].toFixed(5)}:${end[1].toFixed(5)}:${line.length}`;
+      const key = roadKey(cls, line);
       if (seen.has(key)) continue;
       seen.add(key);
       const brunnel = String(feature.properties?.brunnel ?? '');
@@ -358,12 +374,15 @@ function buildRoads(map: MapLibreMap, night: number, exaggeration: number, camLn
       const rampTag = feature.properties?.ramp;
       const ramp = rampTag === 'yes' || rampTag === 1 || rampTag === true;
       const lanes = laneCount(feature.properties?.lanes);
-      ranked.push({ dist, cls, line: filletLine(line), raw: line, bridge, ramp, lanes, trail: false });
+      const service = String(feature.properties?.service ?? '');
+      // Parking aisles and driveways are mapped, and a curb on each one stacks into rings.
+      const curb = service !== 'parking_aisle' && service !== 'driveway';
+      ranked.push({ dist, cls, line: filletLine(line), raw: line, bridge, ramp, lanes, trail: false, curb });
     }
   }
   ranked.sort((a, b) => a.dist - b.dist);
   const close = zoom >= 15.2;
-  const seatLine = (cls: string, line: [number, number][], bridge: boolean, width: number, dist: number, trail: boolean, raw: [number, number][]) => {
+  const seatLine = (cls: string, line: [number, number][], bridge: boolean, width: number, dist: number, trail: boolean, raw: [number, number][], curb = true) => {
     attempted += 1;
     const grade = maxGradeForClass(cls);
     // Near streets get the finer sample. Farther streets in the same view stay
@@ -396,7 +415,7 @@ function buildRoads(map: MapLibreMap, night: number, exaggeration: number, camLn
     }
     for (const run of runs) {
       const deck = bridge ? bridgeDeck(run) : run;
-      pushRoad(out, deck, width, cls, zoom, ex, casingColor, fill, walkColor, bridge, trail, flatten, bed);
+      pushRoad(out, deck, width, cls, zoom, ex, casingColor, fill, walkColor, bridge, trail, flatten, bed, curb);
       bed = null;
     }
   };
@@ -404,7 +423,7 @@ function buildRoads(map: MapLibreMap, night: number, exaggeration: number, camLn
     let width = item.trail ? 2.6 : ribbonWidthM(item.cls, zoom, ex, item.lanes);
     if (width == null) continue;
     if (item.ramp) width = Math.min(width, item.cls === 'motorway' || item.cls === 'trunk' ? 9 : 7.5);
-    seatLine(item.cls, item.line, item.bridge, width, item.dist, item.trail, item.raw);
+    seatLine(item.cls, item.line, item.bridge, width, item.dist, item.trail, item.raw, item.curb);
   }
   if (zoom >= 15) {
     for (const feature of query(map, 'transportation', ['match', ['get', 'class'], ['path', 'footway', 'cycleway', 'pedestrian'], true, false])) {
@@ -413,11 +432,12 @@ function buildRoads(map: MapLibreMap, night: number, exaggeration: number, camLn
         if (line.length < 2 || !inView(line)) continue;
         const mid = line[Math.floor(line.length / 2)];
         const dist = meters(camLng, camLat, mid[0], mid[1]);
-        const key = `trail:${line[0][0].toFixed(5)}:${line[0][1].toFixed(5)}:${line.length}`;
+        const key = roadKey(`trail:${cls}`, line);
         if (seen.has(key)) continue;
         seen.add(key);
         const drawn = filletLine(line);
-        seatLine(cls, drawn, false, 3.2, dist, true, line);
+        // A path keeps its surface. A curb on every footway draws a second ring beside the street.
+        seatLine(cls, drawn, false, 3.2, dist, true, line, false);
       }
     }
   }
@@ -452,6 +472,7 @@ function pushRoad(
   trail = false,
   flatten = true,
   bedProfile: ProfileSample[] | null = null,
+  curb = true,
 ): void {
   const path = roadPath(profile, exaggeration);
   const half = width / 2;
@@ -462,14 +483,17 @@ function pushRoad(
     casing: _edgeColorHex,
     floor: roadFloorPx(cls),
     quads: ribbonQuads(profile, half, exaggeration),
-    curb: ribbonQuads(profile, half + 0.7, exaggeration, ROAD_LIFT_M - 0.05),
+    curb: curb ? ribbonQuads(profile, half + 0.7, exaggeration, ROAD_LIFT_M - 0.05) : [],
   };
   if (trail) out.trails.push(stroke);
   else out.fills.push(stroke);
-  if (!trail && zoom >= 15 && width >= 8) {
+  // Neighborhood streets keep one surface and one curb. Center dashes and
+  // sidewalk strokes stacked into nested rings on the same pavement.
+  const neighborhood = neighborhoodStreet(cls);
+  if (!trail && !neighborhood && zoom >= 15 && width >= 8) {
     out.marks.push({ ...stroke, width: 0.42, color: [188, 192, 196, Math.round(fillColor[3] * 0.78)] });
   }
-  const sidewalk = !trail && zoom >= SIDEWALK_MIN_ZOOM && wantsSidewalk(cls);
+  const sidewalk = !trail && !neighborhood && zoom >= SIDEWALK_MIN_ZOOM && wantsSidewalk(cls);
   if (sidewalk) {
     const shift = curbOffsetMeters(width);
     for (const side of [shift, -shift]) {
@@ -515,30 +539,8 @@ function roadLayers(roads: RoadGeometry, lat: number, night: number, zoom: numbe
   const surfaces = [...roads.trails, ...roads.fills];
   const curb = surfaces.flatMap((row) => row.curb.map((polygon) => ({ polygon, color: row.casing })));
   const fill = surfaces.flatMap((row) => row.quads.map((polygon) => ({ polygon, color: row.color })));
-  if (roads.trails.length) {
-    // A 3 m trail is under a pixel at this zoom. The floor keeps the mapped
-    // path visible, and the casing gives it an edge. Roads paint after this.
-    layers.push(new PathLayer<RoadStroke>({
-      ...common,
-      id: 'tpl-road-trail-casing',
-      data: roads.trails,
-      widthMinPixels: 3.1,
-      parameters: ROAD_PASS,
-      getPath: (row) => row.path,
-      getColor: (row) => row.casing,
-      getWidth: (row) => row.width + 1.1,
-    }));
-    layers.push(new PathLayer<RoadStroke>({
-      ...common,
-      id: 'tpl-road-trail-fill',
-      data: roads.trails,
-      widthMinPixels: 2.2,
-      parameters: ROAD_PASS,
-      getPath: (row) => row.path,
-      getColor: (row) => row.color,
-      getWidth: (row) => row.width,
-    }));
-  }
+  // Trails already have a polygon surface and curb. The extra path strokes
+  // drew a second outline beside that surface.
   if (curb.length) {
     layers.push(new PolygonLayer<{ polygon: [number, number, number][]; color: [number, number, number, number] }>({
       id: 'tpl-road-casing-surface',

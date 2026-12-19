@@ -16,6 +16,7 @@ import { ScenegraphLayer, SimpleMeshLayer } from '@deck.gl/mesh-layers';
 import { modelAsset } from '../grid3d/gltf';
 import { markStaysLocal, towerMarks } from '../grid3d/towerMark';
 import { isLocalDistributionSpan, seatMappedStructures, type SeatedStructure } from './placeStructures';
+import { drawnGridTowerRevision, nearDrawnGridTower } from '../grid3d/towerCover';
 import type { SpanDraft, TowerDraft } from '../grid3d/assemble';
 import { bearingDeg, haversineM, polylineLengthM, type BBox, type LngLat } from '../grid3d/geo';
 import { voltageRgba } from '../grid3d/styleAdapter';
@@ -730,7 +731,7 @@ export function syncPlaceLayers(map: { getBounds: () => { getWest: () => number;
   const water = waterBodyColor(depth);
   const blocks = roadBlocks(map);
   const blockGrid = blockIndex(blocks);
-  const key = `${place.id}|${waterClock(depth)}|${Math.round(zoom)}|${exaggeration.toFixed(2)}|${map.getCenter().lng.toFixed(2)}|${map.getCenter().lat.toFixed(2)}|read2|${blocks.length}`;
+  const key = `${place.id}|${waterClock(depth)}|${Math.round(zoom)}|${exaggeration.toFixed(2)}|${map.getCenter().lng.toFixed(2)}|${map.getCenter().lat.toFixed(2)}|read2|${blocks.length}|grid${drawnGridTowerRevision()}`;
   if (key === layerKey && layerCache.length) return;
   void loadPlace(place).then((extract) => {
     syncMappedYards(map as YardMap, extract, depth);
@@ -812,7 +813,17 @@ export function syncPlaceLayers(map: { getBounds: () => { getWest: () => number;
       }
     }
     const power = placePower(extract, null);
-    const seatedStructures = seatMappedStructures(power, terrain, [center.lng, center.lat]);
+    const seatedAll = seatMappedStructures(power, terrain, [center.lng, center.lat]);
+    // Grid towers already draw these mapped structures. A second mesh, outline,
+    // and conductor on the same point reads as another set of towers.
+    const structures = seatedAll.structures.filter((row) => !nearDrawnGridTower(row.position[0], row.position[1]));
+    const wires = seatedAll.wires.filter((row) => {
+      const start = row.path[0];
+      const end = row.path[row.path.length - 1];
+      if (!start || !end) return true;
+      return !(nearDrawnGridTower(start[0], start[1], 40) && nearDrawnGridTower(end[0], end[1], 40));
+    });
+    const seatedStructures = { structures, wires, modeledIds: seatedAll.modeledIds };
     const distWires: SeatedPath[] = [];
     const distPoles: SeatedPole[] = [];
     const poleKey = new Set<string>();

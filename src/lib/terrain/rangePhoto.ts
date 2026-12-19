@@ -5,7 +5,17 @@ export const RANGE_PHOTO_LAYER = 'tpl-range-photo';
 
 const TILES = 'https://basemap.nationalmap.gov/arcgis/rest/services/USGSImageryOnly/MapServer/tile/{z}/{y}/{x}';
 
-type PhotoMap = Map & { __tplPhotoClock?: string };
+type PhotoMap = Map & { __tplPhotoClock?: string; __tplPhotoWait?: boolean; __tplPhotoNight?: number };
+
+function terrainSeated(map: Map): boolean {
+  try {
+    const center = map.getCenter();
+    const elev = map.queryTerrainElevation([center.lng, center.lat]);
+    return typeof elev === 'number' && Number.isFinite(elev) && Math.abs(elev) > 50;
+  } catch {
+    return false;
+  }
+}
 
 /**
  * USGS imagery under the analysis land. Cities stay on the opaque landuse
@@ -13,6 +23,24 @@ type PhotoMap = Map & { __tplPhotoClock?: string };
  */
 export function syncRangePhoto(map: Map, night: number): void {
   const host = map as PhotoMap;
+  host.__tplPhotoNight = night;
+  // USGS tiles share the image queue with the DEM. Asking for them before the
+  // center mesh has a height delays the ground the towers and roads seat on.
+  if (!map.getSource(RANGE_PHOTO_SOURCE) && !terrainSeated(map)) {
+    if (!host.__tplPhotoWait) {
+      host.__tplPhotoWait = true;
+      const retry = () => {
+        if (!terrainSeated(map)) return;
+        map.off('data', retry);
+        map.off('idle', retry);
+        host.__tplPhotoWait = false;
+        try { syncRangePhoto(map, host.__tplPhotoNight ?? night); } catch { /* style settling */ }
+      };
+      map.on('data', retry);
+      map.on('idle', retry);
+    }
+    return;
+  }
   if (!map.getSource(RANGE_PHOTO_SOURCE)) {
     try {
       map.addSource(RANGE_PHOTO_SOURCE, {
