@@ -42,6 +42,8 @@ test('parking aisles can be recognized from the baked lots', () => {
   assert.match(scene, /longmontLotContains/);
   assert.match(scene, /pathFollowsStreet/);
   assert.match(scene, /service !== 'alley'/);
+  assert.match(scene, /publishDrapedRoads/);
+  assert.match(scene, /roadRibbonsDrawn\(\)/);
   const lots = readFileSync(new URL('./roadSurface.ts', import.meta.url), 'utf8');
   assert.match(lots, /getCenter/);
   assert.match(lots, /terrainRevision/);

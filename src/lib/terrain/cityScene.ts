@@ -1,3 +1,4 @@
+import type { Layer } from '@deck.gl/core';
 import { PathLayer, PolygonLayer, TextLayer } from '@deck.gl/layers';
 import type { Map as MapLibreMap } from 'maplibre-gl';
 import { isCameraMoving, setCameraMoving } from '../map/cameraMotion';
@@ -158,6 +159,9 @@ let emptyTries = 0;
 let roadWaitTries = 0;
 let tileTries = 0;
 let seatStamp = '';
+let cameraStamp = '';
+let reseatTimer = 0;
+let roadReseatOnly = false;
 
 function meters(aLng: number, aLat: number, bLng: number, bLat: number): number {
   const lat = ((aLat + bLat) / 2) * Math.PI / 180;
@@ -608,6 +612,87 @@ function floorMinPx(floor: number, zoom: number): { fill: number; casing: number
   return roadMinPixels(cls, zoom);
 }
 
+function drapedRoadLayer(id: string): boolean {
+  return id.startsWith('tpl-road-') || id === 'tpl-street-names' || id === 'tpl-lm-lot';
+}
+
+/** Put the ribbons on the bridge before the building pass. A later far-building job must not be the first time the streets exist. */
+function publishDrapedRoads(
+  map: MapLibreMap,
+  roads: RoadGeometry,
+  surfaceLayers: Layer[],
+  night: number,
+  zoom: number,
+): void {
+  const kept = getCityDeckLayers().filter((layer) => !drapedRoadLayer(String(layer.id ?? '')));
+  const labels = labelsOn && zoom >= STREET_MIN_ZOOM ? streetNameLayer(map, zoom) : null;
+  setCityDeckLayers([
+    ...surfaceLayers,
+    ...roadLayers(roads, map.getCenter().lat, night, zoom),
+    ...(labels ? [labels] : []),
+    ...kept,
+  ]);
+}
+
+function streetNameLayer(map: MapLibreMap, zoom: number): TextLayer<StreetGlyph> | null {
+  if (!labelsOn) return null;
+  const canvas = map.getCanvas();
+  const labelSize = cssLabelSize(
+    canvas?.clientWidth || 0,
+    canvas?.clientHeight || 0,
+    canvas?.width || 0,
+    canvas?.height || 0,
+  );
+  const center = map.getCenter();
+  const streetView: StreetView = {
+    centerLng: center.lng,
+    centerLat: center.lat,
+    zoom,
+    pitch: map.getPitch(),
+    bearing: map.getBearing(),
+    width: labelSize.width,
+    height: labelSize.height,
+  };
+  const terrain = (lng: number, lat: number) => sampleSeatingTerrain(map, lng, lat);
+  const streetLabels: StreetGlyph[] = [];
+  for (const row of streetLabelPoints(namedRoads(map), [], streetView, [...reservedLabels(), ...renderedSymbolBoxes(map, streetView)], (lng, lat) => {
+    const screen = projectLabel(map, lng, lat, streetView);
+    return screen ? { x: screen.x, y: screen.y } : null;
+  })) {
+    const z = seatOnTerrain(row.lng, row.lat, terrain);
+    if (z == null) continue;
+    streetLabels.push({
+      position: [row.lng, row.lat, z + row.liftM],
+      text: row.text,
+      sizePx: row.sizePx,
+      opacity: row.opacity,
+    });
+  }
+  if (!streetLabels.length) return null;
+  return new TextLayer<StreetGlyph>({
+    id: 'tpl-street-names',
+    data: streetLabels,
+    pickable: false,
+    billboard: true,
+    fontFamily: 'Noto Sans, sans-serif',
+    fontSettings: { sdf: true },
+    outlineWidth: 4,
+    outlineColor: [11, 16, 22, 230],
+    getPosition: (row) => row.position,
+    getText: (row) => row.text,
+    getSize: (row) => row.sizePx,
+    sizeUnits: 'pixels',
+    sizeMaxPixels: 13,
+    getColor: (row) => [231, 237, 244, row.opacity],
+    getTextAnchor: 'middle',
+    getAlignmentBaseline: 'center',
+    parameters: {
+      depthCompare: 'less-equal',
+      depthWriteEnabled: true,
+    },
+  });
+}
+
 function roadLayers(roads: RoadGeometry, lat: number, night: number, zoom: number): (PathLayer<RoadStroke> | PolygonLayer<{ polygon: [number, number, number][]; color: [number, number, number, number] }>)[] {
   const common = {
     widthUnits: 'meters' as const,
@@ -706,7 +791,9 @@ function syncCorridors(map: MapLibreMap, zoom: number, corridors: TerrainCorrido
   if (reloadBudget >= 3) return;
   reloadBudget += 1;
   pendingResample = true;
-  reloadGradedTerrain(map);
+  // Rebuilding the mesh in the same turn as the first ribbon publish froze the
+  // street camera. Let the seated roads paint, then flatten the corridors.
+  window.setTimeout(() => reloadGradedTerrain(map), 2800);
 }
 
 function seatKey(seats: EdgeSeat[]): string {
@@ -941,14 +1028,60 @@ function publishMasses(map: MapLibreMap, night: number): void {
   const zoom = map.getZoom();
   const ex = meshExaggeration(map);
   night = settledRoadNight(night, fullNight);
-  const viewKey = `${center.lng.toFixed(3)}|${center.lat.toFixed(3)}|${zoom.toFixed(1)}|${night.toFixed(2)}|${ex.toFixed(2)}|${buildingsOn ? 1 : 0}|${horizonRevision()}|${terrainRevision()}`;
+  const cameraKey = `${center.lng.toFixed(3)}|${center.lat.toFixed(3)}|${zoom.toFixed(1)}|${night.toFixed(2)}|${ex.toFixed(2)}|${buildingsOn ? 1 : 0}|${horizonRevision()}`;
+  const viewKey = `${cameraKey}|${terrainRevision()}`;
   if (viewKey === massStamp) return;
+  // Terrain tiles keep arriving after the streets are seated. Rebuilding on
+  // every tile froze the production page and the local check never saw the ribbons.
+  if (cameraKey === cameraStamp && roadRibbonsDrawn() && zoom >= STREET_MIN_ZOOM) {
+    // The street pass can finish before the lot bake seats. Do that seat here
+    // without rebuilding the far buildings, or the lots never appear.
+    if (centerInLongmont(center.lng, center.lat) && !getCityDeckLayers().some((layer) => layer.id === 'tpl-lm-lot')) {
+      const lots = longmontPavementLayers(map, night, zoom);
+      if (lots?.layers.length && heldRoads) {
+        publishDrapedRoads(map, heldRoads.roads, lots.layers, night, zoom);
+      } else {
+        massStamp = '';
+        schedule(map, 900);
+        return;
+      }
+    }
+    massStamp = viewKey;
+    // Do not restart this timer on every tile. A fresh tile kept arriving and
+    // the reseat, including the parking lots, never ran.
+    if (!reseatTimer) {
+      reseatTimer = window.setTimeout(() => {
+        reseatTimer = 0;
+        massStamp = '';
+        roadReseatOnly = true;
+        if (sceneOn) schedule(map, 40);
+      }, 1600);
+    }
+    return;
+  }
+  cameraStamp = cameraKey;
   massStamp = viewKey;
   const cityStarted = performance.now();
   const painted = night;
+  // Ribbons and masses sample the drawn tile. Starting that pass before the
+  // camera tile exists holds the main thread, and the west view stays at
+  // elevation 0 while the DEM callbacks wait.
+  if (zoom >= STREET_MIN_ZOOM) {
+    const ground = sampleSeatingTerrain(map, center.lng, center.lat);
+    if (ground == null || !Number.isFinite(ground)) {
+      waitingForDem = true;
+      massStamp = '';
+      suppressStock(map, zoom, true);
+      roadWaitTries += 1;
+      schedule(map, roadWaitTries < 16 ? 350 : 900);
+      return;
+    }
+  }
   const local = centerInLongmont(center.lng, center.lat);
   const surface = local && zoom >= STREET_MIN_ZOOM ? longmontPavementLayers(map, painted, zoom) : null;
+  const roadStarted = performance.now();
   let roads = roadsOn && zoom >= STREET_MIN_ZOOM ? buildRoads(map, painted, ex, center.lng, center.lat) : emptyRoads();
+  perfMark('city-roads', performance.now() - roadStarted, `fills=${roads.fills.length}`);
   const nightPaint = painted >= 0.35;
   if (roads.fills.length) heldRoads = { night: nightPaint, roads };
   else if (heldRoads && heldRoads.night === nightPaint && zoom >= STREET_MIN_ZOOM) roads = heldRoads.roads;
@@ -959,19 +1092,33 @@ function publishMasses(map: MapLibreMap, night: number): void {
   // Lots and ribbons can miss the first pass while the camera tile is still
   // seating. A short retry lets that seat finish. Rebuilding every frame kept
   // the west view from seating towers.
-  const stillWaiting = Boolean(surface?.pending) || (roadsOn && zoom >= STREET_MIN_ZOOM && !roadsDrawing);
-  if (stillWaiting && roadWaitTries < 16) {
+  // Once the ribbons are up, a pending lot seat must not rebuild the whole
+  // city every second. That rebuild hid the streets again on the production page.
+  const stillWaiting = roadsOn && zoom >= STREET_MIN_ZOOM && !roadsDrawing;
+  if (stillWaiting) {
     roadWaitTries += 1;
     massStamp = '';
-    schedule(map, 450);
-  } else if (!stillWaiting) {
+    schedule(map, roadWaitTries < 16 ? 450 : 1200);
+  } else if (surface?.pending && !getCityDeckLayers().some((layer) => layer.id === 'tpl-lm-lot')) {
+    roadWaitTries = 0;
+    massStamp = '';
+    schedule(map, 900);
+  } else {
     roadWaitTries = 0;
   }
-  // Hide the stock stroke only once a ribbon is actually on the mesh.
+  const surfaceLayers = surface?.layers?.length
+    ? surface.layers
+    : getCityDeckLayers().filter((layer) => layer.id === 'tpl-lm-lot');
+  // Publish the ribbons before the building pass. The far-building job used to
+  // return early after the stock stroke was hidden, and the overlay never
+  // received tpl-road-fill-surface.
+  if (zoom >= STREET_MIN_ZOOM && (roads.fills.length || surfaceLayers.length)) {
+    publishDrapedRoads(map, roads, surfaceLayers, painted, zoom);
+  }
+  // Hide the stock stroke only once a ribbon is actually on the bridge.
   // An empty ribbon set used to leave the foothills with no roads at all.
   // Roads off hides both the ribbons and the stock stroke.
-  suppressStock(map, zoom, roadsOn && (zoom < 15 || roads.fills.length === 0));
-  const surfaceLayers = surface?.layers ?? [];
+  suppressStock(map, zoom, roadsOn && (zoom < 15 || !roadRibbonsDrawn()));
   if (zoom < STREET_MIN_ZOOM) {
     syncCorridors(map, zoom, [], center.lng, center.lat);
     syncSeats(map, []);
@@ -998,10 +1145,23 @@ function publishMasses(map: MapLibreMap, night: number): void {
     return;
   }
   if (farBusy) {
+    // The ribbons are already on the bridge. The running far job keeps its
+    // buildings and asks for another pass when it finishes.
     farAgain = true;
     massStamp = '';
+    schedule(map, 160);
     return;
   }
+  // A terrain tile arriving after the streets are up only needs the ribbons
+  // reseated. Rebuilding every far mass froze the production street camera.
+  if (roadReseatOnly && roadRibbonsDrawn()) {
+    roadReseatOnly = false;
+    publishDrapedRoads(map, roads, surfaceLayers, painted, zoom);
+    massStamp = viewKey;
+    perfMark('city-scene', performance.now() - cityStarted, 'road-reseat');
+    return;
+  }
+  roadReseatOnly = false;
   const canvas = map.getCanvas();
   const labelSize = cssLabelSize(
     canvas?.clientWidth || 0,
@@ -1112,7 +1272,10 @@ function publishMasses(map: MapLibreMap, night: number): void {
   const near = chooseNear(candidates, nearRadius, NEAR_CAP, nearHold);
   nearHold = new Set(near.map((item) => item.key));
   const nearKeys = new Set(nearHold);
-  const farItems = candidates.filter((item) => !nearKeys.has(item.key));
+  const farItems = candidates
+    .filter((item) => !nearKeys.has(item.key))
+    .sort((a, b) => a.dist - b.dist)
+    .slice(0, 3600);
   const slices: Slice[] = [];
   const roofs: Roof[] = [];
   const edges: Edge[] = [];
@@ -1201,6 +1364,12 @@ function publishMasses(map: MapLibreMap, night: number): void {
     }
     const volumeOn = Boolean(map.getLayer(BUILDING_VOLUME_ID));
     hideFlatFootprints(map, volumeOn);
+    const drawnRoads = heldRoads && heldRoads.night === (painted >= 0.35) ? heldRoads.roads : roads;
+    // The far job captured the lot layers from the pass that started it. A later
+    // seat can publish the lots, and this emit must not wipe them.
+    const drawnLots = surfaceLayers.length
+      ? surfaceLayers
+      : getCityDeckLayers().filter((layer) => layer.id === 'tpl-lm-lot');
     const masses = volumeOn ? [] : [
       new PolygonLayer<FarMass>({
         id: 'tpl-building-far',
@@ -1270,8 +1439,8 @@ function publishMasses(map: MapLibreMap, night: number): void {
       }),
     ];
     setCityDeckLayers([
-      ...surfaceLayers,
-      ...roadLayers(roads, center.lat, night, zoom),
+      ...drawnLots,
+      ...roadLayers(drawnRoads, center.lat, night, zoom),
       ...skylineDeck(map, night),
       new TextLayer<StreetGlyph>({
         id: 'tpl-street-names',
@@ -1348,7 +1517,8 @@ function publishMasses(map: MapLibreMap, night: number): void {
       window.setTimeout(step, 140);
       return;
     }
-    const end = Math.min(pending.length, index + 24);
+    const sliceStarted = performance.now();
+    const end = Math.min(pending.length, index + 12);
     for (; index < end; index++) {
       const item = pending[index];
       const point = seatOnTerrain(item.center[0], item.center[1], terrain);
@@ -1368,6 +1538,11 @@ function publishMasses(map: MapLibreMap, night: number): void {
         ring: verts.map(([lng, lat]) => [lng, lat, point + lift + BUILDING_CLEAR_M]),
         height,
       });
+      // Keep the page answering while the far masses seat. The streets are already drawn.
+      if (performance.now() - sliceStarted > 8) {
+        index += 1;
+        break;
+      }
     }
     if (index < pending.length) {
       if (index % 240 === 0) emit(visibleFar());
@@ -1436,9 +1611,13 @@ function hook(map: MapLibreMap): void {
   host.__tplCityHooked = true;
   watchTerrainLoads(map);
   subscribeTerrainRevision(() => {
-    massStamp = '';
-    farEpoch = '';
-    if (sceneOn) schedule(map, 40);
+    if (!roadRibbonsDrawn()) {
+      massStamp = '';
+      farEpoch = '';
+    }
+    // A tile burst used to restart the full ribbon build immediately. Once the
+    // streets are up, wait for the burst to finish so the seated roads stay up.
+    if (sceneOn) schedule(map, roadRibbonsDrawn() ? 480 : 40);
   });
   subscribeCityRefresh(() => {
     massStamp = '';
@@ -1484,8 +1663,12 @@ function hook(map: MapLibreMap): void {
     if (update.sourceId === terrainId) {
       pendingResample = false;
       waitingForDem = false;
-      massStamp = '';
-      farEpoch = '';
+      // Once the ribbons are up, a terrain tile must not throw the seated
+      // buildings away. The camera pass reseats after the tile burst settles.
+      if (!roadRibbonsDrawn()) {
+        massStamp = '';
+        farEpoch = '';
+      }
     }
     if (update.sourceDataType && update.sourceDataType !== 'content') return;
     if (update.sourceId === 'openmaptiles') massStamp = '';
@@ -1552,6 +1735,10 @@ export function clearCityScene(map: MapLibreMap): void {
   farEpoch = '';
   if (timer) window.clearTimeout(timer);
   timer = 0;
+  if (reseatTimer) window.clearTimeout(reseatTimer);
+  reseatTimer = 0;
+  roadReseatOnly = false;
+  cameraStamp = '';
   massStamp = '';
   corridorRev = -1;
   pendingResample = false;
