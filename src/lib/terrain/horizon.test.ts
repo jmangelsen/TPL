@@ -112,25 +112,20 @@ test('a phone frame keeps at most 120 far towers and skips the near city', () =>
   assert.equal(missing.length, 0);
 });
 
-test('hypsometry leaves the plains clear and snows only the highest peaks', () => {
-  const plains = HYPSO_STOPS.find(([stop]) => stop === 1600);
-  const forest = HYPSO_STOPS.find(([stop]) => stop === 2700);
-  const rock = HYPSO_STOPS.find(([stop]) => stop === 3700);
-  const snow = HYPSO_STOPS.find(([stop]) => stop >= 3900);
-  assert.ok(plains && plains[1].endsWith('0)'));
-  assert.ok(forest && /34,\s*68,\s*38/.test(forest[1]));
-  assert.ok(rock && !/228|246/.test(rock[1]));
-  assert.ok(snow && /228|246/.test(snow[1]));
-  const voidStop = HYPSO_STOPS.find(([stop]) => stop >= 5000);
-  assert.ok(voidStop && /,\s*0\)$/.test(voidStop[1]), 'a void elevation does not paint snow');
+test('hypsometry does not paint elevation bands across the range', () => {
+  assert.ok(HYPSO_STOPS.length >= 8);
+  for (const [, color] of HYPSO_STOPS) {
+    assert.equal(color, 'rgba(0, 0, 0, 0)');
+  }
   const expr = hypsometricExpression();
   assert.equal(expr[0], 'interpolate');
   assert.ok(expr.includes(3950));
   assert.ok(!expr.includes(3500));
-  assert.ok(!HYPSO_STOPS.some(([stop, color]) => stop < 3900 && /22[0-9],\s*23[0-9],\s*22[0-9]/.test(color)));
+  assert.ok(!/176,\s*154,\s*112/.test(JSON.stringify(expr)));
   assert.match(RIDGE_HIGHLIGHT, /0\.\d+\)$/);
   const alpha = Number(RIDGE_HIGHLIGHT.match(/,\s*([0-9.]+)\)$/)?.[1]);
   assert.ok(alpha < 0.35, `highlight alpha ${alpha}`);
+  assert.ok(alpha <= 0.05, 'the ridge highlight is not a pale rim');
 });
 
 test('horizon cover stays the same size as the drape so no skirt opens', () => {

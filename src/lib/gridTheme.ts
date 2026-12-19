@@ -215,14 +215,14 @@ export function restyleBasemap(map: any) {
     else if (id === 'landuse_park' || id === 'landuse_residential') {
       try { map.setLayoutProperty(id, 'visibility', 'none'); } catch { /* tpl-landuse replaces it */ }
     }
-    else if (id === 'building' || id.startsWith('aeroway') || id.startsWith('road_area')) hide(id);
+    else if (id.startsWith('aeroway') || id.startsWith('road_area')) hide(id);
     else if (id.startsWith('railway') || id.startsWith('road_pier')) hide(id);
     else if (id.startsWith('highway') && l.type === 'line') {
       // One stroke. The style's casing and the subtle copy sit beside the fill.
       if (id.includes('casing') || id.includes('subtle')) hide(id);
       else {
         const major = /motorway|trunk|primary|major/.test(id);
-        set(id, 'line-color', major ? '#8ea0b4' : T.road);
+        set(id, 'line-color', major ? '#5a483c' : '#4a3c32');
         set(id, 'line-opacity', 0.95);
         try { map.setLayoutProperty(id, 'line-join', 'round'); } catch { /* optional */ }
         try { map.setLayoutProperty(id, 'line-cap', 'round'); } catch { /* optional */ }

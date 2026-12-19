@@ -173,6 +173,16 @@ export function usePlantColumns(
     let lights = sceneEffects(map);
     let prevLayers: unknown[] = [];
     let moving = false;
+    const sceneLayers = (columns: unknown[] = []) => {
+      const place = getPlaceDeckLayers();
+      const water = place.filter((layer) => {
+        const id = String((layer as { id?: string }).id ?? '');
+        return id === 'tpl-place-water' || id === 'tpl-place-water-sheen' || id === 'tpl-place-riparian' || id === 'tpl-place-waterway';
+      });
+      const rest = place.filter((layer) => !water.includes(layer));
+      // Water sits under the road surface so a creek does not paint across a crossing.
+      return [...water, ...getCityDeckLayers(), ...getNightDeckLayers(), ...columns, ...rest, ...getGrid3dDeckLayers(), ...getDc3dDeckLayers(), ...getXrayDeckLayers()];
+    };
     const paint = (layers: unknown[]) => {
       const center = map.getCenter();
       const light = getLighting();
@@ -233,7 +243,7 @@ export function usePlantColumns(
           seatVersion += 1;
           // Terrain tiles are still loading. Keep the previous columns rather than planting them at sea level.
           if (missed >= data.length * 0.45) {
-            if (seatVersion === 1) paint([...getCityDeckLayers(), ...getNightDeckLayers(), ...getPlaceDeckLayers(), ...getGrid3dDeckLayers(), ...getDc3dDeckLayers(), ...getXrayDeckLayers()]);
+            if (seatVersion === 1) paint(sceneLayers());
             return;
           }
           seatKey = key;
@@ -248,7 +258,7 @@ export function usePlantColumns(
         columnLayer = plantColumnLayer(data, columnElevationScale(zoom, lat), seatVersion);
       }
       const columns = columnLayer ? [columnLayer] : [];
-      paint([...getCityDeckLayers(), ...getNightDeckLayers(), ...columns, ...getPlaceDeckLayers(), ...getGrid3dDeckLayers(), ...getDc3dDeckLayers(), ...getXrayDeckLayers()]);
+      paint(sceneLayers(columns));
     };
 
     const onMove = () => {

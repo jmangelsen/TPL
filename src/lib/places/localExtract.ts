@@ -11,15 +11,18 @@
  */
 
 import type { Layer } from '@deck.gl/core';
-import { PathLayer, PolygonLayer, ScatterplotLayer } from '@deck.gl/layers';
-import { SimpleMeshLayer } from '@deck.gl/mesh-layers';
+import { PathLayer, PolygonLayer } from '@deck.gl/layers';
+import { ScenegraphLayer, SimpleMeshLayer } from '@deck.gl/mesh-layers';
+import { modelAsset } from '../grid3d/gltf';
+import { markStaysLocal, towerMarks } from '../grid3d/towerMark';
+import { isLocalDistributionSpan, seatMappedStructures, type SeatedStructure } from './placeStructures';
+import { drawnGridTowerRevision, nearDrawnGridTower } from '../grid3d/towerCover';
 import type { SpanDraft, TowerDraft } from '../grid3d/assemble';
 import { bearingDeg, haversineM, polylineLengthM, type BBox, type LngLat } from '../grid3d/geo';
 import { voltageRgba } from '../grid3d/styleAdapter';
 import { seatConductor } from '../grid3d/conductors';
 import {
   POLE_SPAN_MAX_M,
-  POLE_SPAN_MIN_M,
   SHIELD_ATTACHMENT_FRACTION,
   spanIsDrawn,
   attachmentFraction,
@@ -33,7 +36,7 @@ import { keepVisibleLabels, labelBox, setPlaceLabelBoxes } from '../map/labelCol
 import { PLACE_NOTE_HALO_PX, PLACE_NOTE_LIFT_M, PLACE_NOTE_MAX_WIDTH_EM, PLACE_NOTE_OFFSET, PLANNING_NOTE, placeNoteAnchor, primaryName, selectPlaceLabels, showsPlanningTag, UNMAPPED_MIN_ZOOM } from '../map/labels';
 import { cssLabelSize, projectLabel, type StreetView } from '../terrain/streetLabels';
 import { sampleSeatingTerrain } from '../terrain/drawnElevation';
-import { waterBodyColor, waterClock, waterwayWidthPx } from '../terrain/cityStyle';
+import { roadWidthMeters, waterBodyColor, waterClock, waterwayWidthPx } from '../terrain/cityStyle';
 import { cleanLineElevations, shorelineElevation, waterParts } from '../terrain/surfaceHeights';
 
 export type PlaceBBox = { id: string; west: number; south: number; east: number; north: number };
@@ -119,9 +122,7 @@ export type PlacePower = {
 const LOCAL_POLE_MIN_M = 12;
 
 function isDistributionSpan(span: SpanDraft): boolean {
-  if (span.lengthM < LOCAL_POLE_MIN_M || span.lengthM >= POLE_SPAN_MIN_M) return false;
-  if (span.voltageKv != null && span.voltageKv >= 69) return false;
-  return span.kindA === 'monopole' || span.kindB === 'monopole';
+  return isLocalDistributionSpan(span);
 }
 
 /** Longmont distribution. The national 1.5 km rule in spanIsDrawn is unchanged. */
@@ -264,7 +265,7 @@ const UNMAPPED_LABEL = 'unmapped structures';
 const WARM: [number, number, number] = [255, 236, 210];
 const NOTE = PLANNING_NOTE;
 
-type NoteRow = { lng: number; lat: number; text: string; kind: 'unmapped' | 'named'; sort: number };
+type NoteRow = { lng: number; lat: number; text: string; kind: 'unmapped' | 'named' | 'yard'; sort: number };
 
 function screenPlaceLabels(map: {
   getCenter?: () => { lng: number; lat: number };
@@ -338,7 +339,7 @@ function syncPlaceNoteLayer(map: object, rows: NoteRow[]): void {
     const layout: Record<string, unknown> = {
       'text-field': ['get', 'text'],
       'text-font': font,
-      'text-size': ['match', ['get', 'kind'], 'unmapped', 9, 12],
+      'text-size': ['match', ['get', 'kind'], 'unmapped', 9, 'yard', 13, 12],
       'text-padding': 14,
       'text-max-width': PLACE_NOTE_MAX_WIDTH_EM,
       'text-optional': true,
@@ -347,8 +348,8 @@ function syncPlaceNoteLayer(map: object, rows: NoteRow[]): void {
       'symbol-avoid-edges': true,
       'text-keep-upright': true,
       'text-pitch-alignment': 'viewport',
-      'text-anchor': 'top',
-      'text-offset': PLACE_NOTE_OFFSET,
+      'text-anchor': ['match', ['get', 'kind'], 'yard', 'bottom', 'top'],
+      'text-offset': ['match', ['get', 'kind'], 'yard', ['literal', [0, -1.8]], ['literal', PLACE_NOTE_OFFSET]],
       'symbol-sort-key': ['get', 'sort'],
       'symbol-height-anchor': 'ground',
     };
@@ -462,15 +463,135 @@ function crossarmPoleMesh(): Mesh {
   return crossarmMeshCache;
 }
 
-type SeatedPath = { path: [number, number, number][]; width: number; color: [number, number, number, number]; text?: string };
-type SeatedRing = { ring: [number, number, number][] };
-type SeatedWater = { polygon: [number, number, number][][] };
+type SeatedPath = {
+  path: [number, number, number][];
+  width: number;
+  color: [number, number, number, number];
+  text?: string;
+  ecology?: 'waterway' | 'wetland' | 'lake';
+  name?: string | null;
+  source?: string;
+  sourceDate?: string | null;
+};
+type SeatedWater = {
+  polygon: [number, number, number][][];
+  ecology?: 'wetland' | 'lake';
+  name?: string | null;
+  source?: string;
+  sourceDate?: string | null;
+};
 type SeatedLamp = { position: [number, number, number]; glow: [number, number, number, number]; near: boolean };
 type SeatedPole = { position: [number, number, number]; scale: number; heading: number };
 
 const WATER_LIFT_M = 0.35;
 const POLE_NATIVE_M = 12;
 const DISTRIBUTION_ARM_M = 1.8;
+
+type RoadBlock = { ax: number; ay: number; bx: number; by: number; half: number; lat: number };
+
+function roadBlocks(map: { getSource?: (id: string) => unknown; querySourceFeatures?: (source: string, options: { sourceLayer: string }) => { properties?: Record<string, unknown> | null; geometry?: { type?: string; coordinates?: unknown } }[] }): RoadBlock[] {
+  if (!map.getSource?.('openmaptiles') || !map.querySourceFeatures) return [];
+  const blocks: RoadBlock[] = [];
+  let features: { properties?: Record<string, unknown> | null; geometry?: { type?: string; coordinates?: unknown } }[] = [];
+  try {
+    features = map.querySourceFeatures('openmaptiles', { sourceLayer: 'transportation' });
+  } catch {
+    return [];
+  }
+  const pushLine = (line: [number, number][], half: number) => {
+    for (let i = 1; i < line.length; i++) {
+      const a = line[i - 1];
+      const b = line[i];
+      blocks.push({ ax: a[0], ay: a[1], bx: b[0], by: b[1], half, lat: (a[1] + b[1]) / 2 });
+    }
+  };
+  for (const feature of features) {
+    const cls = String(feature.properties?.class ?? '');
+    const street = roadWidthMeters(cls);
+    const half = street != null ? street / 2 + 0.8 : (cls === 'path' || cls === 'footway' || cls === 'cycleway' || cls === 'pedestrian' ? 2.2 : 0);
+    if (half <= 0) continue;
+    const geom = feature.geometry;
+    if (!geom) continue;
+    if (geom.type === 'LineString' && Array.isArray(geom.coordinates)) pushLine(geom.coordinates as [number, number][], half);
+    if (geom.type === 'MultiLineString' && Array.isArray(geom.coordinates)) {
+      for (const line of geom.coordinates as [number, number][][]) pushLine(line, half);
+    }
+  }
+  return blocks;
+}
+
+function blockIndex(blocks: RoadBlock[]): Map<string, RoadBlock[]> {
+  const index = new Map<string, RoadBlock[]>();
+  for (const block of blocks) {
+    const minLng = Math.min(block.ax, block.bx);
+    const maxLng = Math.max(block.ax, block.bx);
+    const minLat = Math.min(block.ay, block.by);
+    const maxLat = Math.max(block.ay, block.by);
+    const padLng = 0.0004;
+    const padLat = 0.0003;
+    const x0 = Math.floor((minLng - padLng) / 0.002);
+    const x1 = Math.floor((maxLng + padLng) / 0.002);
+    const y0 = Math.floor((minLat - padLat) / 0.002);
+    const y1 = Math.floor((maxLat + padLat) / 0.002);
+    for (let x = x0; x <= x1; x++) {
+      for (let y = y0; y <= y1; y++) {
+        const key = `${x}:${y}`;
+        const list = index.get(key);
+        if (list) list.push(block);
+        else index.set(key, [block]);
+      }
+    }
+  }
+  return index;
+}
+
+function hitsRoad(lng: number, lat: number, index: Map<string, RoadBlock[]>): boolean {
+  const list = index.get(`${Math.floor(lng / 0.002)}:${Math.floor(lat / 0.002)}`);
+  if (!list) return false;
+  for (const block of list) {
+    const mx = 111320 * Math.cos(block.lat * Math.PI / 180);
+    const my = 110540;
+    const px = (lng - block.ax) * mx;
+    const py = (lat - block.ay) * my;
+    const bx = (block.bx - block.ax) * mx;
+    const by = (block.by - block.ay) * my;
+    const len2 = bx * bx + by * by;
+    const t = len2 > 0 ? Math.max(0, Math.min(1, (px * bx + py * by) / len2)) : 0;
+    const dx = px - bx * t;
+    const dy = py - by * t;
+    if (dx * dx + dy * dy <= block.half * block.half) return true;
+  }
+  return false;
+}
+
+/** Drop the stretch of creek that lies on a road or bridge deck. */
+function clearRoadCrossings(path: [number, number, number][], blocks: RoadBlock[], index: Map<string, RoadBlock[]>): [number, number, number][][] {
+  if (!blocks.length || path.length < 2) return [path];
+  const dense: [number, number, number][] = [path[0]];
+  for (let i = 1; i < path.length; i++) {
+    const a = path[i - 1];
+    const b = path[i];
+    const mx = 111320 * Math.cos(((a[1] + b[1]) / 2) * Math.PI / 180);
+    const dist = Math.hypot((b[0] - a[0]) * mx, (b[1] - a[1]) * 110540);
+    const steps = Math.max(1, Math.ceil(dist / 3));
+    for (let s = 1; s <= steps; s++) {
+      const t = s / steps;
+      dense.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]);
+    }
+  }
+  const runs: [number, number, number][][] = [];
+  let run: [number, number, number][] = [];
+  for (const point of dense) {
+    if (hitsRoad(point[0], point[1], index)) {
+      if (run.length >= 2) runs.push(run);
+      run = [];
+      continue;
+    }
+    run.push(point);
+  }
+  if (run.length >= 2) runs.push(run);
+  return runs;
+}
 
 function seatPath(path: LngLat[], terrain: (lng: number, lat: number) => number | null, lift: number): [number, number, number][] | null {
   const cleaned = cleanLineElevations(
@@ -489,6 +610,7 @@ function seatPath(path: LngLat[], terrain: (lng: number, lat: number) => number 
 
 let layerKey = '';
 let layerCache: Layer[] = [];
+let placeTries = 0;
 
 const listeners = new Set<() => void>();
 
@@ -501,28 +623,118 @@ export function subscribePlaceDeckLayers(listener: () => void): () => void {
   return () => listeners.delete(listener);
 }
 
+let transmissionLines = false;
+const lineListeners = new Set<() => void>();
+
+/** True while mapped Longmont catenary is in the deck, so the flat voltage stroke can step aside. */
+export function placeLinesLive(): boolean {
+  return transmissionLines;
+}
+
+export function subscribePlaceLines(listener: () => void): () => void {
+  lineListeners.add(listener);
+  return () => lineListeners.delete(listener);
+}
+
 function publish(next: Layer[]): void {
   layerCache = next;
+  const conductors = next.find((layer) => layer.id === 'tpl-place-conductors');
+  const data = (conductors?.props as { data?: unknown[] } | undefined)?.data;
+  const structures = next.some((layer) => {
+    const id = String(layer.id);
+    if (!/tpl-place-(lattice|monopole|h-frame|tower-mark)/.test(id)) return false;
+    const rows = (layer.props as { data?: unknown[] } | undefined)?.data;
+    return Array.isArray(rows) && rows.length > 0;
+  });
+  const live = Array.isArray(data) && data.length > 0 && structures;
+  const changed = live !== transmissionLines;
+  transmissionLines = live;
   for (const listener of listeners) listener();
+  if (changed) for (const listener of lineListeners) listener();
+}
+
+type YardMap = {
+  getSource?: (id: string) => { setData?: (data: unknown) => void } | undefined;
+  addSource?: (id: string, spec: unknown) => void;
+  getLayer?: (id: string) => unknown;
+  addLayer?: (layer: unknown, before?: string) => void;
+  setPaintProperty?: (layer: string, name: string, value: unknown) => void;
+};
+
+function yardFeature(id: string, kind: string, height: number, ring: LngLat[]) {
+  if (ring.length < 3) return null;
+  const coords = ring.map(([lng, lat]) => [lng, lat]);
+  const first = coords[0];
+  const last = coords[coords.length - 1];
+  if (first[0] !== last[0] || first[1] !== last[1]) coords.push([first[0], first[1]]);
+  return {
+    type: 'Feature',
+    properties: { id, kind, height },
+    geometry: { type: 'Polygon', coordinates: [coords] },
+  };
+}
+
+function yardPaint(night: number): [string, string] {
+  if (night >= 0.55) return ['#323c48', '#3c4856'];
+  return ['#6a727c', '#8b939c'];
+}
+
+/** Mapped substation and plant footprints as MapLibre volumes. Deck pads were not reaching the local preview. */
+function syncMappedYards(map: YardMap, extract: PlaceExtract | null, night = 1): void {
+  if (typeof map.getSource !== 'function' || typeof map.addSource !== 'function' || typeof map.addLayer !== 'function' || typeof map.getLayer !== 'function') return;
+  const [yardColor, subColor] = yardPaint(night);
+  const features = extract ? [
+    ...extract.substations.flatMap((sub) => {
+      const feature = yardFeature(`sub-${sub.id}`, 'substation', 6, sub.geom);
+      return feature ? [feature] : [];
+    }),
+    ...extract.utilities.flatMap((site) => {
+      const feature = yardFeature(`yard-${site.id}`, 'yard', 8, site.geom);
+      return feature ? [feature] : [];
+    }),
+  ] : [];
+  const data = { type: 'FeatureCollection', features };
+  const existing = map.getSource('tpl-place-yards');
+  if (existing?.setData) existing.setData(data);
+  else map.addSource('tpl-place-yards', { type: 'geojson', data });
+  if (!map.getLayer('tpl-place-yard-volume')) {
+    const anchor = map.getLayer('waterway') ? 'waterway' : map.getLayer('water') ? 'water' : undefined;
+    map.addLayer({
+      id: 'tpl-place-yard-volume',
+      type: 'fill-extrusion',
+      source: 'tpl-place-yards',
+      paint: {
+        'fill-extrusion-color': ['match', ['get', 'kind'], 'yard', yardColor, subColor],
+        'fill-extrusion-height': ['get', 'height'],
+        'fill-extrusion-opacity': 0.94,
+      },
+    }, anchor);
+  } else if (typeof map.setPaintProperty === 'function') {
+    map.setPaintProperty('tpl-place-yard-volume', 'fill-extrusion-color', ['match', ['get', 'kind'], 'yard', yardColor, subColor]);
+  }
 }
 
 /** Lamps, local water, substations, and lines that have no mapped structures. */
-export function syncPlaceLayers(map: { getBounds: () => { getWest: () => number; getSouth: () => number; getEast: () => number; getNorth: () => number }; getCenter: () => { lng: number; lat: number }; getZoom: () => number; getTerrain?: () => { exaggeration?: number } | null; queryTerrainElevation?: (lngLat: [number, number]) => number | null }, night: number | boolean = false): void {
+export function syncPlaceLayers(map: { getBounds: () => { getWest: () => number; getSouth: () => number; getEast: () => number; getNorth: () => number }; getCenter: () => { lng: number; lat: number }; getZoom: () => number; getTerrain?: () => { exaggeration?: number } | null; queryTerrainElevation?: (lngLat: [number, number]) => number | null; getSource?: (id: string) => unknown; querySourceFeatures?: (source: string, options: { sourceLayer: string }) => { properties?: Record<string, unknown> | null; geometry?: { type?: string; coordinates?: unknown } }[] }, night: number | boolean = false): void {
   const bounds = map.getBounds();
   const bbox: BBox = { west: bounds.getWest(), south: bounds.getSouth(), east: bounds.getEast(), north: bounds.getNorth() };
   const place = placeHits(bbox);
+  const depth = typeof night === 'boolean' ? (night ? 1 : 0) : night;
   if (!place) {
     if (layerCache.length) publish([]);
     syncPlaceNoteLayer(map, []);
+    syncMappedYards(map as YardMap, null, depth);
     return;
   }
   const zoom = map.getZoom();
   const exaggeration = map.getTerrain?.()?.exaggeration ?? 1;
-  const depth = typeof night === 'boolean' ? (night ? 1 : 0) : night;
   const water = waterBodyColor(depth);
-  const key = `${place.id}|${waterClock(depth)}|${Math.round(zoom)}|${exaggeration.toFixed(2)}|${map.getCenter().lng.toFixed(2)}|${map.getCenter().lat.toFixed(2)}`;
+  const blocks = roadBlocks(map);
+  const blockGrid = blockIndex(blocks);
+  const key = `${place.id}|${waterClock(depth)}|${Math.round(zoom)}|${exaggeration.toFixed(2)}|${map.getCenter().lng.toFixed(2)}|${map.getCenter().lat.toFixed(2)}|read2|${blocks.length}|grid${drawnGridTowerRevision()}`;
   if (key === layerKey && layerCache.length) return;
   void loadPlace(place).then((extract) => {
+    syncMappedYards(map as YardMap, extract, depth);
     const terrain = (lng: number, lat: number) => sampleSeatingTerrain(map as never, lng, lat);
     const center = map.getCenter();
     const lamps: SeatedLamp[] = [];
@@ -537,11 +749,47 @@ export function syncPlaceLayers(map: { getBounds: () => { getWest: () => number;
         near: !far,
       });
     }
-    if (lamps.length < extract.lamps.length * 0.5) return;
+    // A close view only has DEM under the camera. Lamps outside that tile used to
+    // cancel the whole place, including the towers that are in view.
+    if (terrain(center.lng, center.lat) == null) {
+      const wait = (globalThis as { setTimeout?: typeof setTimeout }).setTimeout;
+      if (wait && placeTries < 48) {
+        placeTries += 1;
+        wait(() => {
+          layerKey = '';
+          syncPlaceLayers(map, night);
+        }, 450);
+      }
+      return;
+    }
+    placeTries = 0;
     const waterLines: SeatedPath[] = [];
+    const riparian: SeatedPath[] = [];
     for (const way of extract.waterWays) {
-      const path = seatPath(way.geom, terrain, 0.6);
-      if (path) waterLines.push({ path, width: waterwayWidthPx(way.waterway, zoom), color: water.way });
+      // Below the road lift, so the creek stays under the deck at a crossing.
+      const path = seatPath(way.geom, terrain, 0.12);
+      if (!path) continue;
+      const width = waterwayWidthPx(way.waterway, zoom);
+      for (const run of clearRoadCrossings(path, blocks, blockGrid)) {
+        waterLines.push({
+          path: run,
+          width,
+          color: water.way,
+          ecology: 'waterway',
+          name: way.name ?? null,
+          source: extract.source,
+          sourceDate: extract.date.slice(0, 10),
+        });
+        riparian.push({
+          path: run,
+          width: Math.max(width * 9, 14),
+          color: depth >= 0.5 ? [24, 72, 48, 150] : [32, 86, 56, 140],
+          ecology: 'waterway',
+          name: way.name ?? null,
+          source: extract.source,
+          sourceDate: extract.date.slice(0, 10),
+        });
+      }
     }
     const waterBodies: SeatedWater[] = [];
     for (const area of extract.waterAreas) {
@@ -554,12 +802,28 @@ export function syncPlaceLayers(map: { getBounds: () => { getWest: () => number;
         const shore = shorelineElevation(samples);
         if (shore == null) continue;
         const z = shore + WATER_LIFT_M;
+        const wet = /wetland|marsh|swamp|bog/i.test(`${area.type} ${area.water ?? ''} ${area.name ?? ''}`);
         waterBodies.push({
           polygon: part.map((ring) => ring.map(([lng, lat]) => [lng, lat, z])),
+          ecology: wet ? 'wetland' : 'lake',
+          name: area.name ?? null,
+          source: extract.source,
+          sourceDate: extract.date.slice(0, 10),
         });
       }
     }
     const power = placePower(extract, null);
+    const seatedAll = seatMappedStructures(power, terrain, [center.lng, center.lat]);
+    // Grid towers already draw these mapped structures. A second mesh, outline,
+    // and conductor on the same point reads as another set of towers.
+    const structures = seatedAll.structures.filter((row) => !nearDrawnGridTower(row.position[0], row.position[1]));
+    const wires = seatedAll.wires.filter((row) => {
+      const start = row.path[0];
+      const end = row.path[row.path.length - 1];
+      if (!start || !end) return true;
+      return !(nearDrawnGridTower(start[0], start[1], 40) && nearDrawnGridTower(end[0], end[1], 40));
+    });
+    const seatedStructures = { structures, wires, modeledIds: seatedAll.modeledIds };
     const distWires: SeatedPath[] = [];
     const distPoles: SeatedPole[] = [];
     const poleKey = new Set<string>();
@@ -577,7 +841,7 @@ export function syncPlaceLayers(map: { getBounds: () => { getWest: () => number;
         const key = `${at[0].toFixed(5)}|${at[1].toFixed(5)}`;
         if (poleKey.has(key)) continue;
         const tower = power.towers.find((item) => item.power === 'pole' && Math.abs(item.lng - at[0]) < 1e-5 && Math.abs(item.lat - at[1]) < 1e-5);
-        if (!tower) continue;
+        if (!tower || seatedStructures.modeledIds.has(tower.id)) continue;
         const z = terrain(at[0], at[1]);
         if (z == null) continue;
         poleKey.add(key);
@@ -612,17 +876,18 @@ export function syncPlaceLayers(map: { getBounds: () => { getWest: () => number;
       noted.add(cell);
       notes.push({ position: [at[0], at[1], at[2] + 14], text: NOTE });
     }
-    const subs: SeatedRing[] = [];
     const subLabels: NoteRow[] = [];
     for (const sub of extract.substations) {
-      const path = seatPath(sub.geom, terrain, 0.5);
-      if (!path) continue;
-      if (path.length >= 3) {
-        const closed = path[0][0] === path[path.length - 1][0] ? path : [...path, path[0]];
-        subs.push({ ring: closed });
-      }
-      const at = path[0];
-      subLabels.push({ lng: at[0], lat: at[1], text: primaryName(sub.name) || 'Substation', kind: 'named', sort: 3 });
+      if (sub.geom.length < 1) continue;
+      // The first vertex is often the corner a tower stands on. The north edge sits off that structure.
+      const north = sub.geom.reduce((best, point) => (point[1] > best[1] ? point : best), sub.geom[0]);
+      subLabels.push({
+        lng: north[0],
+        lat: north[1] + 280 / 110540,
+        text: primaryName(sub.name) || 'Substation',
+        kind: 'yard',
+        sort: 3,
+      });
     }
     const utilLabels: NoteRow[] = [];
     for (const site of extract.utilities) {
@@ -644,17 +909,71 @@ export function syncPlaceLayers(map: { getBounds: () => { getWest: () => number;
       .sort((a, b) => b.sort - a.sort || haversineM([a.lng, a.lat], [center.lng, center.lat]) - haversineM([b.lng, b.lat], [center.lng, center.lat]));
     syncPlaceNoteLayer(map, screenPlaceLabels(map, selectPlaceLabels(labelRows, zoom)));
     const nearLamps = lamps.filter((lamp) => lamp.near);
+    const structureLayers = (['lattice', 'monopole', 'h-frame'] as const).map((kind) => new ScenegraphLayer<SeatedStructure>({
+      id: `tpl-place-${kind}`,
+      data: seatedStructures.structures.filter((row) => row.model === kind),
+      scenegraph: modelAsset(kind),
+      pickable: false,
+      _lighting: 'flat',
+      sizeScale: 1,
+      onError: (error: Error) => {
+        console.warn(`[place] model ${kind}`, error);
+      },
+      getPosition: (row) => row.position,
+      getScale: (row) => [row.scale, row.scale, row.scale] as [number, number, number],
+      getColor: (row) => row.color,
+      getOrientation: (row) => [0, row.heading, 0],
+    }));
     const layers: Layer[] = [
+      new PathLayer<SeatedPath>({
+        id: 'tpl-place-riparian',
+        data: riparian,
+        billboard: false,
+        pickable: true,
+        widthUnits: 'pixels',
+        widthMinPixels: 3,
+        // The road surface is drawn after this band. Writing depth here would
+        // keep the creek on top of the crossing.
+        parameters: { depthCompare: 'less-equal', depthWriteEnabled: false },
+        getPath: (row) => row.path,
+        getColor: (row) => row.color,
+        getWidth: (row) => row.width,
+      }),
+      ...structureLayers,
+      new PathLayer<{ path: [number, number, number][]; color: [number, number, number, number] }>({
+        id: 'tpl-place-tower-mark',
+        data: seatedStructures.structures.flatMap((row) => towerMarks(row).filter(markStaysLocal).map((path) => ({ path, color: row.color }))),
+        pickable: false,
+        billboard: true,
+        widthUnits: 'pixels',
+        widthMinPixels: 2.6,
+        widthMaxPixels: 3.4,
+        getPath: (row) => row.path,
+        getColor: () => [168, 174, 182, 230],
+        getWidth: 2.8,
+      }),
+      new PathLayer<SeatedPath>({
+        id: 'tpl-place-conductors',
+        data: seatedStructures.wires,
+        billboard: true,
+        pickable: false,
+        widthUnits: 'meters',
+        widthMinPixels: 2.4,
+        widthMaxPixels: 4,
+        getPath: (row) => row.path,
+        getColor: (row) => row.color,
+        getWidth: (row) => row.width,
+      }),
       new PolygonLayer<SeatedWater>({
         id: 'tpl-place-water',
         data: waterBodies,
         extruded: false,
         filled: true,
         stroked: true,
-        pickable: false,
+        pickable: true,
         getPolygonOffset: () => [-3, -3],
         getPolygon: (row) => row.polygon,
-        getFillColor: water.fill,
+        getFillColor: (row) => (row.ecology === 'wetland' ? (depth >= 0.5 ? [28, 108, 92, 230] : [36, 120, 104, 210]) : water.fill),
         getLineColor: water.edge,
         getLineWidth: 2.6,
         lineWidthUnits: 'pixels',
@@ -695,27 +1014,18 @@ export function syncPlaceLayers(map: { getBounds: () => { getWest: () => number;
       new PathLayer<SeatedPath>({
         id: 'tpl-place-waterway',
         data: waterLines,
-        billboard: true,
-        pickable: false,
+        // A billboard stroke is composited after the road surface and paints
+        // across the crossing. The creek stays a ground line under the deck.
+        billboard: false,
+        pickable: true,
         widthUnits: 'pixels',
-        widthMinPixels: 0.45,
+        widthMinPixels: 2,
+        parameters: { depthCompare: 'less-equal', depthWriteEnabled: false },
         getPath: (row) => row.path,
         getColor: (row) => row.color,
         getWidth: (row) => row.width,
       }),
-      new PolygonLayer<SeatedRing>({
-        id: 'tpl-place-substation',
-        data: subs,
-        extruded: false,
-        filled: true,
-        stroked: true,
-        pickable: false,
-        getPolygon: (row) => row.ring,
-        getFillColor: [120, 124, 128, 70],
-        getLineColor: [186, 190, 194, 180],
-        getLineWidth: 1.2,
-        lineWidthUnits: 'pixels',
-      }),
+      // The deck pads lit as a black slab over the mapped yard. The MapLibre volume is the pad.
       new PathLayer<SeatedPath>({
         id: 'tpl-place-unmapped',
         data: unmapped,
@@ -745,20 +1055,18 @@ export function syncPlaceLayers(map: { getBounds: () => { getWest: () => number;
         getColor: WOOD,
         getOrientation: [0, 0, 0],
       }),
-      new ScatterplotLayer<SeatedLamp>({
-        id: 'tpl-place-lamp-glow',
-        data: lamps.filter((lamp) => lamp.glow[3] > 0),
-        pickable: false,
-        billboard: true,
-        radiusUnits: 'pixels',
-        radiusMinPixels: 0.8,
-        radiusMaxPixels: 4.5,
-        getPosition: (row) => row.position,
-        getRadius: (row) => (row.near ? 4.2 : 2.2),
-        getFillColor: (row) => row.glow,
-      }),
     ];
     layerKey = key;
     publish(layers);
-  }).catch(() => { /* the next settle tries again */ });
+  }).catch((err) => {
+    console.warn('[place] layers failed', err);
+    const wait = (globalThis as { setTimeout?: typeof setTimeout }).setTimeout;
+    if (wait && placeTries < 48) {
+      placeTries += 1;
+      wait(() => {
+        layerKey = '';
+        syncPlaceLayers(map, night);
+      }, 450);
+    }
+  });
 }

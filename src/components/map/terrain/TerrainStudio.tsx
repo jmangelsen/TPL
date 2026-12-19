@@ -25,11 +25,12 @@ import {
 import { contourGeoJSON } from '../../../lib/terrain/contours';
 import { shadePixels } from '../../../lib/terrain/shade';
 import { cachedTrueElevation } from '../../../lib/terrain/sampleCache';
+import { elevationMeters } from '../../../lib/terrain/elevation';
 import { getLampStatus, lampStatusText, subscribeLampStatus } from '../../../lib/terrain/nightPointLayer';
 import { clampReliefSlider } from '../../../lib/terrain/analysis';
 import { DEFAULT_EXAGGERATION, MAX_EXAGGERATION, MIN_EXAGGERATION, setCloseInExaggeration, syncBuildings, syncMeshExaggeration } from '../../../lib/terrain/mode3d';
 import { forgetSavedRelief } from '../../../lib/terrain/relief';
-import { cameraSun, getLighting, setLighting, subscribeLighting } from '../../../lib/terrain/lighting';
+import { cameraSun, daylightOpen, getLighting, setLighting, subscribeLighting } from '../../../lib/terrain/lighting';
 import { orbitBy, resetOrbit, setTerrainDrawing, zoomBy } from '../../../lib/terrain/navigate';
 import { readContours, subscribeContours, writeContours } from '../../../lib/terrain/uiBus';
 import './terrain.css';
@@ -310,22 +311,32 @@ export default function TerrainStudio({
     const map = mapRef.current;
     if (!map || !active) return;
     const host = map as Map & { __tplTerrainError?: string };
-    const fail = (message: string) => {
-      console.warn('[terrain] DEM tile failed:', message);
-      setTerrainStatus('failed');
+    const centerReady = () => {
+      try {
+        const center = map.getCenter();
+        const elev = map.queryTerrainElevation([center.lng, center.lat]);
+        return typeof elev === 'number' && Number.isFinite(elev) && Math.abs(elev) > 1;
+      } catch {
+        return false;
+      }
     };
     const onError = (event: { sourceId?: string; error?: { message?: string } }) => {
       const message = event.error?.message || '';
-      if (event.sourceId === TERRAIN_SOURCE_ID || /terrarium|elevation-tiles/i.test(message)) fail(message || 'DEM tile');
+      if (event.sourceId === TERRAIN_SOURCE_ID || /terrarium|elevation-tiles/i.test(message)) {
+        console.warn('[terrain] DEM tile failed:', message || 'DEM tile');
+      }
     };
     const onData = (event: { sourceId?: string; dataType?: string }) => {
       if (event.sourceId === TERRAIN_SOURCE_ID && (event.dataType === 'source' || event.dataType === 'content')) {
-        if (!host.__tplTerrainError) setTerrainStatus('on');
+        if (centerReady() || !host.__tplTerrainError) setTerrainStatus(centerReady() ? 'on' : 'loading');
       }
     };
     const mark = () => {
-      if (host.__tplTerrainError) setTerrainStatus('failed');
-      else if (map.getSource(TERRAIN_SOURCE_ID) && map.getTerrain()) setTerrainStatus('on');
+      if (centerReady()) {
+        host.__tplTerrainError = '';
+        setTerrainStatus('on');
+      } else if (host.__tplTerrainError) setTerrainStatus('failed');
+      else if (map.getSource(TERRAIN_SOURCE_ID) && map.getTerrain()) setTerrainStatus('loading');
     };
     map.on('error', onError);
     map.on('data', onData);
@@ -374,9 +385,17 @@ export default function TerrainStudio({
         const slope = slopeAt(map, lng, lat);
         if (z == null) {
           const text = `${fmtDeg(lng, lat)}\nElevation loading`;
-          if (text === readoutRef.current) return;
-          readoutRef.current = text;
-          setReadout(text);
+          if (text !== readoutRef.current) {
+            readoutRef.current = text;
+            setReadout(text);
+          }
+          void elevationMeters(lng, lat, map.getZoom()).then((meters) => {
+            if (meters == null || !Number.isFinite(meters) || Math.abs(meters) < 1) return;
+            const grade = slope ? `${slope.slope.toFixed(1)}% · ${slopeBand(slope.slope)}` : 'slope loading';
+            const next = `${fmtDeg(lng, lat)}\n${fmtM(meters)}\nSlope ${grade}`;
+            readoutRef.current = next;
+            setReadout(next);
+          }).catch(() => { /* the mesh sample retries on the next move */ });
           return;
         }
         const grade = slope ? `${slope.slope.toFixed(1)}% · ${slopeBand(slope.slope)}` : 'slope loading';
@@ -387,9 +406,11 @@ export default function TerrainStudio({
       });
     };
     map.on('mousemove', onMove);
+    map.on('click', onMove);
     return () => {
       if (frame) window.cancelAnimationFrame(frame);
       map.off('mousemove', onMove);
+      map.off('click', onMove);
     };
   }, [mapRef, active, exaggeration]);
 
@@ -733,11 +754,17 @@ export default function TerrainStudio({
               <p className="tpl-lamp-status" role="status" aria-live="polite">Lamps: {lampStatusText(lamps)}</p>
               <div className="tpl-terrain-row" role="group" aria-label="Time of day">
                 {(['day', 'dusk', 'night'] as const).map((preset) => (
-                  <button key={preset} type="button" aria-pressed={light.preset === preset} onClick={() => setLighting({ preset })}>
+                  <button
+                    key={preset}
+                    type="button"
+                    aria-pressed={light.preset === preset}
+                    disabled={preset !== 'night' && !daylightOpen()}
+                    onClick={() => setLighting({ preset })}
+                  >
                     {preset[0].toUpperCase() + preset.slice(1)}
                   </button>
                 ))}
-                <button type="button" aria-pressed={light.preset === 'now'} onClick={() => setLighting({ preset: 'now' })}>Now</button>
+                <button type="button" aria-pressed={light.preset === 'now'} disabled={!daylightOpen()} onClick={() => setLighting({ preset: 'now' })}>Now</button>
               </div>
               <label className="tpl-terrain-slider">
                 <span>Hour {hourShown.toFixed(1)} · sun {sunNow ? `${Math.round(sunNow.pose.altitudeDeg)}°` : '—'}</span>
@@ -748,6 +775,7 @@ export default function TerrainStudio({
                   step={0.25}
                   value={Math.max(0, Math.min(24, hourShown))}
                   aria-label="Time of day"
+                  disabled={!daylightOpen()}
                   onChange={(event) => setLighting({ preset: 'hour', hour: Number(event.target.value) })}
                 />
               </label>
@@ -759,7 +787,7 @@ export default function TerrainStudio({
                 <input type="checkbox" checked={light.shadows} onChange={(e) => setLighting({ shadows: e.target.checked })} />
                 Shadows
               </label>
-              <p className="tpl-terrain-hint">The map opens in Day. Dusk, Night, and the hour slider are opt-in; Now follows the clock. At night, zoomed-out views add a faint additive Black Marble glow that gives way to street lamps by zoom 10. The lamps cover the pitched view and thin out across the far tile ring, and the glow comes back past them. From zoom 14 the streets are real-width asphalt, sidewalks join at zoom 16, and buildings are plain masses seated on the terrain.</p>
+              <p className="tpl-terrain-hint">The map opens at night. Day, dusk, and the hour slider turn on only when the ground in view is more than 150 square miles, and zooming back in returns to night. Towns read from the city-light drape and warm asphalt. Street-lamp dots are not drawn. From zoom 14 the streets are real-width asphalt, sidewalks join at zoom 16, and buildings are plain masses seated on the terrain.</p>
             </>
           )}
           {tab === 'layers' && (

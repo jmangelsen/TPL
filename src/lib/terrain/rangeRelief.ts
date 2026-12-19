@@ -18,20 +18,23 @@ export const HYPSO_LAYER_ID = 'tpl-hypsometry';
  * dark green through 3,300 m, rock holds 3,350–3,700 m, and snow starts only
  * above about 3,900 m so a winter crest is not a plaster blanket.
  */
+/**
+ * Elevation bands painted horizontal stripes and a beige haze on the Front Range.
+ * The stops stay so the color-relief layer still has a valid ramp, and every
+ * stop is clear. Ridges come from the DEM mesh, hillshade, and imagery.
+ */
 export const HYPSO_STOPS: readonly [number, string][] = [
   [1200, 'rgba(0, 0, 0, 0)'],
   [1600, 'rgba(0, 0, 0, 0)'],
-  [1720, 'rgba(176, 154, 112, 0.62)'],
-  [1900, 'rgba(124, 118, 70, 0.82)'],
-  [2100, 'rgba(42, 74, 40, 0.9)'],
-  [2700, 'rgba(34, 68, 38, 0.92)'],
-  [3300, 'rgba(48, 74, 46, 0.9)'],
-  [3450, 'rgba(118, 108, 94, 0.9)'],
-  [3700, 'rgba(132, 122, 110, 0.92)'],
-  [3950, 'rgba(228, 230, 228, 0.84)'],
-  [4400, 'rgba(246, 248, 246, 0.92)'],
-  // Voids and a blown-out DEM pixel decode far above any Front Range summit.
-  // Leaving them on the snow stop paints a white block along the horizon.
+  [1720, 'rgba(0, 0, 0, 0)'],
+  [1900, 'rgba(0, 0, 0, 0)'],
+  [2100, 'rgba(0, 0, 0, 0)'],
+  [2700, 'rgba(0, 0, 0, 0)'],
+  [3300, 'rgba(0, 0, 0, 0)'],
+  [3450, 'rgba(0, 0, 0, 0)'],
+  [3700, 'rgba(0, 0, 0, 0)'],
+  [3950, 'rgba(0, 0, 0, 0)'],
+  [4400, 'rgba(0, 0, 0, 0)'],
   [5200, 'rgba(0, 0, 0, 0)'],
 ];
 
@@ -67,7 +70,7 @@ export function syncRangeRelief(map: Map): void {
         type: 'color-relief',
         source: RELIEF_SOURCE_ID,
         paint: {
-          'color-relief-opacity': 1,
+          'color-relief-opacity': 0,
           'color-relief-color': hypsometricExpression() as never,
         },
       }, before);

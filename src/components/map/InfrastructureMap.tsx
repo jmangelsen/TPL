@@ -24,7 +24,7 @@ import { openOutageLinePopup, OUTAGE_LINE_LAYER_IDS, registerOutageLineLayers } 
 import { BasemapToggle } from './basemap/BasemapToggle';
 import { readBasemap, syncImagery, USGS_IMAGERY_SOURCE, writeBasemap, type BasemapMode } from './basemap/imagery';
 import { syncLongmontGround } from './basemap/groundCover';
-import { cameraSun, subscribeLighting, getLighting } from '../../lib/terrain/lighting';
+import { cameraSun, subscribeLighting, getLighting, noteVisibleGround } from '../../lib/terrain/lighting';
 import { nightFactor } from '../../lib/terrain/sun';
 import { TerrainReadout, TerrainToggle } from './terrain/TerrainControl';
 import { NorthReset, View3dToggle } from './terrain/View3dControl';
@@ -34,10 +34,17 @@ import { TERRAIN_SOURCE_ID } from '../../lib/terrain/dem';
 import { readHillshade, syncHillshade, writeHillshade } from '../../lib/terrain/hillshade';
 import { columnFeature, pickPlantColumn } from '../../lib/terrain/plantColumns';
 import { flyToFeature, isTerrainDrawing } from '../../lib/terrain/navigate';
-import { syncDrapedSheets, VIEW3D_MAX_PITCH } from '../../lib/terrain/mode3d';
+import { syncDrapedSheets, syncMeshExaggeration, VIEW3D_MAX_PITCH } from '../../lib/terrain/mode3d';
+import { measureVisibleGround } from '../../lib/map/visibleArea';
+import { inspectClickAllowed } from '../../lib/map/inspectGesture';
+import { contextMenuOpenedAt } from '../../lib/map/visualFilters';
+import { inspectEcology } from '../../lib/ecology/click';
+import { enrichEcology } from '../../lib/ecology/query';
+import { scheduleWetlandOverlay } from '../../lib/ecology/overlay';
 import { bindCameraUrl, launchView } from '../../lib/map/cameraLink';
 import { isCameraMoving, subscribeCameraMotion } from '../../lib/map/cameraMotion';
 import { flatLineStrength, flatLinesHidden } from '../../lib/grid3d/lod';
+import { placeLinesLive, subscribePlaceLines } from '../../lib/places/localExtract';
 
 const TerrainStudio = React.lazy(() => import('./terrain/TerrainStudio'));
 import { DockSkeleton, MapShortcuts } from './terrain/shortcuts';
@@ -93,6 +100,7 @@ export const InfrastructureMap = () => {
     lon: -98.5795, lat: 39.8283, zoom: 4, pitch: 0, bearing: 0,
   }));
   const [mode3d, setMode3d] = useState(launch.pitched);
+  const [placeLines, setPlaceLines] = useState(false);
   const [analysisColumns, setAnalysisColumns] = useState(false);
   const mode3dRef = useRef(launch.pitched);
   mode3dRef.current = mode3d;
@@ -278,12 +286,17 @@ const txColorExpr = (): ExpressionSpecification => [
 
     map.on('error', (event: any) => {
       // Ocean/empty tiles of the static power tileset don't exist; the dev server answers with HTML. Not fatal.
-      if (event?.sourceId === TERRAIN_SOURCE_ID || /terrarium|elevation-tiles/i.test(String(event?.error?.message || ''))) {
+      if (event?.sourceId === TERRAIN_SOURCE_ID || event?.sourceId === 'tpl-slope-face' || /terrarium|elevation-tiles|signal timed out|aborted due to timeout/i.test(String(event?.error?.message || ''))) {
         console.warn('[terrain] DEM tile failed:', event?.error?.message || event?.sourceId);
         return;
       }
       if (event?.sourceId === 'tpl-power-tiles' || event?.sourceId === USGS_IMAGERY_SOURCE || String(event?.error?.message || '').includes('/tiles/power/')) return;
       const message = event.error?.message || 'Basemap failed to load';
+      if (/exaggeration/i.test(message) && /minimum/i.test(message)) {
+        try { syncMeshExaggeration(map, true); } catch { /* terrain still settling */ }
+        setMapError(null);
+        return;
+      }
       setMapError(message);
     });
 
@@ -303,8 +316,24 @@ const txColorExpr = (): ExpressionSpecification => [
       // Plants, data centers, and substations first. Diamonds use a wider pad so a tap lands on the pin.
       // A live feature wins a click that also hits the plant-attached line highlight.
       // The outage-banner line tooltip is next, then ordinary transmission lines, then any other live feature, then water.
+      const sampleGround = () => {
+        try { noteVisibleGround(measureVisibleGround(map)); } catch { /* map not ready */ }
+        try { scheduleWetlandOverlay(map); } catch { /* overlay is optional */ }
+      };
+      map.on('moveend', sampleGround);
+      sampleGround();
+
       map.on('click', (e) => {
         if (isTerrainDrawing(map)) return;
+        const native = e.originalEvent;
+        if (!inspectClickAllowed({
+          button: native?.button,
+          ctrlKey: native?.ctrlKey,
+          metaKey: native?.metaKey,
+          altKey: native?.altKey,
+          contextMenuAt: contextMenuOpenedAt(),
+          now: Date.now(),
+        })) return;
         const order: [string[], InspectedKind, number][] = [
           [['plants-hit', 'plants-fill', 'plants-labels'], 'plant', 4],
           [['data-centers-fill', 'data-centers-halo'], 'dataCenter', 18],
@@ -382,6 +411,44 @@ const txColorExpr = (): ExpressionSpecification => [
           dcReq.current++;
           return;
         }
+        const ecology = inspectEcology(map, deckRef.current, e.point.x, e.point.y, e.lngLat.lng, e.lngLat.lat);
+        if (ecology) {
+          const token = ++waterReq.current;
+          dcReq.current++;
+          setSelection(null);
+          setInspected(ecology);
+          const heldPitch = map.getPitch();
+          const heldBearing = map.getBearing();
+          if (heldPitch > 1) {
+            const restore = () => {
+              if (map.getPitch() > 1) return;
+              try {
+                map.setMaxPitch(VIEW3D_MAX_PITCH);
+                map.jumpTo({ pitch: heldPitch, bearing: heldBearing });
+              } catch { /* map already removed */ }
+            };
+            const timer = window.setInterval(restore, 160);
+            window.setTimeout(() => window.clearInterval(timer), 1400);
+          }
+          const applyEnrich = (next: InspectedFeature) => {
+            if (token !== waterReq.current) return;
+            setInspected((prev) => prev && prev.kind === 'ecology'
+              ? { ...next, id: prev.id, screenPoint: prev.screenPoint, pinned: true }
+              : prev);
+          };
+          void (async () => {
+            for (let attempt = 0; attempt < 6; attempt++) {
+              if (token !== waterReq.current) return;
+              try {
+                const next = await enrichEcology(ecology);
+                applyEnrich(next);
+                if (!next.properties?.needsRetry) return;
+              } catch { /* the next attempt replaces a miss */ }
+              await new Promise((resolve) => window.setTimeout(resolve, 2500));
+            }
+          })();
+          return;
+        }
         const txIds = TX_BAND_DEFS.map(b => `tx-${b.id}`).filter(id => map.getLayer(id) && map.getLayoutProperty(id, 'visibility') !== 'none');
         if (txIds.length) {
           const txHits = map.queryRenderedFeatures(box, { layers: txIds });
@@ -389,6 +456,15 @@ const txColorExpr = (): ExpressionSpecification => [
             take('transmission', txHits[0]);
             return;
           }
+        }
+        const deckHit = deckRef.current?.pickObject?.({ x: e.point.x, y: e.point.y, radius: 4 });
+        const deckLayer = String(deckHit?.layer?.id || '');
+        if (deckHit && /building|mass|tower|conductor|lattice|monopole|h-frame|plant|substation/.test(deckLayer)) {
+          waterReq.current++;
+          dcReq.current++;
+          setSelection(null);
+          setInspected(null);
+          return;
         }
         const liveHit = tryInspectLive(map, e);
         if (liveHit) {
@@ -461,8 +537,11 @@ const txColorExpr = (): ExpressionSpecification => [
 
     // 2. Transmission Visibility & Filtering
     const txLayers = TX_BAND_DEFS.flatMap(b => [`tx-${b.id}`, `tx-glow-${b.id}`]);
-    const ribbonsOff = flatLinesHidden(mode3d, grid3d.linesLive, cameraMoving, viewZoom);
-    const flatStrength = flatLineStrength(mode3d, grid3d.linesLive, cameraMoving, viewZoom);
+    // A 40 m tower at zoom 13 is a few pixels. The voltage stroke stays until the
+    // mesh is close enough to read, so the corridor is not only a row of ticks.
+    const linesLive = viewZoom >= 15.2 && (grid3d.linesLive || placeLines);
+    const ribbonsOff = flatLinesHidden(mode3d, linesLive, false, viewZoom);
+    const flatStrength = flatLineStrength(mode3d, linesLive, false, viewZoom);
 
     txLayers.forEach(id => {
       if (map.getLayer(id)) {
@@ -482,8 +561,9 @@ const txColorExpr = (): ExpressionSpecification => [
       }
     });
     if (map.getLayer('tx-voltage-labels')) {
-      // The wide ribbon hides once a 3D span is drawing. The voltage text stays.
-      map.setLayoutProperty('tx-voltage-labels', 'visibility', transmissionVisible ? 'visible' : 'none');
+      // Close to a yard the line label sits on the building face. The line color still carries voltage.
+      const labelsOn = transmissionVisible && !(mode3d && viewZoom >= 16);
+      map.setLayoutProperty('tx-voltage-labels', 'visibility', labelsOn ? 'visible' : 'none');
     }
 
     // 3. Substations Visibility
@@ -506,7 +586,7 @@ const txColorExpr = (): ExpressionSpecification => [
     });
     if (map.getTerrain()) syncDrapedSheets(map, true);
 
-  }, [plantsVisible, transmissionVisible, techVisibility, txBands, dcsVisible, substationsVisible, waterVisible, mapLoaded, mapData, layersAdded, mode3d, gridView, grid3d.detail, grid3d.linesLive, analysisColumns, cameraMoving, viewZoom]);
+  }, [plantsVisible, transmissionVisible, techVisibility, txBands, dcsVisible, substationsVisible, waterVisible, mapLoaded, mapData, layersAdded, mode3d, gridView, grid3d.detail, grid3d.linesLive, placeLines, analysisColumns, cameraMoving, viewZoom]);
 
   useEffect(() => {
     const map = mapRef.current;
@@ -636,6 +716,7 @@ const txColorExpr = (): ExpressionSpecification => [
   }, [selection]);
 
   useEffect(() => {
+    if (!mapLoaded) return;
     let cancelled = false;
     async function init() {
       try {
@@ -648,9 +729,10 @@ const txColorExpr = (): ExpressionSpecification => [
         console.error('Failed to load map data', err);
       }
     }
-    init();
-    return () => { cancelled = true; };
-  }, []);
+    // Basemap and terrain start first. National plants and lines follow that paint.
+    const timer = window.setTimeout(() => { void init(); }, 0);
+    return () => { cancelled = true; window.clearTimeout(timer); };
+  }, [mapLoaded]);
 
   // Enforce visual stacking order: transmission at bottom, then substations, 
   // then plants/data centers on top. Call AFTER all layers are added.
@@ -1228,6 +1310,7 @@ const txColorExpr = (): ExpressionSpecification => [
     };
   }, [inspected]);
 
+  useEffect(() => subscribePlaceLines(() => setPlaceLines(placeLinesLive())), []);
   useTerrainCamera(mapRef, mapLoaded, mode3d);
   useEffect(() => {
     const map = mapRef.current;
@@ -1362,26 +1445,7 @@ const txColorExpr = (): ExpressionSpecification => [
       <TerrainReadout mapRef={mapRef} enabled={hillshade && mapLoaded && !mode3d} />
       <MapShortcuts mapRef={mapRef} mode3d={mode3d} setMode3d={setMode3d} />
       <ClashMarkers mapRef={mapRef} ready={mapLoaded} />
-      <MapContextMenu
-        mapRef={mapRef}
-        mapReady={mapLoaded}
-        layerVis={{
-          plants: plantsVisible,
-          transmission: transmissionVisible,
-          substations: substationsVisible,
-          dataCenters: dcsVisible,
-          water: waterVisible,
-        }}
-        onToggleLayer={(key) => {
-          if (key === 'plants') setPlantsVisible(!plantsVisible);
-          if (key === 'substations') setSubstationsVisible(!substationsVisible);
-          if (key === 'dataCenters') setDcsVisible(!dcsVisible);
-          if (key === 'transmission') setTransmissionVisible(!transmissionVisible);
-          if (key === 'water') setWaterVisible(!waterVisible);
-        }}
-        txBands={txBands}
-        onToggleTxBand={(band: string) => setTxBands(prev => ({ ...prev, [band]: !prev[band] }))}
-      />
+      <MapContextMenu mapRef={mapRef} mapReady={mapLoaded} />
       <FilterPanel
         onSearchSelect={(result) => {
           const map = mapRef.current;

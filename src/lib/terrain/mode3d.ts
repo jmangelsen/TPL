@@ -1,7 +1,8 @@
 import type { ExpressionSpecification, Map } from 'maplibre-gl';
 import { TX_BAND_DEFS, liftRoadNames } from '../gridTheme';
 import { VOLTAGE_COLOR_EXPR } from '../gridStyle';
-import { clampReliefSlider, clampTerrainExaggeration, exaggerationForZoom } from './analysis';
+import { clampReliefSlider, exaggerationForZoom } from './analysis';
+import { clampMeshExaggeration } from './meshClamp';
 import { forgetSavedRelief } from './relief';
 import { ensureTerrainSource, TERRAIN_SOURCE_ID } from './dem';
 import { clearCityScene, setCityBuildings, syncCityScene } from './cityScene';
@@ -97,8 +98,11 @@ export function syncVoltageLift(map: Map, on: boolean, highlightPx = 14): void {
   for (const id of HIGHLIGHT_IDS) setLineLift(map, id, hi);
   if (map.getLayer('tx-voltage-labels')) {
     try {
+      // At a close pitch the line label lands on the yard face. The line color still carries voltage.
+      const close = on && map.getZoom() >= 16;
+      map.setLayoutProperty('tx-voltage-labels', 'visibility', close ? 'none' : 'visible');
       map.setPaintProperty('tx-voltage-labels', 'text-translate-anchor', 'viewport');
-      map.setPaintProperty('tx-voltage-labels', 'text-translate', on ? [0, -Math.round(highlightPx * 0.6)] : [0, 0]);
+      map.setPaintProperty('tx-voltage-labels', 'text-translate', on ? [0, -28] : [0, 0]);
     } catch {
       /* symbol paint differs across styles */
     }
@@ -148,13 +152,13 @@ export function setCloseInExaggeration(map: Map, closeIn: number, touched = fals
 export function syncMeshExaggeration(map: Map, reapply = false): number {
   const host = map as TerrainMap;
   const closeIn = host.__tplCloseExaggeration ?? DEFAULT_EXAGGERATION;
-  const next = clampTerrainExaggeration(exaggerationForZoom(map.getZoom(), closeIn));
+  const next = clampMeshExaggeration(exaggerationForZoom(map.getZoom(), closeIn));
   host.__tplExaggeration = next;
   const current = map.getTerrain()?.exaggeration;
   if (!map.getTerrain()) return next;
   try { sharpenTerrainDrape(map); } catch { /* drape optional */ }
   try { sharpenDistantTerrain(map); watchTerrainLoads(map); } catch { /* terrain not up yet */ }
-  if (current == null) {
+  if (current == null || !Number.isFinite(current) || current < 1) {
     applyExaggeration(map, next);
     return next;
   }
@@ -166,9 +170,11 @@ export function syncMeshExaggeration(map: Map, reapply = false): number {
 
 function applyExaggeration(map: Map, value: number): void {
   const host = map as TerrainMap;
+  const safe = clampMeshExaggeration(value);
   try {
-    map.setTerrain({ source: TERRAIN_SOURCE_ID, exaggeration: value });
+    map.setTerrain({ source: TERRAIN_SOURCE_ID, exaggeration: safe });
     host.__tplTerrainError = '';
+    host.__tplExaggeration = safe;
   } catch (err) {
     host.__tplTerrainError = err instanceof Error ? err.message : 'terrain failed';
     console.warn('[terrain] exaggeration update failed', err);
@@ -178,15 +184,17 @@ function applyExaggeration(map: Map, value: number): void {
 function easeTerrain(map: Map, from: number, to: number): void {
   const host = map as TerrainMap & { __tplExaggerationEase?: number };
   if (host.__tplExaggerationEase) window.cancelAnimationFrame(host.__tplExaggerationEase);
-  if (Math.abs(to - from) <= 0.02) {
-    applyExaggeration(map, to);
+  const target = clampMeshExaggeration(to);
+  const start = Number.isFinite(from) && from >= 1 ? clampMeshExaggeration(from) : target;
+  if (Math.abs(target - start) <= 0.02) {
+    applyExaggeration(map, target);
     return;
   }
   const started = performance.now();
   const step = (now: number) => {
     const t = Math.min(1, (now - started) / 320);
     const eased = 1 - (1 - t) ** 3;
-    applyExaggeration(map, from + (to - from) * eased);
+    applyExaggeration(map, start + (target - start) * eased);
     host.__tplExaggerationEase = t < 1 ? window.requestAnimationFrame(step) : 0;
   };
   host.__tplExaggerationEase = window.requestAnimationFrame(step);
@@ -324,6 +332,20 @@ function unlockTilt(map: Map): void {
 }
 
 /**
+ * A center elevation of 0 is an unloaded tile, not the plains. Leave the
+ * in-flight DEM tiles alone. Dropping the cache aborts the fetch that would
+ * have given the mesh a real height.
+ */
+function watchTerrainSettle(map: Map): void {
+  const host = map as Map & { __tplDemSettle?: boolean };
+  if (host.__tplDemSettle) return;
+  host.__tplDemSettle = true;
+  window.setTimeout(() => {
+    try { map.triggerRepaint(); } catch { /* map already removed */ }
+  }, 12000);
+}
+
+/**
  * Turn terrain, tilt, and rotate on or off.
  * `animate` eases the camera. The first lock on load passes false so the map does not twitch.
  */
@@ -342,9 +364,10 @@ export function applyCamera3d(map: Map, on: boolean, animate: boolean): () => vo
     } catch { /* storage or the URL is unavailable */ }
     if (!host.__tplReliefTouched) host.__tplCloseExaggeration = DEFAULT_EXAGGERATION;
     try {
-      const exaggeration = clampTerrainExaggeration(exaggerationForZoom(map.getZoom(), host.__tplCloseExaggeration));
+      const exaggeration = clampMeshExaggeration(exaggerationForZoom(map.getZoom(), host.__tplCloseExaggeration));
       host.__tplExaggeration = exaggeration;
       map.setTerrain({ source: TERRAIN_SOURCE_ID, exaggeration });
+      watchTerrainSettle(map);
       sharpenTerrainDrape(map);
       sharpenDistantTerrain(map);
       watchTerrainLoads(map);
@@ -370,9 +393,20 @@ export function applyCamera3d(map: Map, on: boolean, animate: boolean): () => vo
       try { detachLight(); } catch { /* replace the camera listener */ }
       try { detachLight = attachSceneLighting(map); } catch { /* lighting is optional */ }
     };
-    const onZoom = () => { syncMeshExaggeration(map); };
-    const onZoomEnd = () => { syncMeshExaggeration(map, true); };
-    const onIdle = () => { try { syncDrapedSheets(map, true); } catch { /* fills are optional */ } };
+    const onZoom = () => {
+      syncMeshExaggeration(map);
+      try { syncVoltageLift(map, true); } catch { /* labels are optional */ }
+    };
+    const onZoomEnd = () => {
+      syncMeshExaggeration(map, true);
+      try { syncVoltageLift(map, true); } catch { /* labels are optional */ }
+    };
+    const onIdle = () => {
+      try { syncDrapedSheets(map, true); } catch { /* fills are optional */ }
+      // The rock raster waits for a seated mesh, so it has to be asked for again after the DEM arrives.
+      try { syncHillshade(map, true, true); } catch { /* hillshade is optional */ }
+      try { syncVoltageLift(map, true); } catch { /* labels are optional */ }
+    };
     map.on('style.load', onStyle);
     map.on('zoom', onZoom);
     map.on('zoomend', onZoomEnd);

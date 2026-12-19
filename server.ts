@@ -13,8 +13,10 @@ import { geocodeRouter } from "./server/geocode/router.ts";
 import { testFitRouter } from "./server/testfit/adminGate.ts";
 import crypto from "crypto";
 import fs from "fs";
+import zlib from "zlib";
 import firebaseConfig from "./firebase-applet-config.json" with { type: "json" };
 import { mountLiveFeeds } from "./server/live/index.ts";
+import { decodeElevationTiff, encodeRgbaPng, rockFaceRgba } from "./src/lib/terrain/rockFace.ts";
 import { subscriberFields } from "./server/subscriberFields.ts";
 
 const __filename = fileURLToPath(import.meta.url);
@@ -143,6 +145,32 @@ export function createApiApp() {
     allowedHeaders: ['Content-Type', 'Authorization', 'User-Agent', 'Accept']
   }));
 
+  // National GeoJSON is several megabytes uncompressed. Gzip it when the browser asks.
+  const gzipCache = new Map<string, Buffer>();
+  app.get(/^\/data\/[^/]+\.(json|geojson)$/, (req, res, next) => {
+    const rel = req.path.replace(/^\//, "");
+    const filePath = [path.join(__dirname, "public", rel), path.join(__dirname, "dist", rel)].find((candidate) => fs.existsSync(candidate));
+    if (!filePath) {
+      next();
+      return;
+    }
+    const accept = String(req.headers["accept-encoding"] || "");
+    res.setHeader("Vary", "Accept-Encoding");
+    res.setHeader("Content-Type", req.path.endsWith(".geojson") ? "application/geo+json" : "application/json");
+    res.setHeader("Cache-Control", "public, max-age=3600");
+    if (!/\bgzip\b/.test(accept)) {
+      res.sendFile(filePath);
+      return;
+    }
+    let packed = gzipCache.get(filePath);
+    if (!packed) {
+      packed = zlib.gzipSync(fs.readFileSync(filePath));
+      gzipCache.set(filePath, packed);
+    }
+    res.setHeader("Content-Encoding", "gzip");
+    res.send(packed);
+  });
+
   // Basic Security Headers (LLM/Bot friendly, iframe friendly)
   app.use((req, res, next) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -153,6 +181,126 @@ export function createApiApp() {
 
   // API Routes
   app.use("/api/geocode", geocodeRouter());
+  app.get("/api/ecology", async (req, res) => {
+    const kind = String(req.query.kind || "");
+    const lng = Number(req.query.lng);
+    const lat = Number(req.query.lat);
+    if (kind !== "nwi" && kind !== "nhd" && kind !== "nlcd" && kind !== "nwi-overlay") {
+      res.status(400).json({ error: "kind" });
+      return;
+    }
+    try {
+      const { publicEcologyUrl, wetlandOverlayUrl } = await import("./src/lib/ecology/sources.ts");
+      let upstreamUrl = "";
+      if (kind === "nwi-overlay") {
+        const west = Number(req.query.west);
+        const south = Number(req.query.south);
+        const east = Number(req.query.east);
+        const north = Number(req.query.north);
+        const finite = [west, south, east, north].every((value) => Number.isFinite(value));
+        const small = east > west && north > south && east - west <= 0.25 && north - south <= 0.25;
+        if (!finite || !small || Math.abs(west) > 180 || Math.abs(east) > 180 || Math.abs(south) > 90 || Math.abs(north) > 90) {
+          res.status(400).json({ error: "bounds" });
+          return;
+        }
+        upstreamUrl = wetlandOverlayUrl(west, south, east, north);
+      } else {
+        if (!Number.isFinite(lng) || !Number.isFinite(lat) || Math.abs(lat) > 90 || Math.abs(lng) > 180) {
+          res.status(400).json({ error: "lng and lat are required" });
+          return;
+        }
+        upstreamUrl = publicEcologyUrl(kind as "nwi" | "nhd" | "nlcd", lng, lat);
+      }
+      let text = "";
+      let ok = false;
+      for (let attempt = 0; attempt < 3 && !ok; attempt++) {
+        try {
+          const upstream = await fetch(upstreamUrl, {
+            headers: { Accept: "application/json", "User-Agent": "TPL/1.0" },
+            signal: AbortSignal.timeout(8000),
+          });
+          text = await upstream.text();
+          ok = upstream.ok && !text.includes("Proxy Error") && !text.includes("SSL Handshake");
+        } catch (error) {
+          text = "";
+          if (attempt === 2) console.error("ecology lookup failed", error);
+        }
+        if (!ok && attempt < 2) await new Promise((resolve) => setTimeout(resolve, 400 * (attempt + 1)));
+      }
+      if (!ok) {
+        res.setHeader("Cache-Control", "no-store");
+        res.status(502).json({ error: "ecology lookup failed" });
+        return;
+      }
+      res.status(200);
+      res.setHeader("Cache-Control", "public, max-age=86400");
+      res.type("application/json").send(text);
+    } catch (error) {
+      console.error("ecology lookup failed", error);
+      res.setHeader("Cache-Control", "no-store");
+      res.status(502).json({ error: "ecology lookup failed" });
+    }
+  });
+
+  const reliefDir = path.join("/tmp", "tpl-relief-cache");
+  app.get("/api/relief/:z/:x/:y.png", async (req, res) => {
+    const z = Number(req.params.z);
+    const x = Number(req.params.x);
+    const y = Number(String(req.params.y).replace(/\.png$/, ""));
+    const n = 2 ** z;
+    if (!Number.isInteger(z) || !Number.isInteger(x) || !Number.isInteger(y) || z < 9 || z > 14 || x < 0 || y < 0 || x >= n || y >= n) {
+      res.status(400).json({ error: "tile" });
+      return;
+    }
+    const file = path.join(reliefDir, `${z}-${x}-${y}-rock2.png`);
+    try {
+      if (fs.existsSync(file) && fs.statSync(file).size > 80) {
+        res.setHeader("Cache-Control", "public, max-age=86400");
+        res.type("png").send(fs.readFileSync(file));
+        return;
+      }
+      const west = (x / n) * 360 - 180;
+      const east = ((x + 1) / n) * 360 - 180;
+      const north = (180 / Math.PI) * Math.atan(Math.sinh(Math.PI * (1 - (2 * y) / n)));
+      const south = (180 / Math.PI) * Math.atan(Math.sinh(Math.PI * (1 - (2 * (y + 1)) / n)));
+      const pad = 8;
+      const spanX = (east - west) * (pad / 256);
+      const spanY = (north - south) * (pad / 256);
+      const size = 256 + pad * 2;
+      const upstream = "https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer/exportImage"
+        + `?bbox=${west - spanX},${south - spanY},${east + spanX},${north + spanY}&bboxSR=4326&imageSR=4326&size=${size},${size}&format=tiff&pixelType=F32&f=image`;
+      let bytes: Buffer | null = null;
+      for (let attempt = 0; attempt < 3 && !bytes; attempt++) {
+        try {
+          const response = await fetch(upstream, { signal: AbortSignal.timeout(20000) });
+          const type = response.headers.get("content-type") || "";
+          if (!response.ok || !type.includes("tiff")) continue;
+          const tiff = Buffer.from(await response.arrayBuffer());
+          const grid = decodeElevationTiff(tiff);
+          const lat = (north + south) / 2;
+          const metersPerPx = ((east - west) * 111320 * Math.cos((lat * Math.PI) / 180)) / 256;
+          const rgba = rockFaceRgba(grid.values, grid.width, grid.height, pad, 256, metersPerPx);
+          bytes = encodeRgbaPng(256, 256, rgba);
+        } catch (error) {
+          if (attempt === 2) console.error("relief tile failed", error);
+        }
+      }
+      if (!bytes) {
+        res.setHeader("Cache-Control", "no-store");
+        res.status(502).end();
+        return;
+      }
+      fs.mkdirSync(reliefDir, { recursive: true });
+      fs.writeFileSync(file, bytes);
+      res.setHeader("Cache-Control", "public, max-age=86400");
+      res.type("png").send(bytes);
+    } catch (error) {
+      console.error("relief tile failed", error);
+      res.setHeader("Cache-Control", "no-store");
+      res.status(502).end();
+    }
+  });
+
   app.get("/api/horizon", async (req, res) => {
     const lng = Number(req.query.lng);
     const lat = Number(req.query.lat);
@@ -364,8 +512,8 @@ async function startServer() {
           res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
           res.setHeader('Pragma', 'no-cache');
           res.setHeader('Expires', '0');
-        } else if (filePath.includes('/assets/')) {
-          // Cache hashed assets (CSS/JS) for 1 year
+        } else if (filePath.replace(/\\/g, '/').includes('/assets/')) {
+          // Cache hashed assets (CSS/JS) for 1 year. Windows paths use backslashes.
           res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
         }
       }

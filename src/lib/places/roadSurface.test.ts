@@ -34,6 +34,21 @@ test('Longmont pavement is cool gray, not a voltage color', () => {
   assert.ok(lum(CURB_DAY) < lum(PAVEMENT_DAY) - 12, 'one casing, darker than the fill');
 });
 
+test('parking aisles can be recognized from the baked lots', () => {
+  const source = readFileSync(new URL('./roadSurface.ts', import.meta.url), 'utf8');
+  assert.match(source, /export function longmontLotContains/);
+  const scene = readFileSync(new URL('../terrain/cityScene.ts', import.meta.url), 'utf8');
+  assert.match(scene, /parking_aisle/);
+  assert.match(scene, /longmontLotContains/);
+  assert.match(scene, /pathFollowsStreet/);
+  assert.match(scene, /service !== 'alley'/);
+  assert.match(scene, /publishDrapedRoads/);
+  assert.match(scene, /roadRibbonsDrawn\(\)/);
+  const lots = readFileSync(new URL('./roadSurface.ts', import.meta.url), 'utf8');
+  assert.match(lots, /getCenter/);
+  assert.match(lots, /terrainRevision/);
+});
+
 test('Longmont lots stay, and the driving surface is not a second polygon', () => {
   const source = readFileSync(new URL('./roadSurface.ts', import.meta.url), 'utf8');
   assert.equal(source.includes("id: 'tpl-lm-curb'"), false);
