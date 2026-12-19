@@ -82,6 +82,30 @@ export function gradedTerrainTiles(): string {
 
 const rawTileBytes = new Map<string, ArrayBuffer>();
 const rawTileInflight = new Map<string, Promise<ArrayBuffer>>();
+const patchedTiles = new Map<string, ArrayBuffer>();
+let patchedRevision = -1;
+let patchActive = 0;
+const patchWaiters: Array<() => void> = [];
+
+/** Keep a few elevation tiles decoding at once so the mesh can seat between them. */
+async function withPatchSlot<T>(work: () => Promise<T>): Promise<T> {
+  if (patchActive >= 3) await new Promise<void>((resolve) => patchWaiters.push(resolve));
+  patchActive += 1;
+  try {
+    return await work();
+  } finally {
+    patchActive -= 1;
+    patchWaiters.shift()?.();
+  }
+}
+
+function patchedCacheKey(httpsUrl: string): string {
+  if (patchedRevision !== revision) {
+    patchedTiles.clear();
+    patchedRevision = revision;
+  }
+  return httpsUrl;
+}
 
 /** One network read per terrarium tile. Mesh and relief share the bytes. */
 async function loadTerrariumBytes(httpsUrl: string): Promise<ArrayBuffer> {
@@ -122,29 +146,50 @@ export function installGradedDemProtocol(): void {
   maplibregl.addProtocol('tpldem', async (params, abortController) => {
     const httpsUrl = params.url.replace(/^tpldem:\/\//, 'https://').split('?')[0];
     if (abortController?.signal.aborted) throw new Error('terrarium aborted');
+    const cacheKey = patchedCacheKey(httpsUrl);
+    const cachedPatch = patchedTiles.get(cacheKey);
+    if (cachedPatch) return { data: cachedPatch.slice(0) };
     const original = await loadTerrariumBytes(httpsUrl);
+    if (abortController?.signal.aborted) throw new Error('terrarium aborted');
+    const again = patchedTiles.get(patchedCacheKey(httpsUrl));
+    if (again) return { data: again.slice(0) };
     const tile = parseTile(httpsUrl);
     if (!tile) {
       patchStats.unchanged += 1;
-      return { data: original };
+      patchedTiles.set(httpsUrl, original);
+      return { data: original.slice(0) };
     }
     const pads = padsOnTile(tile.z, tile.x, tile.y);
     const corridors = corridorsOnTile(tile.z, tile.x, tile.y);
     try {
-      const patched = await patchTerrariumPng(original, tile.z, tile.x, tile.y, pads, corridors);
+      const patched = await withPatchSlot(() => patchTerrariumPng(original, tile.z, tile.x, tile.y, pads, corridors));
+      if (abortController?.signal.aborted) throw new Error('terrarium aborted');
       if (patched) patchStats.patched += 1;
       else patchStats.unchanged += 1;
-      return { data: patched ?? original };
+      const data = patched ?? original;
+      patchedTiles.set(patchedCacheKey(httpsUrl), data);
+      return { data: data.slice(0) };
     } catch (err) {
+      if (abortController?.signal.aborted) throw err;
       patchStats.failed += 1;
       console.warn('[terrain] pad patch failed', err);
-      return { data: original };
+      return { data: original.slice(0) };
     }
   });
 }
 
 let reloadTimer: number | null = null;
 let reloadMap: MapLibreMap | null = null;
+
+function terrainHasHeight(map: MapLibreMap): boolean {
+  try {
+    const center = map.getCenter();
+    const elev = map.queryTerrainElevation([center.lng, center.lat]);
+    return typeof elev === 'number' && Number.isFinite(elev) && Math.abs(elev) > 50;
+  } catch {
+    return false;
+  }
+}
 
 export function reloadGradedTerrain(map: MapLibreMap): void {
   reloadMap = map;
@@ -153,6 +198,13 @@ export function reloadGradedTerrain(map: MapLibreMap): void {
     reloadTimer = null;
     const live = reloadMap;
     if (!live) return;
+    // Rebuilding the mesh before the first height arrives drops the tiles that
+    // would have seated the ground. Pads and corridors apply after that seat.
+    if (!terrainHasHeight(live)) {
+      if (typeof window === 'undefined') return;
+      reloadTimer = window.setTimeout(fire, 400) as unknown as number;
+      return;
+    }
     const tiles = [`${gradedTerrainTiles()}?r=${revision}`];
     let refreshed = false;
     // Pads and corridors change the mesh. The relief source is the hillshade

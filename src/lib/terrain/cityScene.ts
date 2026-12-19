@@ -5,7 +5,7 @@ import { liftRoadNames, styleRoadNameLayer } from '../gridTheme';
 import { primaryName } from '../map/labels';
 import { perfMark } from '../map/perf';
 import { syncPlaceLayers } from '../places/localExtract';
-import { centerInLongmont, longmontPavementLayers, whenRoadSurfaceReady } from '../places/roadSurface';
+import { centerInLongmont, ensureLongmontLots, longmontLotContains, longmontPavementLayers, whenRoadSurfaceReady } from '../places/roadSurface';
 import { pointInRing, seatFootprint, seatOnTerrain, type LngLat } from '../seating';
 import { glowRgba, shadeAmbient } from '../map/visualFilters';
 import { BUILDING_VOLUME_ID, syncBuildingVolume } from './buildingVolume';
@@ -155,6 +155,7 @@ let reloadKey = '';
 let pendingResample = false;
 let waitingForDem = false;
 let emptyTries = 0;
+let roadWaitTries = 0;
 let tileTries = 0;
 let seatStamp = '';
 
@@ -317,6 +318,79 @@ function neighborhoodStreet(cls: string): boolean {
   return cls === 'residential' || cls === 'living_street' || cls === 'minor' || cls === 'unclassified' || cls === 'service' || cls === 'tertiary';
 }
 
+/** Parking aisles and driveways are mapped, and drawing each one paints a comb through the block. */
+function parkingRibbon(service: string): boolean {
+  return service === 'parking_aisle' || service === 'driveway';
+}
+
+function metersBetween(a: [number, number], b: [number, number]): number {
+  const lat = ((a[1] + b[1]) / 2) * Math.PI / 180;
+  return Math.hypot((a[0] - b[0]) * 111320 * Math.cos(lat), (a[1] - b[1]) * 110540);
+}
+
+function lineMeters(line: [number, number][]): number {
+  let sum = 0;
+  for (let i = 1; i < line.length; i++) sum += metersBetween(line[i - 1], line[i]);
+  return sum;
+}
+
+const STREET_CELL = 0.00025;
+
+function streetCell(lng: number, lat: number): string {
+  return `${Math.floor(lng / STREET_CELL)}:${Math.floor(lat / STREET_CELL)}`;
+}
+
+/** Street samples in ~20 m cells, so a path check does not scan every street. */
+function indexStreetSamples(streets: [number, number][][]): Map<string, [number, number][]> {
+  const cells = new Map<string, [number, number][]>();
+  for (const street of streets) {
+    for (let i = 1; i < street.length; i++) {
+      const a = street[i - 1];
+      const b = street[i];
+      const span = metersBetween(a, b);
+      const steps = Math.max(1, Math.min(24, Math.ceil(span / 10)));
+      for (let s = 0; s <= steps; s++) {
+        const t = s / steps;
+        const point: [number, number] = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+        const key = streetCell(point[0], point[1]);
+        const list = cells.get(key);
+        if (list) list.push(point);
+        else cells.set(key, [point]);
+      }
+    }
+  }
+  return cells;
+}
+
+function nearIndexedStreet(sample: [number, number], cells: Map<string, [number, number][]>): boolean {
+  const cx = Math.floor(sample[0] / STREET_CELL);
+  const cy = Math.floor(sample[1] / STREET_CELL);
+  for (let dx = -1; dx <= 1; dx++) {
+    for (let dy = -1; dy <= 1; dy++) {
+      const list = cells.get(`${cx + dx}:${cy + dy}`);
+      if (!list) continue;
+      for (const point of list) {
+        if (metersBetween(sample, point) <= 14) return true;
+      }
+    }
+  }
+  return false;
+}
+
+/** A path that runs along a street is a second outline on the same pavement. */
+function pathFollowsStreet(line: [number, number][], cells: Map<string, [number, number][]>): boolean {
+  if (!cells.size || line.length < 2) return false;
+  const mid = line[Math.floor(line.length / 2)];
+  // A sidewalk sits beside the curb, often a little farther than the 9 m sample.
+  if (nearIndexedStreet(mid, cells)) return true;
+  const samples = [line[0], mid, line[line.length - 1]];
+  let hits = 0;
+  for (const sample of samples) {
+    if (nearIndexedStreet(sample, cells)) hits += 1;
+  }
+  return hits >= 2;
+}
+
 function buildRoads(map: MapLibreMap, night: number, exaggeration: number, camLng: number, camLat: number): RoadGeometry {
   const out = emptyRoads();
   const zoom = map.getZoom();
@@ -347,6 +421,7 @@ function buildRoads(map: MapLibreMap, night: number, exaggeration: number, camLn
   };
   const casingColor = hexRgba(roadCasingColor(night));
   const walkColor = hexRgba(concreteColor(night));
+  if (centerInLongmont(camLng, camLat)) ensureLongmontLots();
   const seen = new Set<string>();
   const ranked: { dist: number; cls: string; line: [number, number][]; raw: [number, number][]; bridge: boolean; ramp: boolean; lanes: number | null; trail: boolean; curb: boolean }[] = [];
   let attempted = 0;
@@ -375,9 +450,15 @@ function buildRoads(map: MapLibreMap, night: number, exaggeration: number, camLn
       const ramp = rampTag === 'yes' || rampTag === 1 || rampTag === true;
       const lanes = laneCount(feature.properties?.lanes);
       const service = String(feature.properties?.service ?? '');
-      // Parking aisles and driveways are mapped, and a curb on each one stacks into rings.
-      const curb = service !== 'parking_aisle' && service !== 'driveway';
-      ranked.push({ dist, cls, line: filletLine(line), raw: line, bridge, ramp, lanes, trail: false, curb });
+      // Parking aisles and driveways stay mapped. Drawing each one as a ribbon
+      // paints a comb of outlines through the block. The lot surface stays.
+      // OpenMapTiles leaves most of those ways as untagged service, and the
+      // baked lots cover only a few of them, so an untagged service ribbon
+      // still draws the comb. Alleys stay: they are the street behind the block.
+      if (parkingRibbon(service)) continue;
+      if (cls === 'service' && service !== 'alley') continue;
+      if (cls === 'service' && longmontLotContains(mid[0], mid[1])) continue;
+      ranked.push({ dist, cls, line: filletLine(line), raw: line, bridge, ramp, lanes, trail: false, curb: true });
     }
   }
   ranked.sort((a, b) => a.dist - b.dist);
@@ -426,6 +507,7 @@ function buildRoads(map: MapLibreMap, night: number, exaggeration: number, camLn
     seatLine(item.cls, item.line, item.bridge, width, item.dist, item.trail, item.raw, item.curb);
   }
   if (zoom >= 15) {
+    const streetCells = indexStreetSamples(ranked.map((item) => item.raw));
     for (const feature of query(map, 'transportation', ['match', ['get', 'class'], ['path', 'footway', 'cycleway', 'pedestrian'], true, false])) {
       const cls = String(feature.properties?.class ?? 'path');
       for (const line of asLines(feature.geometry)) {
@@ -435,8 +517,11 @@ function buildRoads(map: MapLibreMap, night: number, exaggeration: number, camLn
         const key = roadKey(`trail:${cls}`, line);
         if (seen.has(key)) continue;
         seen.add(key);
+        // Sidewalks and lot walks that follow a street stack a second outline.
+        // A path away from the street, including the creek trail, stays.
+        if (pathFollowsStreet(line, streetCells)) continue;
+        if (lineMeters(line) < 16 && (nearIndexedStreet(line[0], streetCells) || nearIndexedStreet(line[line.length - 1], streetCells))) continue;
         const drawn = filletLine(line);
-        // A path keeps its surface. A curb on every footway draws a second ring beside the street.
         seatLine(cls, drawn, false, 3.2, dist, true, line, false);
       }
     }
@@ -871,6 +956,17 @@ function publishMasses(map: MapLibreMap, night: number): void {
   trailsLive = roads.trails.length > 0;
   if (surface?.pending || (zoom >= STREET_MIN_ZOOM && !roadsDrawing)) waitingForDem = true;
   else waitingForDem = false;
+  // Lots and ribbons can miss the first pass while the camera tile is still
+  // seating. A short retry lets that seat finish. Rebuilding every frame kept
+  // the west view from seating towers.
+  const stillWaiting = Boolean(surface?.pending) || (roadsOn && zoom >= STREET_MIN_ZOOM && !roadsDrawing);
+  if (stillWaiting && roadWaitTries < 16) {
+    roadWaitTries += 1;
+    massStamp = '';
+    schedule(map, 450);
+  } else if (!stillWaiting) {
+    roadWaitTries = 0;
+  }
   // Hide the stock stroke only once a ribbon is actually on the mesh.
   // An empty ribbon set used to leave the foothills with no roads at all.
   // Roads off hides both the ribbons and the stock stroke.
@@ -1461,6 +1557,7 @@ export function clearCityScene(map: MapLibreMap): void {
   pendingResample = false;
   waitingForDem = false;
   emptyTries = 0;
+  roadWaitTries = 0;
   seatStamp = '';
   setCityDeckLayers([]);
   try { clearPeakLayer(map); } catch { /* style already gone */ }

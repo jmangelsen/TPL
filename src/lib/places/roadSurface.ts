@@ -9,7 +9,7 @@
 import type { Layer } from '@deck.gl/core';
 import { PolygonLayer } from '@deck.gl/layers';
 import { STREET_MIN_ZOOM, nightRoadRgb } from '../terrain/cityStyle';
-import { sampleSeatingTerrain } from '../terrain/drawnElevation';
+import { sampleSeatingTerrain, terrainRevision } from '../terrain/drawnElevation';
 import { drapeElevations, median, solidPolygonRings } from '../terrain/surfaceHeights';
 
 /**
@@ -76,6 +76,42 @@ export function centerInLongmont(lng: number, lat: number): boolean {
   return lng >= -105.2 && lng <= -105.0 && lat >= 40.12 && lat <= 40.22;
 }
 
+function ringContains(lng: number, lat: number, flat: number[]): boolean {
+  let inside = false;
+  const n = flat.length / 2;
+  for (let i = 0, j = n - 1; i < n; j = i++) {
+    const xi = flat[i * 2];
+    const yi = flat[i * 2 + 1];
+    const xj = flat[j * 2];
+    const yj = flat[j * 2 + 1];
+    const crosses = (yi > lat) !== (yj > lat) && lng < ((xj - xi) * (lat - yi)) / ((yj - yi) || 1e-12) + xi;
+    if (crosses) inside = !inside;
+  }
+  return inside;
+}
+
+/** Start the Longmont lot bake so parking aisles can be recognized before the lots draw. */
+export function ensureLongmontLots(): void {
+  ensurePack();
+}
+
+/**
+ * True when a mapped service line sits inside a baked parking lot.
+ * Those lines are the aisle comb. A service road outside every lot stays.
+ */
+export function longmontLotContains(lng: number, lat: number): boolean {
+  if (!pack || !lotBoxes) {
+    ensurePack();
+    return false;
+  }
+  for (const lot of lotBoxes) {
+    if (lot.flat.length < 6) continue;
+    if (lng < lot.west || lng > lot.east || lat < lot.south || lat > lot.north) continue;
+    if (ringContains(lng, lat, lot.flat)) return true;
+  }
+  return false;
+}
+
 type Ring = [number, number, number][];
 
 interface Seated {
@@ -86,9 +122,10 @@ interface Seated {
 }
 
 let pack: RoadPack | null = null;
+let lotBoxes: { flat: number[]; west: number; south: number; east: number; north: number }[] | null = null;
 let loading = false;
 let onReady: (() => void) | null = null;
-let seatedCache: { exKey: string; seated: Seated } | null = null;
+let seatedCache: { exKey: string; rev: number; seated: Seated } | null = null;
 let layerCache: { key: string; base: Layer[] } | null = null;
 
 export function whenRoadSurfaceReady(fn: () => void): void {
@@ -103,13 +140,28 @@ function ensurePack(): void {
     .then((response) => (response.ok ? response.arrayBuffer() : null))
     .then((buffer) => {
       pack = buffer ? decodeRoadPack(buffer) : null;
+      lotBoxes = pack ? pack.lot.map((flat) => {
+        let west = Infinity;
+        let south = Infinity;
+        let east = -Infinity;
+        let north = -Infinity;
+        for (let i = 0; i < flat.length; i += 2) {
+          west = Math.min(west, flat[i]);
+          east = Math.max(east, flat[i]);
+          south = Math.min(south, flat[i + 1]);
+          north = Math.max(north, flat[i + 1]);
+        }
+        return { flat, west, south, east, north };
+      }) : null;
       if (pack) onReady?.();
     })
-    .catch(() => { pack = null; });
+    .catch(() => { pack = null; })
+    .finally(() => { loading = false; });
 }
 
 type TerrainMap = {
   getTerrain?: () => { exaggeration?: number } | null;
+  getCenter?: () => { lng: number; lat: number };
 };
 
 function exaggerationOf(map: TerrainMap): number {
@@ -119,13 +171,13 @@ function exaggerationOf(map: TerrainMap): number {
 
 function demReady(map: TerrainMap): boolean {
   if (!pack) return false;
-  let hits = 0;
-  const probe = pack.ground.slice(0, 8);
-  for (const flat of probe) {
-    const z = sampleSeatingTerrain(map as never, flat[0], flat[1]);
-    if (z != null && z !== 0) hits += 1;
-  }
-  return hits >= 3;
+  // The first pavement rings in the bake sit kilometers from a neighborhood
+  // camera. A close view has not loaded those tiles, so the lots never seated.
+  // The camera center is the tile the mesh is actually drawing.
+  const center = map.getCenter?.();
+  if (!center) return false;
+  const z = sampleSeatingTerrain(map as never, center.lng, center.lat);
+  return z != null && Math.abs(z) > 1;
 }
 
 function seatFlat(flat: number[], map: TerrainMap, deck: boolean, minCount = 3, holdM = 40): Ring[] {
@@ -163,11 +215,26 @@ function seatFlat(flat: number[], map: TerrainMap, deck: boolean, minCount = 3, 
   })), minCount).map((run) => run.map((point) => [point.lng, point.lat, point.z + SURFACE_LIFT_M]));
 }
 
+function lotNearCamera(flat: number[], map: TerrainMap): boolean {
+  const center = map.getCenter?.();
+  if (!center || flat.length < 2) return true;
+  const lat = ((flat[1] + center.lat) / 2) * Math.PI / 180;
+  const dx = (flat[0] - center.lng) * 111320 * Math.cos(lat);
+  const dy = (flat[1] - center.lat) * 110540;
+  // The west city camera sees several kilometers. Lots past that stay for the next camera.
+  return Math.hypot(dx, dy) <= 8000;
+}
+
 function seatAll(map: TerrainMap): Seated | null {
   if (!pack) return null;
   const lot: Ring[] = [];
-  for (const flat of pack.lot) lot.push(...seatFlat(flat, map, false));
-  if (lot.length < Math.min(8, pack.lot.length)) return null;
+  for (const flat of pack.lot) {
+    if (!lotNearCamera(flat, map)) continue;
+    lot.push(...seatFlat(flat, map, false));
+  }
+  // A close camera may only have DEM under the lots in view. Keep those, and
+  // reseat when the terrain revision changes so the rest of the town can follow.
+  if (!lot.length) return null;
   return { pavement: [], walk: [], lot, paint: [] };
 }
 
@@ -216,13 +283,14 @@ export function longmontPavementLayers(
     return { layers: [], pending: true };
   }
   const exKey = exaggerationOf(map).toFixed(2);
-  const key = `${exKey}|${night >= 0.35 ? 1 : 0}`;
+  const rev = terrainRevision();
+  const key = `${exKey}|${night >= 0.35 ? 1 : 0}|${rev}`;
   if (!layerCache || layerCache.key !== key) {
-    if (!seatedCache || seatedCache.exKey !== exKey) {
+    if (!seatedCache || seatedCache.exKey !== exKey || seatedCache.rev !== rev) {
       if (!demReady(map)) return { layers: layerCache?.base ?? [], pending: true };
       const seated = seatAll(map);
-      if (!seated) return { layers: [], pending: true };
-      seatedCache = { exKey, seated };
+      if (!seated) return { layers: layerCache?.base ?? [], pending: true };
+      seatedCache = { exKey, rev, seated };
     }
     const dark = night >= 0.35;
     layerCache = { key, base: buildLayers(seatedCache.seated, dark) };

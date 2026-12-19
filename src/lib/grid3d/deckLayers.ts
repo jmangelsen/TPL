@@ -174,7 +174,11 @@ export function staticGridLayers(scene: SeatedScene, zoom = 16, palette: PlantPa
     monopole: GRID3D_LAYER_IDS.towerMonopole,
     'h-frame': GRID3D_LAYER_IDS.towerHframe,
   };
-  const marks = scene.towers.flatMap((tower) => towerMarks(tower).filter(markStaysLocal).map((path) => ({ path, color: tower.color })));
+  // Billboard member lines keep a far tower readable. Once the 3D model is
+  // large enough to read, the same strokes draw a second flat tower on top of it.
+  const marks = zoom >= 14
+    ? []
+    : scene.towers.flatMap((tower) => towerMarks(tower).filter(markStaysLocal).map((path) => ({ path, color: tower.color })));
   if (marks.length) {
     layers.push(new PathLayer<{ path: [number, number, number][]; color: [number, number, number, number] }>({
       id: 'tpl-grid3d-tower-mark',
