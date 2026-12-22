@@ -44,7 +44,7 @@ import { buildSkyline, clearPeakLayer, currentHorizon, horizonRevision, requestH
 import { syncRangeRelief } from './rangeRelief';
 import { fullyInside, labelBox, reservedLabels, symbolAnchor, symbolText, type ScreenBox } from '../map/labelCollision';
 import { subscribeXray, xrayBuildingColor } from '../map/xray';
-import { sampleSeatingTerrain, subscribeTerrainRevision, terrainRevision, watchTerrainLoads } from './drawnElevation';
+import { sampleDrawnTerrain, sampleSeatingTerrain, subscribeTerrainRevision, terrainRevision, watchTerrainLoads } from './drawnElevation';
 import { reloadGradedTerrain, setTerrainCorridorGroup, type TerrainCorridor } from './gradeDem';
 import { horizonRoadLines, reseatLamps } from './nightPointLayer';
 import { subscribeCityRefresh } from './cityRefresh';
@@ -55,8 +55,10 @@ import {
   overlapEnds,
   edgeSeats,
   coveredRoadRuns,
+  densifyProfile,
   maxGradeForClass,
   offsetProfile,
+  raiseProfileToTerrain,
   ribbonQuads,
   ROAD_SAMPLE_M,
   smoothRoadProfile,
@@ -423,6 +425,13 @@ function buildRoads(map: MapLibreMap, night: number, exaggeration: number, camLn
     if (drawn == null || !Number.isFinite(drawn)) return null;
     return drawn / ex;
   };
+  // The seating cache is about 20 m wide. A ribbon edge can sit on a higher
+  // mesh sample inside that cell, so the lift reads the drawn mesh itself.
+  const sampleMeshTrue = (lng: number, lat: number): number | null => {
+    const drawn = sampleDrawnTerrain(map, lng, lat);
+    if (drawn != null && Number.isFinite(drawn)) return drawn / ex;
+    return sampleTrue(lng, lat);
+  };
   const casingColor = hexRgba(roadCasingColor(night));
   const walkColor = hexRgba(concreteColor(night));
   if (centerInLongmont(camLng, camLat)) ensureLongmontLots();
@@ -475,8 +484,8 @@ function buildRoads(map: MapLibreMap, night: number, exaggeration: number, camLn
     const fine = close && dist <= radius;
     // Polygon edges carry the close detail. A 3 m sample doubled the mesh and
     // the view already seats every street in frame.
-    const step = fine ? 5 : close ? 8 : ROAD_SAMPLE_M;
-    const cap = fine ? 200 : close ? 160 : 80;
+    const step = fine ? 4 : close ? 8 : ROAD_SAMPLE_M;
+    const cap = fine ? 260 : close ? 160 : 80;
     const profile = smoothRoadProfile(overlapEnds(line), sampleTrue, grade, step, cap);
     const runs = profile ? [profile] : coveredRoadRuns(overlapEnds(line), sampleTrue, step, cap);
     if (!runs.length) {
@@ -499,8 +508,12 @@ function buildRoads(map: MapLibreMap, night: number, exaggeration: number, camLn
       bed = smoothRoadProfile(overlapEnds(raw), sampleTrue, grade, oldStep, oldCap);
     }
     for (const run of runs) {
-      const deck = bridge ? bridgeDeck(run) : run;
-      pushRoad(out, deck, width, cls, zoom, ex, casingColor, fill, walkColor, bridge, trail, flatten, bed, curb);
+      // Bridges keep the abutment chord. Ground ribbons are split and lifted
+      // so the terrain mesh cannot cut a notch through the pavement.
+      const seated = bridge
+        ? bridgeDeck(run)
+        : raiseProfileToTerrain(densifyProfile(run, fine ? 4 : 6), sampleMeshTrue, width / 2 + (curb ? 0.7 : 0));
+      pushRoad(out, seated, width, cls, zoom, ex, casingColor, fill, walkColor, bridge, trail, flatten, bed, curb);
       bed = null;
     }
   };
@@ -655,7 +668,7 @@ function streetNameLayer(map: MapLibreMap, zoom: number): TextLayer<StreetGlyph>
   };
   const terrain = (lng: number, lat: number) => sampleSeatingTerrain(map, lng, lat);
   const streetLabels: StreetGlyph[] = [];
-  for (const row of streetLabelPoints(namedRoads(map), [], streetView, [...reservedLabels(), ...renderedSymbolBoxes(map, streetView)], (lng, lat) => {
+  for (const row of streetLabelPoints(namedRoads(map), streetLabelBlocks(map), streetView, [...reservedLabels(), ...renderedSymbolBoxes(map, streetView)], (lng, lat) => {
     const screen = projectLabel(map, lng, lat, streetView);
     return screen ? { x: screen.x, y: screen.y } : null;
   })) {
@@ -687,10 +700,24 @@ function streetNameLayer(map: MapLibreMap, zoom: number): TextLayer<StreetGlyph>
     getTextAnchor: 'middle',
     getAlignmentBaseline: 'center',
     parameters: {
-      depthCompare: 'less-equal',
-      depthWriteEnabled: true,
+      // Buildings write depth. A street name has to stay readable when a
+      // roof crosses the glyph, so the label ignores that depth.
+      depthCompare: 'always',
+      depthWriteEnabled: false,
     },
   });
+}
+
+function streetLabelBlocks(map: MapLibreMap): { ring: LngLat[]; heightM: number }[] {
+  const blocks: { ring: LngLat[]; heightM: number }[] = [];
+  for (const feature of query(map, 'building')) {
+    const sized = heightOf(feature.properties);
+    for (const ring of asRings(feature.geometry)) {
+      if (ring.length < 3) continue;
+      blocks.push({ ring: ring as LngLat[], heightM: sized.lift + sized.height });
+    }
+  }
+  return blocks;
 }
 
 function roadLayers(roads: RoadGeometry, lat: number, night: number, zoom: number): (PathLayer<RoadStroke> | PolygonLayer<{ polygon: [number, number, number][]; color: [number, number, number, number] }>)[] {
@@ -1498,8 +1525,8 @@ function publishMasses(map: MapLibreMap, night: number): void {
         getTextAnchor: 'middle',
         getAlignmentBaseline: 'center',
         parameters: {
-          depthCompare: 'less-equal',
-          depthWriteEnabled: true,
+          depthCompare: 'always',
+          depthWriteEnabled: false,
         },
       }),
       ...masses,

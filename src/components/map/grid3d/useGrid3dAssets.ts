@@ -128,7 +128,11 @@ export function useGrid3dAssets(opts: {
       }
       const exaggeration = live.getTerrain()?.exaggeration || 1;
       const zoom = live.getZoom();
-      const key = `${viewBucket(live)}|${coveredPaths.length}|${opts.bands ? Object.keys(opts.bands).filter((id) => opts.bands?.[id]).join(',') : '*'}`;
+      // Close views already draw the modeled conductors. An uncovered HIFLD
+      // piece left in voltage yellow lies on the ground — the stray segment
+      // along Saint Vrain — so the close view drops that fallback.
+      const closeModeled = zoom >= 15.2 && coveredPaths.length > 0;
+      const key = `${viewBucket(live)}|${coveredPaths.length}|${opts.bands ? Object.keys(opts.bands).filter((id) => opts.bands?.[id]).join(',') : '*'}|close${closeModeled ? 1 : 0}`;
       if (key === fallbackKey) return extra.length ? 1 : 0;
       const started = performance.now();
       const terrain = (lng: number, lat: number) => {
@@ -139,7 +143,7 @@ export function useGrid3dAssets(opts: {
       const lines = readHifld(live).filter((line) =>
         voltageShownAtZoom(line.voltageKv, zoom) && voltageAllowed(line.voltageKv, opts.bands));
       const covered = zoom >= GRID3D_DETAIL_MIN_ZOOM ? coveredPaths : [];
-      const paths = hifldFallbackPaths(lines, covered, terrain, exaggeration);
+      const paths = closeModeled ? [] : hifldFallbackPaths(lines, covered, terrain, exaggeration);
       extra = hifldFallbackLayers(paths);
       fallbackKey = key;
       perfMark('hifld-drape', performance.now() - started, `lines=${lines.length} paths=${paths.length}`);

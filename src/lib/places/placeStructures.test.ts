@@ -54,6 +54,8 @@ test('a grid tower covers the same mapped point and leaves a distant tower', asy
   setDrawnGridTowers([[-105.1, 40.16]]);
   assert.equal(nearDrawnGridTower(-105.1, 40.16), true);
   assert.equal(nearDrawnGridTower(-105.10002, 40.16), true);
+  // About 12 m east: the Ken Pratt junction pair sits this far apart.
+  assert.equal(nearDrawnGridTower(-105.10014, 40.16), true);
   assert.equal(nearDrawnGridTower(-105.09, 40.16), false);
   setDrawnGridTowers([]);
 });

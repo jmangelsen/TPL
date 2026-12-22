@@ -22,8 +22,13 @@ export function drawnGridTowerRevision(): number {
   return revision;
 }
 
-/** True when a grid tower already stands on this mapped point. */
-export function nearDrawnGridTower(lng: number, lat: number, maxM = 8): boolean {
+/**
+ * True when a grid tower already stands on this mapped point.
+ * OSM often drops the place node 8–14 m off the grid structure at a junction,
+ * which drew a second lattice on the same corner. 16 m covers that pair and
+ * still leaves the next tower along the span.
+ */
+export function nearDrawnGridTower(lng: number, lat: number, maxM = 16): boolean {
   for (const point of points) {
     if (haversineM([lng, lat], point) <= maxM) return true;
   }

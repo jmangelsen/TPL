@@ -22,6 +22,8 @@ export const CORRIDOR_BLEND_M = 6;
 export const CORRIDOR_BLEND_MAX_M = 180;
 /** Sits just above the flattened mesh. */
 export const ROAD_LIFT_M = 0.3;
+/** Extra true meters above the drawn mesh when the grade line sits under it. */
+export const ROAD_CLEAR_M = 0.55;
 
 export function maxGradeForClass(cls: string): number {
   if (cls === 'motorway' || cls === 'trunk' || cls === 'primary') return HIGHWAY_MAX_GRADE;
@@ -290,6 +292,61 @@ export function maxDrawnGrade(samples: ProfileSample[], exaggeration: number): n
     if (grade > max) max = grade;
   }
   return max;
+}
+
+/**
+ * Split long segments so a ribbon chord cannot dive under the mesh between
+ * the grade samples. Elevation is interpolated; the caller reseats afterward.
+ */
+export function densifyProfile(samples: ProfileSample[], stepM = 4): ProfileSample[] {
+  if (samples.length < 2 || !(stepM > 0)) return samples.map((sample) => ({ ...sample }));
+  const out: ProfileSample[] = [{ ...samples[0] }];
+  for (let i = 1; i < samples.length; i++) {
+    const a = samples[i - 1];
+    const b = samples[i];
+    const dist = groundMeters(a.lng, a.lat, b.lng, b.lat);
+    const steps = Math.max(1, Math.ceil(dist / stepM));
+    for (let s = 1; s <= steps; s++) {
+      const t = s / steps;
+      out.push({
+        lng: a.lng + (b.lng - a.lng) * t,
+        lat: a.lat + (b.lat - a.lat) * t,
+        z: a.z + (b.z - a.z) * t,
+      });
+    }
+  }
+  return out;
+}
+
+/**
+ * Lift a graded centerline until the pavement and both edges sit above the
+ * drawn mesh. A cross-slope or an unflattened ridge otherwise cuts a notch
+ * straight through the ribbon.
+ */
+export function raiseProfileToTerrain(
+  samples: ProfileSample[],
+  sampleTrue: (lng: number, lat: number) => number | null,
+  halfWidthM: number,
+  clearM = ROAD_CLEAR_M,
+): ProfileSample[] {
+  if (samples.length < 2) return samples.map((sample) => ({ ...sample }));
+  const line = samples.map((sample) => [sample.lng, sample.lat] as [number, number]);
+  const left = halfWidthM > 0 ? offsetPolyline(line, halfWidthM) : line;
+  const right = halfWidthM > 0 ? offsetPolyline(line, -halfWidthM) : line;
+  return samples.map((sample, i) => {
+    let z = sample.z;
+    const probes: [number, number][] = [
+      [sample.lng, sample.lat],
+      left[i] ?? [sample.lng, sample.lat],
+      right[i] ?? [sample.lng, sample.lat],
+    ];
+    for (const [lng, lat] of probes) {
+      const terrain = sampleTrue(lng, lat);
+      if (terrain == null || !Number.isFinite(terrain)) continue;
+      z = Math.max(z, terrain + clearM);
+    }
+    return { lng: sample.lng, lat: sample.lat, z };
+  });
 }
 
 export function offsetProfile(samples: ProfileSample[], meters: number): ProfileSample[] {

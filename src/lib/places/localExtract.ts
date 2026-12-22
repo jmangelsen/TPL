@@ -35,8 +35,9 @@ import { parseVoltageKv, voltageAllowed, voltageBandId } from '../grid3d/voltage
 import { keepVisibleLabels, labelBox, setPlaceLabelBoxes } from '../map/labelCollision';
 import { PLACE_NOTE_HALO_PX, PLACE_NOTE_LIFT_M, PLACE_NOTE_MAX_WIDTH_EM, PLACE_NOTE_OFFSET, PLANNING_NOTE, placeNoteAnchor, primaryName, selectPlaceLabels, showsPlanningTag, UNMAPPED_MIN_ZOOM } from '../map/labels';
 import { cssLabelSize, projectLabel, type StreetView } from '../terrain/streetLabels';
-import { sampleSeatingTerrain } from '../terrain/drawnElevation';
-import { roadWidthMeters, waterBodyColor, waterClock, waterwayWidthPx } from '../terrain/cityStyle';
+import { sampleDrawnTerrain, sampleSeatingTerrain } from '../terrain/drawnElevation';
+import { roadWidthMeters, waterBodyColor, waterClock } from '../terrain/cityStyle';
+import { creekHalfWidths, creekQuads, densifyLngLat } from './creekRibbon';
 import { cleanLineElevations, shorelineElevation, waterParts } from '../terrain/surfaceHeights';
 
 export type PlaceBBox = { id: string; west: number; south: number; east: number; north: number };
@@ -463,6 +464,15 @@ function crossarmPoleMesh(): Mesh {
   return crossarmMeshCache;
 }
 
+type SeatedRibbon = {
+  polygon: [number, number, number][];
+  color: [number, number, number, number];
+  ecology: 'waterway';
+  name: string | null;
+  source: string;
+  sourceDate: string;
+};
+
 type SeatedPath = {
   path: [number, number, number][];
   width: number;
@@ -674,6 +684,33 @@ function yardFeature(id: string, kind: string, height: number, ring: LngLat[]) {
   };
 }
 
+const BASEMAP_WATERWAYS = ['waterway', 'water-rivers', 'water-rivers-hit'] as const;
+const basemapWaterPaint = new Map<string, unknown>();
+
+/**
+ * The draped creek ribbon replaces the basemap stroke. That stroke is not
+ * seated with the channel, so it drifts off the bed and reads as a second line.
+ * Opacity goes to 0 and the layer stays queryable for a creek click.
+ */
+function hideBasemapWaterways(map: { getLayer?: (id: string) => unknown; getPaintProperty?: (id: string, name: string) => unknown; setPaintProperty?: (id: string, name: string, value: unknown) => void }, hide: boolean): void {
+  if (typeof map.getLayer !== 'function' || typeof map.setPaintProperty !== 'function') return;
+  for (const id of BASEMAP_WATERWAYS) {
+    if (!map.getLayer(id)) continue;
+    const key = `${id}:line-opacity`;
+    try {
+      if (hide) {
+        if (!basemapWaterPaint.has(key) && typeof map.getPaintProperty === 'function') {
+          basemapWaterPaint.set(key, map.getPaintProperty(id, 'line-opacity'));
+        }
+        map.setPaintProperty(id, 'line-opacity', 0);
+      } else if (basemapWaterPaint.has(key)) {
+        map.setPaintProperty(id, 'line-opacity', basemapWaterPaint.get(key) ?? 1);
+        basemapWaterPaint.delete(key);
+      }
+    } catch { /* the basemap layer is optional */ }
+  }
+}
+
 function yardPaint(night: number): [string, string] {
   if (night >= 0.55) return ['#323c48', '#3c4856'];
   return ['#6a727c', '#8b939c'];
@@ -715,7 +752,7 @@ function syncMappedYards(map: YardMap, extract: PlaceExtract | null, night = 1):
 }
 
 /** Lamps, local water, substations, and lines that have no mapped structures. */
-export function syncPlaceLayers(map: { getBounds: () => { getWest: () => number; getSouth: () => number; getEast: () => number; getNorth: () => number }; getCenter: () => { lng: number; lat: number }; getZoom: () => number; getTerrain?: () => { exaggeration?: number } | null; queryTerrainElevation?: (lngLat: [number, number]) => number | null; getSource?: (id: string) => unknown; querySourceFeatures?: (source: string, options: { sourceLayer: string }) => { properties?: Record<string, unknown> | null; geometry?: { type?: string; coordinates?: unknown } }[] }, night: number | boolean = false): void {
+export function syncPlaceLayers(map: { getBounds: () => { getWest: () => number; getSouth: () => number; getEast: () => number; getNorth: () => number }; getCenter: () => { lng: number; lat: number }; getZoom: () => number; getTerrain?: () => { exaggeration?: number } | null; queryTerrainElevation?: (lngLat: [number, number]) => number | null; getSource?: (id: string) => unknown; querySourceFeatures?: (source: string, options: { sourceLayer: string }) => { properties?: Record<string, unknown> | null; geometry?: { type?: string; coordinates?: unknown } }[]; getLayer?: (id: string) => unknown; getPaintProperty?: (id: string, name: string) => unknown; setPaintProperty?: (id: string, name: string, value: unknown) => void }, night: number | boolean = false): void {
   const bounds = map.getBounds();
   const bbox: BBox = { west: bounds.getWest(), south: bounds.getSouth(), east: bounds.getEast(), north: bounds.getNorth() };
   const place = placeHits(bbox);
@@ -724,18 +761,21 @@ export function syncPlaceLayers(map: { getBounds: () => { getWest: () => number;
     if (layerCache.length) publish([]);
     syncPlaceNoteLayer(map, []);
     syncMappedYards(map as YardMap, null, depth);
+    hideBasemapWaterways(map, false);
     return;
   }
   const zoom = map.getZoom();
   const exaggeration = map.getTerrain?.()?.exaggeration ?? 1;
   const water = waterBodyColor(depth);
-  const blocks = roadBlocks(map);
-  const blockGrid = blockIndex(blocks);
-  const key = `${place.id}|${waterClock(depth)}|${Math.round(zoom)}|${exaggeration.toFixed(2)}|${map.getCenter().lng.toFixed(2)}|${map.getCenter().lat.toFixed(2)}|read2|${blocks.length}|grid${drawnGridTowerRevision()}`;
+  const key = `${place.id}|${waterClock(depth)}|${Math.round(zoom)}|${exaggeration.toFixed(2)}|${map.getCenter().lng.toFixed(2)}|${map.getCenter().lat.toFixed(2)}|read4|grid${drawnGridTowerRevision()}`;
   if (key === layerKey && layerCache.length) return;
   void loadPlace(place).then((extract) => {
     syncMappedYards(map as YardMap, extract, depth);
-    const terrain = (lng: number, lat: number) => sampleSeatingTerrain(map as never, lng, lat);
+    const terrain = (lng: number, lat: number) => {
+      const drawn = sampleDrawnTerrain(map as never, lng, lat);
+      if (drawn != null && Number.isFinite(drawn)) return drawn;
+      return sampleSeatingTerrain(map as never, lng, lat);
+    };
     const center = map.getCenter();
     const lamps: SeatedLamp[] = [];
     for (const [lng, lat] of extract.lamps) {
@@ -763,34 +803,45 @@ export function syncPlaceLayers(map: { getBounds: () => { getWest: () => number;
       return;
     }
     placeTries = 0;
-    const waterLines: SeatedPath[] = [];
-    const riparian: SeatedPath[] = [];
+    const waterLines: SeatedRibbon[] = [];
+    const riparian: SeatedRibbon[] = [];
     for (const way of extract.waterWays) {
-      // Below the road lift, so the creek stays under the deck at a crossing.
-      const path = seatPath(way.geom, terrain, 0.12);
-      if (!path) continue;
-      const width = waterwayWidthPx(way.waterway, zoom);
-      for (const run of clearRoadCrossings(path, blocks, blockGrid)) {
-        waterLines.push({
-          path: run,
-          width,
-          color: water.way,
-          ecology: 'waterway',
-          name: way.name ?? null,
-          source: extract.source,
-          sourceDate: extract.date.slice(0, 10),
-        });
+      // Densify before seating so the channel follows the bed instead of a
+      // chord that the wide stroke then spikes across.
+      const seated = seatPath(densifyLngLat(way.geom, 4), terrain, 0.22);
+      if (!seated) continue;
+      // Keep the bank above the mesh that is actually drawn. A cached seat can
+      // sit under a nearby ridge and the depth test then cuts the ribbon into chunks.
+      const path = seated.map((point) => {
+        const ground = terrain(point[0], point[1]);
+        if (ground == null || !Number.isFinite(ground)) return point;
+        return [point[0], point[1], Math.max(point[2], ground + 0.22)] as [number, number, number];
+      });
+      const half = creekHalfWidths(way.waterway);
+      const meta = {
+        ecology: 'waterway' as const,
+        name: way.name ?? null,
+        source: extract.source,
+        sourceDate: extract.date.slice(0, 10),
+      };
+      // Roads write depth and draw after this band, so the creek can stay
+      // continuous under the deck instead of breaking into jagged runs.
+      for (const polygon of creekQuads(path, half.bank, terrain, 0.28)) {
         riparian.push({
-          path: run,
-          width: Math.max(width * 9, 14),
-          color: depth >= 0.5 ? [24, 72, 48, 150] : [32, 86, 56, 140],
-          ecology: 'waterway',
-          name: way.name ?? null,
-          source: extract.source,
-          sourceDate: extract.date.slice(0, 10),
+          polygon,
+          color: depth >= 0.5 ? [24, 72, 48, 170] : [32, 86, 56, 150],
+          ...meta,
+        });
+      }
+      for (const polygon of creekQuads(path, half.channel, terrain, 0.34)) {
+        waterLines.push({
+          polygon,
+          color: water.way,
+          ...meta,
         });
       }
     }
+    hideBasemapWaterways(map, riparian.length > 0 || waterLines.length > 0);
     const waterBodies: SeatedWater[] = [];
     for (const area of extract.waterAreas) {
       const rings = area.rings?.length ? area.rings : area.geom ? [area.geom] : [];
@@ -817,13 +868,17 @@ export function syncPlaceLayers(map: { getBounds: () => { getWest: () => number;
     // Grid towers already draw these mapped structures. A second mesh, outline,
     // and conductor on the same point reads as another set of towers.
     const structures = seatedAll.structures.filter((row) => !nearDrawnGridTower(row.position[0], row.position[1]));
+    const uniqueStructures = structures.filter((row, index) => !structures.some((other, otherIndex) => {
+      if (otherIndex >= index) return false;
+      return haversineM([row.position[0], row.position[1]], [other.position[0], other.position[1]]) < 14;
+    }));
     const wires = seatedAll.wires.filter((row) => {
       const start = row.path[0];
       const end = row.path[row.path.length - 1];
       if (!start || !end) return true;
       return !(nearDrawnGridTower(start[0], start[1], 40) && nearDrawnGridTower(end[0], end[1], 40));
     });
-    const seatedStructures = { structures, wires, modeledIds: seatedAll.modeledIds };
+    const seatedStructures = { structures: uniqueStructures, wires, modeledIds: seatedAll.modeledIds };
     const distWires: SeatedPath[] = [];
     const distPoles: SeatedPole[] = [];
     const poleKey = new Set<string>();
@@ -925,19 +980,18 @@ export function syncPlaceLayers(map: { getBounds: () => { getWest: () => number;
       getOrientation: (row) => [0, row.heading, 0],
     }));
     const layers: Layer[] = [
-      new PathLayer<SeatedPath>({
+      new PolygonLayer<SeatedRibbon>({
         id: 'tpl-place-riparian',
         data: riparian,
-        billboard: false,
         pickable: true,
-        widthUnits: 'pixels',
-        widthMinPixels: 3,
+        filled: true,
+        stroked: false,
+        extruded: false,
         // The road surface is drawn after this band. Writing depth here would
         // keep the creek on top of the crossing.
         parameters: { depthCompare: 'less-equal', depthWriteEnabled: false },
-        getPath: (row) => row.path,
-        getColor: (row) => row.color,
-        getWidth: (row) => row.width,
+        getPolygon: (row) => row.polygon,
+        getFillColor: (row) => row.color,
       }),
       ...structureLayers,
       new PathLayer<{ path: [number, number, number][]; color: [number, number, number, number] }>({
@@ -1011,19 +1065,18 @@ export function syncPlaceLayers(map: { getBounds: () => { getWest: () => number;
         getColor: WOOD,
         getOrientation: (row) => [0, row.heading, 0],
       }),
-      new PathLayer<SeatedPath>({
+      new PolygonLayer<SeatedRibbon>({
         id: 'tpl-place-waterway',
         data: waterLines,
-        // A billboard stroke is composited after the road surface and paints
-        // across the crossing. The creek stays a ground line under the deck.
-        billboard: false,
         pickable: true,
-        widthUnits: 'pixels',
-        widthMinPixels: 2,
+        filled: true,
+        stroked: false,
+        extruded: false,
+        // The creek stays a ground ribbon under the deck. A stroke drifted off
+        // the draped channel and read as a second waterway.
         parameters: { depthCompare: 'less-equal', depthWriteEnabled: false },
-        getPath: (row) => row.path,
-        getColor: (row) => row.color,
-        getWidth: (row) => row.width,
+        getPolygon: (row) => row.polygon,
+        getFillColor: (row) => row.color,
       }),
       // The deck pads lit as a black slab over the mapped yard. The MapLibre volume is the pad.
       new PathLayer<SeatedPath>({
