@@ -1,6 +1,6 @@
 import React, { useEffect, useState, useSyncExternalStore } from 'react';
 import type { Map as MaplibreMap } from 'maplibre-gl';
-import { bindContextMenu, menuTargets } from '../../lib/map/contextMenu';
+import { bindContextMenu, menuOrigin, menuTargets } from '../../lib/map/contextMenu';
 import { daylightOpen, getLighting, setLighting, subscribeLighting } from '../../lib/terrain/lighting';
 import {
   getVisualFilters,
@@ -66,10 +66,18 @@ export function MapContextMenu({ mapRef, mapReady }: MapContextMenuProps) {
   }, [at]);
 
   if (!at) return null;
-  const left = Math.min(at.x, window.innerWidth - 260);
-  const top = Math.min(at.y, window.innerHeight - 420);
+  const phone = window.innerWidth <= 767;
+  const place = menuOrigin(at, {
+    width: window.innerWidth,
+    height: window.innerHeight - (phone ? 72 : 0),
+  });
   return (
-    <div className="tpl-context-menu" style={{ left, top }} role="menu" aria-label="Visual filters">
+    <div
+      className="tpl-context-menu"
+      style={{ left: place.left, top: place.top, width: place.width, maxHeight: place.maxHeight }}
+      role="menu"
+      aria-label="Visual filters"
+    >
       <p className="tpl-context-title">View</p>
       {SLIDERS.map((slider) => (
         <label key={slider.key} className="tpl-context-slider">

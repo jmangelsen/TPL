@@ -41,9 +41,17 @@ export function inspectEcology(
 ): InspectedFeature | null {
   const ids = LAYERS.filter((id) => map.getLayer(id));
   const around = collect(map, ids, x, y, 8);
-  // A click on the creek identifies the waterway. The wetland polygon still wins in the open water of a pond.
-  const line = collect(map, ids, x, y, 16).find((hit) => hit.kind === 'waterway');
+  const held = wetlandAt(map, lng, lat);
+  const wetlandHit = around.find((hit) => hit.layerId === 'tpl-nwi')
+    ?? around.find((hit) => hit.kind === 'wetland')
+    ?? (held ? { kind: 'wetland' as const, layerId: 'tpl-nwi', properties: held } : undefined);
+  // A click on the creek itself identifies the waterway. A wetland under the
+  // pointer wins over a creek that is only nearby.
+  const onCreek = collect(map, ids, x, y, 5).find((hit) => hit.kind === 'waterway');
   const deckWay = waterwayPick(deck, x, y);
+  if (onCreek) return cardFromFeature(onCreek.kind, onCreek.properties, lng, lat, x, y);
+  if (wetlandHit) return cardFromFeature(wetlandHit.kind, wetlandHit.properties, lng, lat, x, y);
+  const line = collect(map, ids, x, y, 16).find((hit) => hit.kind === 'waterway');
   if (line) return cardFromFeature(line.kind, line.properties, lng, lat, x, y);
   if (deckWay) {
     const kind = deckWay.object?.ecology === 'wetland' ? 'wetland' : 'waterway';
@@ -59,12 +67,8 @@ export function inspectEcology(
       pending: true,
     });
   }
-  const held = wetlandAt(map, lng, lat);
-  const wetland = around.find((hit) => hit.layerId === 'tpl-nwi')
-    ?? around.find((hit) => hit.kind === 'wetland')
-    ?? (held ? { kind: 'wetland' as const, layerId: 'tpl-nwi', properties: held } : undefined);
   const forest = around.find((hit) => hit.kind === 'forest');
-  const chosen = wetland ?? forest;
+  const chosen = forest;
   if (chosen) return cardFromFeature(chosen.kind, chosen.properties, lng, lat, x, y);
   const deckHit = deck?.pickObject?.({ x, y, radius: 16 });
   const object = deckHit?.object;
@@ -103,7 +107,6 @@ function coverAt(map: QueryMap, lng: number, lat: number): { kind: EcologyKind; 
       best = distance;
       waterway = feature.properties ?? {};
     }
-    if (waterway) return { kind: 'waterway', properties: waterway };
     const covers = [
       ...map.querySourceFeatures('openmaptiles', { sourceLayer: 'landcover' }),
       ...map.querySourceFeatures('openmaptiles', { sourceLayer: 'landuse' }),
@@ -113,6 +116,7 @@ function coverAt(map: QueryMap, lng: number, lat: number): { kind: EcologyKind; 
       const kind = classifyCover('tpl-landcover', feature.properties);
       if (kind === 'wetland' || kind === 'forest') return { kind, properties: feature.properties ?? {} };
     }
+    if (waterway) return { kind: 'waterway', properties: waterway };
   } catch {
     return null;
   }

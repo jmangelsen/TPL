@@ -13,6 +13,7 @@ import { geocodeRouter } from "./server/geocode/router.ts";
 import { testFitRouter } from "./server/testfit/adminGate.ts";
 import crypto from "crypto";
 import fs from "fs";
+import os from "os";
 import zlib from "zlib";
 import firebaseConfig from "./firebase-applet-config.json" with { type: "json" };
 import { mountLiveFeeds } from "./server/live/index.ts";
@@ -242,7 +243,7 @@ export function createApiApp() {
     }
   });
 
-  const reliefDir = path.join("/tmp", "tpl-relief-cache");
+  const reliefDir = path.join(os.tmpdir(), "tpl-relief-cache");
   app.get("/api/relief/:z/:x/:y.png", async (req, res) => {
     const z = Number(req.params.z);
     const x = Number(req.params.x);
@@ -270,9 +271,9 @@ export function createApiApp() {
       const upstream = "https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer/exportImage"
         + `?bbox=${west - spanX},${south - spanY},${east + spanX},${north + spanY}&bboxSR=4326&imageSR=4326&size=${size},${size}&format=tiff&pixelType=F32&f=image`;
       let bytes: Buffer | null = null;
-      for (let attempt = 0; attempt < 3 && !bytes; attempt++) {
+      for (let attempt = 0; attempt < 2 && !bytes; attempt++) {
         try {
-          const response = await fetch(upstream, { signal: AbortSignal.timeout(20000) });
+          const response = await fetch(upstream, { signal: AbortSignal.timeout(8000) });
           const type = response.headers.get("content-type") || "";
           if (!response.ok || !type.includes("tiff")) continue;
           const tiff = Buffer.from(await response.arrayBuffer());
@@ -282,7 +283,7 @@ export function createApiApp() {
           const rgba = rockFaceRgba(grid.values, grid.width, grid.height, pad, 256, metersPerPx);
           bytes = encodeRgbaPng(256, 256, rgba);
         } catch (error) {
-          if (attempt === 2) console.error("relief tile failed", error);
+          if (attempt === 1) console.error("relief tile failed", error);
         }
       }
       if (!bytes) {

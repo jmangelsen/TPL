@@ -210,6 +210,7 @@ export function attachSceneLighting(map: Map): () => void {
       center.lat.toFixed(2),
       map.getPitch().toFixed(0),
       map.getZoom().toFixed(1),
+      getVisualFilters().buildingShade.toFixed(2),
     ].join('|');
     if (next === key) return;
     key = next;

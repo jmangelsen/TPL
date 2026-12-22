@@ -5,16 +5,23 @@ import { wetlandOverlayUrl } from './sources';
 const SOURCE = 'tpl-nwi';
 const LAYER = 'tpl-nwi';
 
-type Host = Map & { __tplNwiTimer?: number; __tplNwiKey?: string };
+type Host = Map & { __tplNwiTimer?: number; __tplNwiKey?: string; __tplNwiDirty?: boolean };
 
 /** NWI polygons for the current close view. A wide view does not request them. */
 export function scheduleWetlandOverlay(map: Map): void {
   const host = map as Host;
   // A burst of moveend events used to keep postponing the request until it never ran.
-  if (host.__tplNwiTimer) return;
+  // Later events mark the view dirty so the viewport at the end of the window is fetched.
+  if (host.__tplNwiTimer) {
+    host.__tplNwiDirty = true;
+    return;
+  }
   host.__tplNwiTimer = window.setTimeout(() => {
     host.__tplNwiTimer = 0;
-    void loadWetlands(map);
+    host.__tplNwiDirty = false;
+    void loadWetlands(map).finally(() => {
+      if (host.__tplNwiDirty) scheduleWetlandOverlay(map);
+    });
   }, 400);
 }
 

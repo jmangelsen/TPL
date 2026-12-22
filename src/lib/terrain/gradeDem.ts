@@ -6,6 +6,7 @@
 import * as maplibregl from 'maplibre-gl';
 import type { Map as MapLibreMap } from 'maplibre-gl';
 import { pointInRing, type LngLat } from '../seating';
+import { terrainCenterSeated } from './drawnElevation';
 import { CORRIDOR_BLEND_MAX_M, CORRIDOR_SHOULDER_M, STREET_MAX_GRADE } from './roadGrade';
 
 /** Same ids as src/lib/terrain/dem.ts. Kept here so the two modules do not import each other. */
@@ -85,17 +86,64 @@ const rawTileInflight = new Map<string, Promise<ArrayBuffer>>();
 const patchedTiles = new Map<string, ArrayBuffer>();
 let patchedRevision = -1;
 let patchActive = 0;
-const patchWaiters: Array<() => void> = [];
+let centerPatchActive = 0;
+const patchWaiters: Array<{ priority: number; resolve: () => void }> = [];
+let terrainView: { lng: number; lat: number; zoom: number } | null = null;
+
+/** Remember the camera so a pitched fan of DEM tiles does not bury the center tile. */
+export function noteTerrainView(map: MapLibreMap): void {
+  try {
+    const center = map.getCenter();
+    terrainView = { lng: center.lng, lat: center.lat, zoom: map.getZoom() };
+  } catch {
+    /* map already removed */
+  }
+}
+
+function lngLatToTile(lng: number, lat: number, z: number): { x: number; y: number } {
+  const n = 2 ** z;
+  const x = ((lng + 180) / 360) * n;
+  const latRad = (lat * Math.PI) / 180;
+  const y = ((1 - Math.asinh(Math.tan(latRad)) / Math.PI) / 2) * n;
+  return { x, y };
+}
+
+/** Lower is sooner. The tile under the camera beats the far skirt at 68° pitch. */
+export function demPatchPriority(z: number, x: number, y: number): number {
+  if (!terrainView) return 50;
+  const tile = lngLatToTile(terrainView.lng, terrainView.lat, z);
+  const dist = Math.hypot(x + 0.5 - tile.x, y + 0.5 - tile.y);
+  return dist + Math.abs(z - terrainView.zoom) * 0.35;
+}
+
+function wakePatchWaiter(): void {
+  if (!patchWaiters.length) return;
+  patchWaiters.sort((a, b) => a.priority - b.priority);
+  patchWaiters.shift()?.resolve();
+}
 
 /** Keep a few elevation tiles decoding at once so the mesh can seat between them. */
-async function withPatchSlot<T>(work: () => Promise<T>): Promise<T> {
-  if (patchActive >= 3) await new Promise<void>((resolve) => patchWaiters.push(resolve));
+async function withPatchSlot<T>(priority: number, work: () => Promise<T>): Promise<T> {
+  const center = priority < 1.35;
+  if (center) {
+    if (centerPatchActive >= 1 && patchActive >= 4) {
+      await new Promise<void>((resolve) => {
+        patchWaiters.push({ priority, resolve });
+      });
+    }
+  } else if (patchActive >= 3) {
+    await new Promise<void>((resolve) => {
+      patchWaiters.push({ priority, resolve });
+    });
+  }
   patchActive += 1;
+  if (center) centerPatchActive += 1;
   try {
     return await work();
   } finally {
     patchActive -= 1;
-    patchWaiters.shift()?.();
+    if (center) centerPatchActive -= 1;
+    wakePatchWaiter();
   }
 }
 
@@ -162,7 +210,7 @@ export function installGradedDemProtocol(): void {
     const pads = padsOnTile(tile.z, tile.x, tile.y);
     const corridors = corridorsOnTile(tile.z, tile.x, tile.y);
     try {
-      const patched = await withPatchSlot(() => patchTerrariumPng(original, tile.z, tile.x, tile.y, pads, corridors));
+      const patched = await withPatchSlot(demPatchPriority(tile.z, tile.x, tile.y), () => patchTerrariumPng(original, tile.z, tile.x, tile.y, pads, corridors));
       if (abortController?.signal.aborted) throw new Error('terrarium aborted');
       if (patched) patchStats.patched += 1;
       else patchStats.unchanged += 1;
@@ -182,13 +230,7 @@ let reloadTimer: number | null = null;
 let reloadMap: MapLibreMap | null = null;
 
 function terrainHasHeight(map: MapLibreMap): boolean {
-  try {
-    const center = map.getCenter();
-    const elev = map.queryTerrainElevation([center.lng, center.lat]);
-    return typeof elev === 'number' && Number.isFinite(elev) && Math.abs(elev) > 50;
-  } catch {
-    return false;
-  }
+  return terrainCenterSeated(map);
 }
 
 export function reloadGradedTerrain(map: MapLibreMap): void {

@@ -1,4 +1,5 @@
 import type { Map } from 'maplibre-gl';
+import { terrainCenterSeated } from './drawnElevation';
 
 export const SLOPE_FACE_SOURCE = 'tpl-slope-face';
 export const SLOPE_FACE_LAYER = 'tpl-slope-face';
@@ -9,13 +10,7 @@ export const SLOPE_FACE_LAYER = 'tpl-slope-face';
  * center mesh has a height so it does not hold the DEM queue.
  */
 function terrainSeated(map: Map): boolean {
-  try {
-    const center = map.getCenter();
-    const elev = map.queryTerrainElevation([center.lng, center.lat]);
-    return typeof elev === 'number' && Number.isFinite(elev) && Math.abs(elev) > 50;
-  } catch {
-    return false;
-  }
+  return terrainCenterSeated(map);
 }
 
 export function syncSlopeFace(map: Map): void {

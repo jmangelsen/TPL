@@ -5,7 +5,8 @@ import { clampReliefSlider, exaggerationForZoom } from './analysis';
 import { clampMeshExaggeration } from './meshClamp';
 import { forgetSavedRelief } from './relief';
 import { ensureTerrainSource, TERRAIN_SOURCE_ID } from './dem';
-import { clearCityScene, setCityBuildings, syncCityScene } from './cityScene';
+import { noteTerrainView } from './gradeDem';
+import { cityFilters, clearCityScene, setCityBuildings, syncCityScene } from './cityScene';
 import { setHillshadeSun, syncHillshade } from './hillshade';
 import { clearRangeRelief, syncRangeRelief } from './rangeRelief';
 import { clearPeakLayer } from './horizon';
@@ -367,6 +368,12 @@ export function applyCamera3d(map: Map, on: boolean, animate: boolean): () => vo
       const exaggeration = clampMeshExaggeration(exaggerationForZoom(map.getZoom(), host.__tplCloseExaggeration));
       host.__tplExaggeration = exaggeration;
       map.setTerrain({ source: TERRAIN_SOURCE_ID, exaggeration });
+      noteTerrainView(map);
+      const hostView = map as Map & { __tplTerrainView?: boolean };
+      if (!hostView.__tplTerrainView) {
+        hostView.__tplTerrainView = true;
+        map.on('move', () => noteTerrainView(map));
+      }
       watchTerrainSettle(map);
       sharpenTerrainDrape(map);
       sharpenDistantTerrain(map);
@@ -378,7 +385,7 @@ export function applyCamera3d(map: Map, on: boolean, animate: boolean): () => vo
     }
     try { syncHillshade(map, true, true); } catch { /* hillshade is optional */ }
     try { syncRangeRelief(map); } catch { /* hypsometry is optional */ }
-    try { syncBuildings(map, true); } catch { /* buildings are optional */ }
+    try { syncBuildings(map, cityFilters().buildings); } catch { /* buildings are optional */ }
     try { syncDrapedSheets(map, true); } catch { /* fills are optional */ }
     let detachLight = () => {};
     try { detachLight = attachSceneLighting(map); } catch { /* lighting is optional */ }
@@ -388,7 +395,7 @@ export function applyCamera3d(map: Map, on: boolean, animate: boolean): () => vo
       try { syncMeshExaggeration(map, true); } catch { /* style still settling */ }
       try { syncHillshade(map, true, true); } catch { /* hillshade is optional */ }
       try { syncRangeRelief(map); } catch { /* hypsometry is optional */ }
-      try { syncBuildings(map, true); } catch { /* buildings are optional */ }
+      try { syncBuildings(map, cityFilters().buildings); } catch { /* buildings are optional */ }
       try { syncDrapedSheets(map, true); } catch { /* fills are optional */ }
       try { detachLight(); } catch { /* replace the camera listener */ }
       try { detachLight = attachSceneLighting(map); } catch { /* lighting is optional */ }

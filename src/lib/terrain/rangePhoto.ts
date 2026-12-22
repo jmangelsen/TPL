@@ -1,4 +1,5 @@
 import type { Map } from 'maplibre-gl';
+import { terrainCenterSeated } from './drawnElevation';
 
 export const RANGE_PHOTO_SOURCE = 'tpl-range-photo';
 export const RANGE_PHOTO_LAYER = 'tpl-range-photo';
@@ -8,13 +9,7 @@ const TILES = 'https://basemap.nationalmap.gov/arcgis/rest/services/USGSImageryO
 type PhotoMap = Map & { __tplPhotoClock?: string; __tplPhotoWait?: boolean; __tplPhotoNight?: number };
 
 function terrainSeated(map: Map): boolean {
-  try {
-    const center = map.getCenter();
-    const elev = map.queryTerrainElevation([center.lng, center.lat]);
-    return typeof elev === 'number' && Number.isFinite(elev) && Math.abs(elev) > 50;
-  } catch {
-    return false;
-  }
+  return terrainCenterSeated(map);
 }
 
 /**

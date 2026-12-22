@@ -9,7 +9,7 @@ import { syncPlaceLayers } from '../places/localExtract';
 import { centerInLongmont, ensureLongmontLots, longmontLotContains, longmontPavementLayers, whenRoadSurfaceReady } from '../places/roadSurface';
 import { pointInRing, seatFootprint, seatOnTerrain, type LngLat } from '../seating';
 import { glowRgba, shadeAmbient } from '../map/visualFilters';
-import { BUILDING_VOLUME_ID, syncBuildingVolume } from './buildingVolume';
+import { BUILDING_VOLUME_ID, setBuildingVolumeVisible, syncBuildingVolume } from './buildingVolume';
 import { getCityDeckLayers, setCityDeckLayers } from './cityBridge';
 import {
   BUILDING_FACADE_TEXTURE,
@@ -814,16 +814,35 @@ function syncSeats(map: MapLibreMap, seats: EdgeSeat[]): void {
 
 function hideFlatFootprints(map: MapLibreMap, hide: boolean): void {
   if (!map.getLayer(BUILDING_FILL)) return;
-  if (fillOpacity === undefined) {
-    try { fillOpacity = map.getPaintProperty(BUILDING_FILL, 'fill-opacity'); } catch { fillOpacity = 1; }
+  if (fillOpacity === undefined || fillOpacity === 0) {
+    try {
+      const current = map.getPaintProperty(BUILDING_FILL, 'fill-opacity');
+      fillOpacity = current === 0 || current == null ? 1 : current;
+    } catch { fillOpacity = 1; }
   }
   // The flat fill stays until a volume is actually on the map. Hiding it early left street outlines.
-  const reallyHide = hide && Boolean(map.getLayer(BUILDING_VOLUME_ID));
+  let volumeShown = false;
+  if (map.getLayer(BUILDING_VOLUME_ID)) {
+    try { volumeShown = map.getLayoutProperty(BUILDING_VOLUME_ID, 'visibility') !== 'none'; } catch { volumeShown = true; }
+  }
+  const reallyHide = !buildingsOn || (hide && volumeShown);
   try {
     map.setLayoutProperty(BUILDING_FILL, 'visibility', reallyHide ? 'none' : 'visible');
     map.setPaintProperty(BUILDING_FILL, 'fill-opacity', reallyHide ? 0 : fillOpacity as never);
     if (reallyHide) map.setPaintProperty(BUILDING_FILL, 'fill-outline-color', 'rgba(0,0,0,0)');
   } catch { /* the fill is optional */ }
+}
+
+function streetNamesPublished(): boolean {
+  return getCityDeckLayers().some((layer) => {
+    if (String(layer.id ?? '') !== 'tpl-street-names') return false;
+    const data = (layer.props as { data?: unknown }).data;
+    return Array.isArray(data) && data.length > 0;
+  });
+}
+
+function stockHeldUntilRibbons(): boolean {
+  return roadsOn && !roadRibbonsDrawn();
 }
 
 function roadRibbonsDrawn(): boolean {
@@ -1023,7 +1042,10 @@ function publishMasses(map: MapLibreMap, night: number): void {
     massStamp = 'off';
     return;
   }
-  try { syncBuildingVolume(map, night); } catch { /* vector tiles still loading */ }
+  try {
+    setBuildingVolumeVisible(buildingsOn);
+    syncBuildingVolume(map, night);
+  } catch { /* vector tiles still loading */ }
   const center = map.getCenter();
   const zoom = map.getZoom();
   const ex = meshExaggeration(map);
@@ -1118,7 +1140,7 @@ function publishMasses(map: MapLibreMap, night: number): void {
   // Hide the stock stroke only once a ribbon is actually on the bridge.
   // An empty ribbon set used to leave the foothills with no roads at all.
   // Roads off hides both the ribbons and the stock stroke.
-  suppressStock(map, zoom, roadsOn && (zoom < 15 || !roadRibbonsDrawn()));
+  suppressStock(map, zoom, stockHeldUntilRibbons());
   if (zoom < STREET_MIN_ZOOM) {
     syncCorridors(map, zoom, [], center.lng, center.lat);
     syncSeats(map, []);
@@ -1129,11 +1151,13 @@ function publishMasses(map: MapLibreMap, night: number): void {
     waitingForDem = false;
   } else waitingForDem = true;
   const showMasses = buildingsOn && zoom >= MASS_MIN_ZOOM && !BUILDING_FACADE_TEXTURE;
-  if (showMasses) stockRoadNames(map, false);
+  if (labelsOn && streetNamesPublished()) stockRoadNames(map, false);
+  else if (!labelsOn || !streetNamesPublished()) stockRoadNames(map, true);
   if (!showMasses) {
-    stockRoadNames(map, true);
-    hideFlatFootprints(map, false);
-    const layers = [...surfaceLayers, ...roadLayers(roads, center.lat, night, zoom), ...skylineDeck(map, night)];
+    if (!streetNamesPublished()) stockRoadNames(map, true);
+    hideFlatFootprints(map, !buildingsOn);
+    const labels = labelsOn && zoom >= STREET_MIN_ZOOM ? streetNameLayer(map, zoom) : null;
+    const layers = [...surfaceLayers, ...roadLayers(roads, center.lat, night, zoom), ...(labels ? [labels] : []), ...skylineDeck(map, night)];
     if (!layers.length && emptyTries < 8) {
       emptyTries += 1;
       massStamp = '';
@@ -1342,7 +1366,7 @@ function publishMasses(map: MapLibreMap, night: number): void {
       opacity: row.opacity,
     });
   }
-  stockRoadNames(map, false);
+  if (labelsOn && (streetLabels.length > 0 || streetNamesPublished())) stockRoadNames(map, false);
   const epoch = `${ex.toFixed(2)}|${night.toFixed(1)}|${terrainRevision()}`;
   if (epoch !== farEpoch) {
     farMesh = new Map();
@@ -1361,6 +1385,20 @@ function publishMasses(map: MapLibreMap, night: number): void {
         schedule(map, 200);
         return;
       }
+    }
+    if (!buildingsOn) {
+      hideFlatFootprints(map, true);
+      const labels = labelsOn && zoom >= STREET_MIN_ZOOM ? streetNameLayer(map, zoom) : null;
+      const keptLots = surfaceLayers.length
+        ? surfaceLayers
+        : getCityDeckLayers().filter((layer) => layer.id === 'tpl-lm-lot');
+      setCityDeckLayers([
+        ...keptLots,
+        ...roadLayers(heldRoads && heldRoads.night === (painted >= 0.35) ? heldRoads.roads : roads, center.lat, night, zoom),
+        ...(labels ? [labels] : []),
+        ...skylineDeck(map, night),
+      ]);
+      return;
     }
     const volumeOn = Boolean(map.getLayer(BUILDING_VOLUME_ID));
     hideFlatFootprints(map, volumeOn);
@@ -1500,7 +1538,7 @@ function publishMasses(map: MapLibreMap, night: number): void {
   let index = 0;
   let missed = 0;
   const step = () => {
-    if (job !== farJob || !sceneOn) {
+    if (job !== farJob || !sceneOn || !buildingsOn) {
       farBusy = false;
       return;
     }
@@ -1580,8 +1618,9 @@ function refresh(map: MapLibreMap): void {
   if (!sceneOn || !map.getStyle()) return;
   try {
     dropPixelStreets(map);
-    suppressStock(map, map.getZoom(), roadsOn && (map.getZoom() < 15 || !roadRibbonsDrawn()));
-    if (buildingsOn && map.getZoom() >= MASS_MIN_ZOOM && !BUILDING_FACADE_TEXTURE) stockRoadNames(map, false);
+    suppressStock(map, map.getZoom(), stockHeldUntilRibbons());
+    if (labelsOn && streetNamesPublished()) stockRoadNames(map, false);
+    else stockRoadNames(map, true);
     legibleRoadNames(map);
     const center = map.getCenter();
     requestHorizon(center.lng, center.lat, () => schedule(map, 80));
@@ -1648,7 +1687,7 @@ function hook(map: MapLibreMap): void {
     const hide = map.getZoom() >= STREET_MIN_ZOOM;
     if (hide === stockHidden) return;
     stockHidden = hide;
-    suppressStock(map, map.getZoom(), roadsOn && (map.getZoom() < 15 || !roadRibbonsDrawn()));
+    suppressStock(map, map.getZoom(), stockHeldUntilRibbons());
   });
   map.on('sourcedata', (event) => {
     if (!sceneOn) return;
@@ -1691,7 +1730,7 @@ export function syncCityScene(map: MapLibreMap, night = nightT, fromLighting = f
   hook(map);
   try {
     dropPixelStreets(map);
-    suppressStock(map, map.getZoom(), roadsOn && (map.getZoom() < 15 || !roadRibbonsDrawn()));
+    suppressStock(map, map.getZoom(), stockHeldUntilRibbons());
   } catch (err) {
     console.warn('[city] streets skipped', err);
   }
@@ -1700,8 +1739,12 @@ export function syncCityScene(map: MapLibreMap, night = nightT, fromLighting = f
 
 export function setCityBuildings(map: MapLibreMap, on: boolean): void {
   buildingsOn = on;
+  if (!on) farJob += 1;
+  setBuildingVolumeVisible(on);
+  try { syncBuildingVolume(map, nightT); } catch { /* vector tiles still loading */ }
   notifyFilters();
   if (!sceneOn) return;
+  massStamp = '';
   schedule(map, 0);
 }
 

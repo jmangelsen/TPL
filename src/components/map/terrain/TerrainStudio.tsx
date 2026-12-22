@@ -6,6 +6,7 @@ import { Layers, Mountain, PanelRightClose, PanelRightOpen, Ruler, Sun, Type } f
 import { syncImagery, type BasemapMode } from '../basemap/imagery';
 import { analyzeTerrain } from '../../../lib/terrain/analysisClient';
 import { TERRAIN_SOURCE_ID, ensureTerrainSource } from '../../../lib/terrain/dem';
+import { sampleSeatingTerrain } from '../../../lib/terrain/drawnElevation';
 import {
   areaStats,
   aspectDegrees,
@@ -314,8 +315,8 @@ export default function TerrainStudio({
     const centerReady = () => {
       try {
         const center = map.getCenter();
-        const elev = map.queryTerrainElevation([center.lng, center.lat]);
-        return typeof elev === 'number' && Number.isFinite(elev) && Math.abs(elev) > 1;
+        const elev = sampleSeatingTerrain(map, center.lng, center.lat);
+        return elev != null && Number.isFinite(elev);
       } catch {
         return false;
       }

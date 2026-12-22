@@ -274,7 +274,7 @@ const txColorExpr = (): ExpressionSpecification => [
       bearing: launch.view.bearing,
       maxPitch: launch.pitched ? VIEW3D_MAX_PITCH : 0,
       dragRotate: false,
-      touchPitch: false,
+      touchPitch: true,
       canvasContextAttributes: { antialias: true },
       fadeDuration: 0,
       // A skirt is the vertical cliff between a near tile and a coarser far tile.

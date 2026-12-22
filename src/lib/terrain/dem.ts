@@ -1,5 +1,5 @@
 import type { Map } from 'maplibre-gl';
-import { gradedTerrainTiles, installGradedDemProtocol } from './gradeDem';
+import { gradedTerrainTiles, installGradedDemProtocol, noteTerrainView } from './gradeDem';
 
 /** AWS Open Data copy of the Mapzen / Tilezen terrarium tiles. No key. */
 export const TERRAIN_SOURCE_ID = 'tpl-terrarium';
@@ -40,6 +40,7 @@ export const TERRAIN_ATTRIBUTION =
  */
 export function ensureTerrainSource(map: Map): boolean {
   installGradedDemProtocol();
+  noteTerrainView(map);
   try {
     if (map.getSource(TERRAIN_SOURCE_ID)) return true;
   } catch {

@@ -3,12 +3,23 @@ import type { InspectedFeature, InspectedKind } from "../InfoCard";
 import { NO_DATA, USDM_CREDIT } from "../../../lib/liveCatalog";
 import { TPL_THRESHOLD_NOTE } from "../../../lib/gridStress";
 
+/** A draped live fill at a trace opacity is not a click target. The outline still is. */
+function liveFillInspectable(map: MlMap, id: string): boolean {
+  try {
+    const opacity = map.getPaintProperty(id, "fill-opacity");
+    if (typeof opacity === "number") return opacity >= 0.12;
+  } catch {
+    /* paint is optional */
+  }
+  return !map.getTerrain();
+}
+
 const CLICK_ORDER: Array<{ layers: string[]; kind: InspectedKind }> = [
   { layers: ["live-outage-points", "live-outages-fill"], kind: "outage" },
   { layers: ["live-psps-fill"], kind: "psps" },
   { layers: ["live-fires-fill"], kind: "wildfire" },
   { layers: ["live-alerts-fill"], kind: "alert" },
-  { layers: ["live-stress-fill"], kind: "balancingAuthority" },
+  { layers: ["live-stress-line", "live-stress-fill"], kind: "balancingAuthority" },
   { layers: ["live-drought-fill"], kind: "drought" },
 ];
 
@@ -47,7 +58,11 @@ export function tryInspectLive(
     [event.point.x + pad, event.point.y + pad],
   ];
   for (const group of CLICK_ORDER) {
-    const layers = group.layers.filter((id) => map.getLayer(id) && map.getLayoutProperty(id, "visibility") !== "none");
+    const layers = group.layers.filter((id) => {
+      if (!map.getLayer(id) || map.getLayoutProperty(id, "visibility") === "none") return false;
+      if (id.endsWith("-fill") && !liveFillInspectable(map, id)) return false;
+      return true;
+    });
     if (!layers.length) continue;
     const hits = map.queryRenderedFeatures(box, { layers });
     if (!hits.length) continue;

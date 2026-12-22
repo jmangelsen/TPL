@@ -1,8 +1,9 @@
 .tpl-context-menu {
   position: fixed;
-  z-index: 40;
-  min-width: 220px;
-  max-height: min(70vh, 520px);
+  z-index: 80;
+  min-width: 0;
+  width: min(260px, calc(100vw - 16px));
+  max-height: min(70dvh, 420px);
   overflow: auto;
   padding: 6px;
   border: 1px solid rgba(255, 255, 255, 0.08);
@@ -74,6 +75,12 @@
   margin: 6px 4px;
   border: 0;
   border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+@media (max-width: 767px) {
+  .tpl-context-menu {
+    width: min(260px, calc(100vw - 16px));
+    max-height: min(62dvh, calc(100dvh - 88px));
+  }
 }
 .tpl-context-menu .group {
   padding: 4px 8px 2px;
