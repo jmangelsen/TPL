@@ -47,7 +47,7 @@ const show = (v: any) => (v === null || v === undefined || String(v).trim() === 
 
 function rowIsEmpty(value: string | null | undefined): boolean {
   const text = show(value).trim().toLowerCase();
-  return text === DASH.toLowerCase() || text === 'unknown' || text === 'no data' || text === 'n/a' || text === '';
+  return text === DASH.toLowerCase() || text === 'unknown' || text === 'unavailable' || text === 'null' || text === 'no data' || text === 'n/a' || text === '';
 }
 
 function RowValue({ row }: { row: CardRow }) {
@@ -73,13 +73,11 @@ export function InfoCard({ inspected, mapWidth, mapHeight, onClose, children }: 
   const sx = inspected.screenPoint?.x ?? 0, sy = inspected.screenPoint?.y ?? 0;
   const rawRows: CardRow[] = inspected.rows ?? inspected.metrics.map(m => ({ label: m.label, value: m.value }));
   const balancing = inspected.kind === 'balancingAuthority';
-  const rows: CardRow[] = balancing ? rawRows.filter((row) => !rowIsEmpty(row.value)) : rawRows;
-  const sections = balancing
-    ? (inspected.sections || []).map((section) => ({
-        ...section,
-        rows: (section.rows || []).filter((row) => !rowIsEmpty(row.value)),
-      })).filter((section) => (section.rows?.length || 0) + (section.items?.length || 0) > 0 || section.note)
-    : inspected.sections;
+  const rows: CardRow[] = rawRows.filter((row) => !rowIsEmpty(row.value));
+  const sections = (inspected.sections || []).map((section) => ({
+    ...section,
+    rows: (section.rows || []).filter((row) => !rowIsEmpty(row.value)),
+  })).filter((section) => (section.rows?.length || 0) + (section.items?.length || 0) > 0 || section.note);
   const estimatedH = 120 + rows.length * 22 + (inspected.explainer ? 90 : 0)
     + (inspected.sections || []).reduce((a, s) => a + 28 + ((s.rows?.length || 0) + (s.items?.length || 0)) * 30, 0)
     + (children ? 220 : 0);
@@ -224,6 +222,20 @@ export function InfoCard({ inspected, mapWidth, mapHeight, onClose, children }: 
   return (
     <>
     {hintRect && <div className="tpl-dock-hint" style={{ left: hintRect.left, top: hintRect.top, width: hintRect.width, height: hintRect.height }} />}
+    {pinned && inspected.kind === 'transmission' && inspected.screenPoint && dock !== 'sheet' && (() => {
+      const ax = inspected.screenPoint.x;
+      const ay = inspected.screenPoint.y;
+      const cx = pos.left + (drag?.width ?? size.w) / 2;
+      const cy = pos.top + (drag?.height ?? size.h) / 2;
+      const edgeX = ax < pos.left ? pos.left : ax > pos.left + size.w ? pos.left + size.w : cx;
+      const edgeY = ay < pos.top ? pos.top : ay > pos.top + size.h ? pos.top + size.h : cy;
+      return (
+        <svg className="tpl-card-tether" aria-hidden="true">
+          <line x1={ax} y1={ay} x2={edgeX} y2={edgeY} stroke="rgba(196,180,154,0.9)" strokeWidth="1.25" />
+          <circle cx={ax} cy={ay} r="3.5" fill="#c4b49a" />
+        </svg>
+      );
+    })()}
     <div ref={rootRef} className={'tpl-ic-root tpl-ogw-card' + (pinned ? ' is-pinned' : '') + (dock === 'sheet' ? ' is-sheet' : '') + (drag ? ' is-dragging' : '')}
          data-dock={dock} style={style}
          onMouseDown={e => e.stopPropagation()} onWheel={e => e.stopPropagation()} onDoubleClick={e => e.stopPropagation()}>

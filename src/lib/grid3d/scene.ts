@@ -199,7 +199,7 @@ export function seatScene(opts: {
       records.push(record);
       coveredPaths.push(span.path);
       const color = conductorRgba(span.voltageKv);
-      const glow: [number, number, number, number] = [color[0], color[1], color[2], 80];
+      const glow: [number, number, number, number] = [color[0], color[1], color[2], 110];
       const lat = span.path[0]?.[1] ?? 39;
       const mpp = (156543.03392 * Math.cos((lat * Math.PI) / 180)) / 2 ** (opts.zoom ?? 16);
       // Three phases only when the camera is close enough that the spacing is

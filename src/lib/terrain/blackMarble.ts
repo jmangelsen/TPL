@@ -176,9 +176,17 @@ export function viirsZoomFade(zoom: number): number {
   return (end - zoom) / (end - start);
 }
 
+/**
+ * Regional raster strength. The tone-mapped tiles already carry city alpha;
+ * drawing them at full layer opacity plus-lighter paints brown metro plates
+ * over the night ground. A low cap keeps a faint city hint and leaves the
+ * basemap near-black. Close zooms still drop the drape entirely.
+ */
+export const VIIRS_REGIONAL_OPACITY = 0.2;
+
 export function viirsLayerOpacity(zoom: number, night: number, on: boolean): number {
   if (!on || night <= 0.04) return 0;
-  return Math.max(0, Math.min(1, night * viirsZoomFade(zoom)));
+  return Math.max(0, Math.min(1, night * viirsZoomFade(zoom) * VIIRS_REGIONAL_OPACITY));
 }
 
 /** Near-black blue sheet over the basemap and imagery. Lights and labels stay above it. */

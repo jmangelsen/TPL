@@ -31,10 +31,10 @@ export const PLANT_RADIUS_CAP_MW = 2500;
  * z3–z4 stay in about 1–3 px, z6 in about 2–6 px, and z9+ keeps the previous close-zoom sizes.
  */
 const PLANT_RADIUS_STOPS: { z: number; min: number; max: number }[] = [
-  { z: 3, min: 1.0, max: 3.0 },
-  { z: 4, min: 1.2, max: 3.2 },
-  { z: 6, min: 1.8, max: 6.0 },
-  { z: 9, min: 2.2, max: 20 },
+  { z: 3, min: 1.6, max: 4.2 },
+  { z: 4, min: 1.8, max: 4.8 },
+  { z: 6, min: 2.4, max: 7.4 },
+  { z: 9, min: 2.6, max: 20 },
 ];
 
 const PLANT_CAP_SQRT = Math.sqrt(PLANT_RADIUS_CAP_MW);
@@ -88,11 +88,11 @@ export const plantRadius = (extra: number | number[] = 0): any => {
 };
 
 /** Halo padding at z3, z4, z6, z9. Small while zoomed out so the glow does not redraw the big circles. */
-export const PLANT_HALO_EXTRA = [0.3, 0.4, 1.0, 3.5];
-export const plantFillOpacity: any = ['interpolate', ['linear'], ['zoom'], 3, 0.48, 5, 0.55, 6, 0.72, 7, 0.88, 9, 0.92];
-export const plantStrokeWidth: any = ['interpolate', ['linear'], ['zoom'], 3, 0, 5.99, 0, 6, 0.2, 8, 0.4, 9, 0.5];
-export const plantHaloOpacity: any = ['interpolate', ['linear'], ['zoom'], 3, 0.04, 5, 0.07, 6, 0.14, 9, 0.28];
-export const plantHaloBlur: any = ['interpolate', ['linear'], ['zoom'], 3, 0.15, 6, 0.4, 9, 0.9];
+export const PLANT_HALO_EXTRA = [1.1, 1.4, 2.4, 4.2];
+export const plantFillOpacity: any = ['interpolate', ['linear'], ['zoom'], 3, 0.72, 5, 0.8, 6, 0.88, 7, 0.92, 9, 0.94];
+export const plantStrokeWidth: any = ['interpolate', ['linear'], ['zoom'], 3, 0.4, 6, 0.6, 9, 0.8];
+export const plantHaloOpacity: any = ['interpolate', ['linear'], ['zoom'], 3, 0.22, 5, 0.28, 6, 0.34, 9, 0.4];
+export const plantHaloBlur: any = ['interpolate', ['linear'], ['zoom'], 3, 0.55, 6, 0.75, 9, 1.05];
 
 /**
  * Invisible tap target. A constant size per zoom (one zoom expression).

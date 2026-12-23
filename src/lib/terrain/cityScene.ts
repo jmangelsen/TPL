@@ -196,7 +196,7 @@ function suppressStock(map: MapLibreMap, zoom: number, hold = false): void {
   for (const id of STOCK_PATHS) {
     rememberStock(map, id);
     if (!map.getLayer(id)) continue;
-    try { map.setLayoutProperty(id, 'visibility', (trailsLive || zoom >= SIDEWALK_MIN_ZOOM) && !hold ? 'none' : stockVisibility.get(id) ?? 'visible'); }
+    try { map.setLayoutProperty(id, 'visibility', (trailsLive || zoom >= STREET_MIN_ZOOM) && !hold ? 'none' : stockVisibility.get(id) ?? 'visible'); }
     catch { /* layer gone */ }
   }
 }
@@ -492,7 +492,7 @@ function buildRoads(map: MapLibreMap, night: number, exaggeration: number, camLn
       missed += 1;
       return;
     }
-    const base = trail ? (night >= 0.35 ? '#6a645c' : '#b7b1a8') : streetColor(cls, night);
+    const base = trail ? (night >= 0.35 ? '#3a4744' : '#8d9188') : streetColor(cls, night);
     const fill = glowRgba(hexRgba(base));
     const fade = dist > radius ? Math.max(0.42, 1 - (dist - radius) / (radius * 1.6)) : 1;
     fill[3] = Math.round(fill[3] * fade);
@@ -595,22 +595,8 @@ function pushRoad(
   if (!trail && !neighborhood && zoom >= 15 && width >= 8) {
     out.marks.push({ ...stroke, width: 0.42, color: [188, 192, 196, Math.round(fillColor[3] * 0.78)] });
   }
-  const sidewalk = !trail && !neighborhood && zoom >= SIDEWALK_MIN_ZOOM && wantsSidewalk(cls);
-  if (sidewalk) {
-    const shift = curbOffsetMeters(width);
-    for (const side of [shift, -shift]) {
-      out.walks.push({
-        path: roadPath(offsetProfile(profile, side), exaggeration),
-        width: SIDEWALK_WIDTH_M,
-        color: walkColor,
-        casing: walkColor,
-        floor: 1.2,
-        quads: [],
-        curb: [],
-      });
-    }
-  }
-  const bed = half + (sidewalk ? SIDEWALK_WIDTH_M + 1 : 0);
+  // Sidewalks and road-parallel walks stay off the map. The asphalt ribbon is the street.
+  const bed = half;
   const corridor = bedProfile && bedProfile.length >= 2 ? bedProfile : null;
   if (!bridge && flatten && corridor) out.corridors.push({
     id: `${cls}:${corridor[0].lng.toFixed(5)}:${corridor[0].lat.toFixed(5)}:${corridor[corridor.length - 1].lng.toFixed(5)}:${corridor.length}`,
@@ -1274,8 +1260,11 @@ function publishMasses(map: MapLibreMap, night: number): void {
   // That box is not the town. Fall back to the disk around the camera.
   const boxOk = boundsContain(frame.getWest(), frame.getSouth(), frame.getEast(), frame.getNorth(), center.lng, center.lat);
   const reach = visibleMassRadiusM(zoom, map.getPitch(), center.lat, labelSize.width, labelSize.height);
+  const pitched = map.getPitch() >= 20;
   const inFrame = (lng: number, lat: number) => {
-    if (!boxOk) return meters(center.lng, center.lat, lng, lat) <= reach;
+    // A pitched unproject can shrink the bounds short of the far streets.
+    // The visible-radius disk is the ground the camera actually sees.
+    if (!boxOk || pitched) return meters(center.lng, center.lat, lng, lat) <= reach;
     return lng >= west && lng <= east && lat >= south && lat <= north;
   };
   const lakes: LngLat[][] = [];
@@ -1326,7 +1315,7 @@ function publishMasses(map: MapLibreMap, night: number): void {
   const farItems = candidates
     .filter((item) => !nearKeys.has(item.key))
     .sort((a, b) => a.dist - b.dist)
-    .slice(0, 3600);
+    .slice(0, 8000);
   const slices: Slice[] = [];
   const roofs: Roof[] = [];
   const edges: Edge[] = [];

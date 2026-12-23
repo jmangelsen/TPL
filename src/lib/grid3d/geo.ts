@@ -138,17 +138,21 @@ export function expandBBox(b: BBox, fraction: number): BBox {
  * A tilted getBounds() can reach tens of kilometres past the detail the user
  * is looking at, which would blow up the Overpass request.
  */
-export function groundBBox(lng: number, lat: number, zoom: number, widthPx: number, heightPx: number): BBox {
+export function groundBBox(lng: number, lat: number, zoom: number, widthPx: number, heightPx: number, pitchDeg = 0): BBox {
   const mpp = (156543.03392 * Math.cos((lat * Math.PI) / 180)) / 2 ** Math.max(0, zoom);
   const halfW = ((widthPx || 800) * mpp) / 2;
   const halfH = ((heightPx || 600) * mpp) / 2;
-  const dLng = halfW / metersPerDegLng(lat);
-  const dLat = halfH / METERS_PER_DEG_LAT;
+  // A pitched camera sees far past the nadir box. Towers on that ground have to
+  // load with the span, or the conductor draws on with no structures under it.
+  const pitch = Math.min(78, Math.max(0, pitchDeg));
+  const stretch = pitch < 18 ? 1 : Math.min(3.4, 1 / Math.max(0.3, Math.cos((pitch * Math.PI) / 180)));
+  const dLng = (halfW * stretch) / metersPerDegLng(lat);
+  const dLat = (halfH * stretch) / METERS_PER_DEG_LAT;
   return {
     west: lng - dLng * 1.15,
     east: lng + dLng * 1.15,
-    south: lat - dLat * 0.65,
-    north: lat + dLat * 1.45,
+    south: lat - dLat * (pitch < 18 ? 0.65 : 1.15),
+    north: lat + dLat * (pitch < 18 ? 1.45 : 1.55),
   };
 }
 

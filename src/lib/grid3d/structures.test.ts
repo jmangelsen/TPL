@@ -138,6 +138,19 @@ test('HIFLD segments under a tower span are hidden', () => {
   assert.equal(kept[0][0][0], open[0][0]);
 });
 
+test('an HIFLD chord with no towers between mapped spans stays drawn', () => {
+  // Longmont lattice ends near 40.170; Harvard starts near 40.192. OSM has no
+  // towers in that gap, so the HIFLD chord must survive the cover mask.
+  const south: LngLat[] = [[-105.1380, 40.1694], [-105.1380, 40.1704]];
+  const north: LngLat[] = [[-105.1393, 40.1926], [-105.1401, 40.1935]];
+  const gap: LngLat[] = [[-105.1378, 40.1702], [-105.1385, 40.1925]];
+  const kept = uncoveredLines([gap], [south, north]);
+  assert.equal(kept.length, 1);
+  assert.ok(kept[0].some((point) => point[1] > 40.175 && point[1] < 40.188));
+  const paint = voltageRgba(115, 245);
+  assert.ok(paint[0] > 180 && paint[1] > 140 && paint[2] < 120, '115 kV fallback stays the regional yellow');
+});
+
 test('solar rows tilt the north edge up and leave a gap', () => {
   const mesh = panelMesh();
   const north = mesh.positions[2 * 3 + 2];
@@ -205,9 +218,9 @@ test('an OSM structure is kept and nothing is invented beside it', () => {
   }
 });
 
-test('realistic conductors are dark metal with only a faint voltage tint', () => {
+test('close conductors keep the regional voltage color', () => {
   const metal = conductorRgba(345);
-  const paint = voltageRgba(345, 255);
-  assert.ok(metal[0] < 90 && metal[1] < 90 && metal[2] < 100);
-  assert.ok(Math.abs(metal[0] - paint[0]) > 40);
+  const paint = voltageRgba(345, 245);
+  assert.deepEqual(metal, paint);
+  assert.ok(metal[0] > 180 && metal[1] < 90);
 });

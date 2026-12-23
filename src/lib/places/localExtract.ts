@@ -910,9 +910,12 @@ export function syncPlaceLayers(map: { getBounds: () => { getWest: () => number;
     const unmapped: SeatedPath[] = [];
     const unmappedNotes: NoteRow[] = [];
     for (const line of power.unmapped) {
+      // 69 kV and above with no mapped tower is an HIFLD gap, not a grey chord.
+      // The voltage-colored fallback draws that span once the power tiles arrive.
+      if (line.voltageKv != null && line.voltageKv >= 69) continue;
       const path = seatPath(line.path, terrain, 6);
       if (!path) continue;
-      unmapped.push({ path, width: 1.4, color: UNMAPPED });
+      unmapped.push({ path, width: 1.4, color: line.voltageKv != null ? voltageRgba(line.voltageKv, 220) : UNMAPPED });
       if (zoom < UNMAPPED_MIN_ZOOM) continue;
       const at = path[0];
       unmappedNotes.push({ lng: at[0], lat: at[1], text: UNMAPPED_LABEL, kind: 'unmapped', sort: 1 });
@@ -1010,7 +1013,7 @@ export function syncPlaceLayers(map: { getBounds: () => { getWest: () => number;
         id: 'tpl-place-conductors',
         data: seatedStructures.wires,
         billboard: true,
-        pickable: false,
+        pickable: true,
         widthUnits: 'meters',
         widthMinPixels: 2.4,
         widthMaxPixels: 4,

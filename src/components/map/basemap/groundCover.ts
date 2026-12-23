@@ -70,7 +70,7 @@ export function syncLongmontGround(
       layout: { visibility: 'none' },
       paint: {
         'raster-opacity': 0.92,
-        'raster-fade-duration': 200,
+        'raster-fade-duration': 0,
         'raster-resampling': 'linear',
       },
     }, before);

@@ -251,11 +251,9 @@ export function ecologyCard(input: {
       { label: 'Cowardin class', value: published(cowardinClass(input.nwi?.code)) },
       { label: 'Area', value: formatAcres(input.nwi?.acres) },
       { label: 'Source', value: input.nwi ? 'USFWS National Wetlands Inventory' : published(input.mappedSource) },
-      { label: 'Source date', value: 'unavailable' },
       { label: 'NLCD class', value: untilFetched(input.nlcd?.code != null, published(input.nlcd?.label)) },
       { label: 'NLCD source', value: untilFetched(input.nlcd?.code != null, 'USGS NLCD 2021 Land Cover') },
       { label: 'NLCD date', value: untilFetched(input.nlcd?.code != null, '2021') },
-      { label: 'Species population', value: 'unavailable' },
     );
   } else if (kind === 'waterway') {
     rows.push(
@@ -264,14 +262,12 @@ export function ecologyCard(input: {
       { label: 'Length', value: untilFetched(input.nhd != null, formatKm(input.nhd?.lengthKm)) },
       { label: 'Mapped class', value: published(input.mappedClass) },
       { label: 'Source', value: (input.nhd?.name || input.nhd?.ftype != null) ? 'USGS National Hydrography Dataset' : (input.pending ? 'Loading' : published(input.mappedSource)) },
-      { label: 'Source date', value: 'unavailable' },
       { label: 'NLCD class', value: untilFetched(input.nlcd?.code != null, published(input.nlcd?.label)) },
       { label: 'NLCD source', value: untilFetched(input.nlcd?.code != null, 'USGS NLCD 2021 Land Cover') },
       { label: 'NLCD date', value: untilFetched(input.nlcd?.code != null, '2021') },
       { label: 'Wetland type', value: published(input.nwi?.type) },
       { label: 'Wetland area', value: formatAcres(input.nwi?.acres) },
       { label: 'Wetland source', value: input.nwi?.type ? 'USFWS National Wetlands Inventory' : 'unavailable' },
-      { label: 'Habitat population', value: 'unavailable' },
     );
   } else {
     rows.push(
@@ -282,10 +278,12 @@ export function ecologyCard(input: {
       { label: 'NLCD code', value: untilFetched(input.nlcd?.code != null, published(input.nlcd?.code)) },
       { label: 'Source', value: untilFetched(input.nlcd?.code != null, 'USGS NLCD 2021 Land Cover') },
       { label: 'Source date', value: untilFetched(input.nlcd?.code != null, '2021') },
-      { label: 'Stand area', value: 'unavailable' },
-      { label: 'Species population', value: 'unavailable' },
     );
   }
+  const kept = rows.filter((row) => {
+    const text = String(row.value ?? '').trim().toLowerCase();
+    return text && text !== 'unavailable' && text !== 'unknown' && text !== 'null';
+  });
   return {
     kind: 'ecology',
     id: `ecology:${kind}:${input.lng.toFixed(4)}:${input.lat.toFixed(4)}`,
@@ -296,12 +294,22 @@ export function ecologyCard(input: {
     lngLat: [input.lng, input.lat],
     screenPoint: input.screen,
     pinned: true,
-    rows,
+    rows: kept,
     properties: {
       ecology: kind,
       mappedClass: input.mappedClass ?? null,
+      mappedName: input.mappedName ?? null,
       mappedSource: input.mappedSource ?? null,
       needsRetry: sourcesOpen(input),
     },
   };
+}
+
+/** A generic creek or land click with only a class label is not a card. */
+export function ecologyHasSubstance(card: InspectedFeature): boolean {
+  const rows = card.rows ?? [];
+  const mappedName = typeof card.properties?.mappedName === 'string' ? card.properties.mappedName.trim() : '';
+  const named = Boolean((card.title && !/^(waterway|wetland|forest)$/i.test(card.title.trim())) || mappedName);
+  const measured = rows.some((row) => /^(length|area|wetland type|wetland area|cowardin class|nhd type)$/i.test(row.label) && !/^(loading|unavailable)$/i.test(String(row.value ?? '').trim()));
+  return named || measured;
 }

@@ -47,10 +47,21 @@ test('a wetland deck click opens the wetland card', () => {
   const deck = {
     pickObjects: () => [{
       layer: { id: 'tpl-place-wetland' },
-      object: { ecology: 'wetland', name: null, source: 'OpenStreetMap' },
+      object: { ecology: 'wetland', name: 'Freshwater Emergent Wetland', source: 'OpenStreetMap' },
     }],
   };
   const card = inspectEcology(emptyMap, deck, 500, 455, -105.1271, 40.1639);
   assert.equal(card?.kind, 'ecology');
   assert.match(String(card?.title ?? ''), /wetland/i);
+});
+
+test('a generic unnamed waterway click does not open a filler card', () => {
+  const deck = {
+    pickObjects: () => [{
+      layer: { id: 'tpl-place-waterway' },
+      object: { ecology: 'waterway', name: null, source: 'OpenStreetMap' },
+    }],
+  };
+  const card = inspectEcology(emptyMap, deck, 640, 400, -105.146, 40.2096);
+  assert.equal(card, null);
 });

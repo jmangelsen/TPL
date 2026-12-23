@@ -210,7 +210,7 @@ export function staticGridLayers(scene: SeatedScene, zoom = 16, palette: PlantPa
   if (scene.wires.length) {
     const lat = scene.wires[0]?.path[0]?.[1] ?? 39;
     const widthScale = Math.cos((lat * Math.PI) / 180);
-    if (zoom >= 15.5) {
+    if (zoom >= 12) {
       layers.push(new PathLayer<SeatedWire>({
         id: GRID3D_LAYER_IDS.wireGlow,
         data: scene.wires,
@@ -238,8 +238,8 @@ export function staticGridLayers(scene: SeatedScene, zoom = 16, palette: PlantPa
       capRounded: false,
       widthUnits: 'meters',
       widthScale,
-      widthMinPixels: 2.2,
-      widthMaxPixels: 3.6,
+      widthMinPixels: 2.6,
+      widthMaxPixels: 4.2,
       getPath: wirePath,
       getColor: wireColor,
       getWidth: wireMeterWidth,

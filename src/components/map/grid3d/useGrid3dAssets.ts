@@ -82,7 +82,9 @@ export function useGrid3dAssets(opts: {
     const runtimePromise: Promise<Runtime> = import('../../../lib/grid3d/runtime');
 
     const readHifld = (live: Map) => {
-      if (!live.isStyleLoaded?.() || !live.getSource('tpl-power-tiles')) return [];
+      // isStyleLoaded stays false while any source still has a tile in flight,
+      // including layers that never finish. The power source can already be queried.
+      if (!live.getSource('tpl-power-tiles')) return [];
       let raw: ReturnType<Map['querySourceFeatures']> = [];
       try { raw = live.querySourceFeatures('tpl-power-tiles', { sourceLayer: 'transmission' }); }
       catch { return []; }
@@ -119,20 +121,27 @@ export function useGrid3dAssets(opts: {
     };
 
     const refreshFallback = (live: Map): number => {
-      if (live.isStyleLoaded && !live.isStyleLoaded()) return 0;
       try { syncFallbackLines(live, [], false); } catch { return 0; }
       if (!opts.transmissionVisible) {
         extra = [];
         fallbackKey = '';
         return 0;
       }
+      if (!live.getSource('tpl-power-tiles')) return 0;
       const exaggeration = live.getTerrain()?.exaggeration || 1;
       const zoom = live.getZoom();
-      // Close views already draw the modeled conductors. An uncovered HIFLD
-      // piece left in voltage yellow lies on the ground — the stray segment
-      // along Saint Vrain — so the close view drops that fallback.
-      const closeModeled = zoom >= 15.2 && coveredPaths.length > 0;
-      const key = `${viewBucket(live)}|${coveredPaths.length}|${opts.bands ? Object.keys(opts.bands).filter((id) => opts.bands?.[id]).join(',') : '*'}|close${closeModeled ? 1 : 0}`;
+      // Modeled spans cover their own corridor. An HIFLD piece with no OSM
+      // towers, such as the gap north of the Longmont lattice toward Harvard,
+      // stays as a voltage-colored chord so the line does not vanish.
+      const lines = readHifld(live).filter((line) =>
+        voltageShownAtZoom(line.voltageKv, zoom) && voltageAllowed(line.voltageKv, opts.bands));
+      // An empty read is usually the tiles still arriving. Do not cache that miss.
+      if (!lines.length) {
+        extra = [];
+        fallbackKey = '';
+        return 0;
+      }
+      const key = `${viewBucket(live)}|${coveredPaths.length}|${lines.length}|${opts.bands ? Object.keys(opts.bands).filter((id) => opts.bands?.[id]).join(',') : '*'}`;
       if (key === fallbackKey) return extra.length ? 1 : 0;
       const started = performance.now();
       const terrain = (lng: number, lat: number) => {
@@ -140,14 +149,21 @@ export function useGrid3dAssets(opts: {
         if (drawn == null) return null;
         return drawn / exaggeration;
       };
-      const lines = readHifld(live).filter((line) =>
-        voltageShownAtZoom(line.voltageKv, zoom) && voltageAllowed(line.voltageKv, opts.bands));
       const covered = zoom >= GRID3D_DETAIL_MIN_ZOOM ? coveredPaths : [];
-      const paths = closeModeled ? [] : hifldFallbackPaths(lines, covered, terrain, exaggeration);
+      const paths = hifldFallbackPaths(lines, covered, terrain, exaggeration);
       extra = hifldFallbackLayers(paths);
       fallbackKey = key;
       perfMark('hifld-drape', performance.now() - started, `lines=${lines.length} paths=${paths.length}`);
       return paths.length;
+    };
+
+    const publishFallback = (live: Map) => {
+      const before = fallbackKey;
+      const beforeCount = extra.length;
+      refreshFallback(live);
+      if (fallbackKey === before && extra.length === beforeCount) return;
+      if (lastScene) void publish(lastScene, false);
+      else setGrid3dDeckLayers(extra);
     };
 
     const clearSpin = () => {
@@ -195,7 +211,9 @@ export function useGrid3dAssets(opts: {
       const bucket = viewBucket(live);
       if (snapshot && lastScene?.ready && bucket === seatedBucket) {
         const fade = detailFade(live.getZoom());
-        if (Math.abs(fade - seatedFade) > 0.01) {
+        const before = fallbackKey;
+        refreshFallback(live);
+        if (Math.abs(fade - seatedFade) > 0.01 || fallbackKey !== before) {
           seatedFade = fade;
           await publish(lastScene, false);
         }
@@ -234,7 +252,7 @@ export function useGrid3dAssets(opts: {
       const bboxKey = `${center.lng.toFixed(3)}:${center.lat.toFixed(3)}:${zoom.toFixed(1)}:${opts.plantsVisible}:${opts.transmissionVisible}`;
       const canvas = live.getCanvas();
       const scene = runtime.seatBundle(snapshot.bundle, {
-        bbox: groundBBox(center.lng, center.lat, zoom, canvas?.clientWidth || 0, canvas?.clientHeight || 0),
+        bbox: groundBBox(center.lng, center.lat, zoom, canvas?.clientWidth || 0, canvas?.clientHeight || 0, live.getPitch()),
         bands: opts.bands,
         techOn: opts.techOn,
         plantsVisible: opts.plantsVisible,
@@ -376,7 +394,7 @@ export function useGrid3dAssets(opts: {
       }
       const canvas = live.getCanvas();
       const center = live.getCenter();
-      const bbox = groundBBox(center.lng, center.lat, live.getZoom(), canvas.clientWidth, canvas.clientHeight);
+      const bbox = groundBBox(center.lng, center.lat, live.getZoom(), canvas.clientWidth, canvas.clientHeight, live.getPitch());
       const boxKey = `${bbox.west.toFixed(2)}:${bbox.south.toFixed(2)}:${bbox.east.toFixed(2)}:${bbox.north.toFixed(2)}`;
       if (boxKey === inflightBox || boxKey === coveredBox) {
         awaitingTerrain = true;
@@ -442,12 +460,21 @@ export function useGrid3dAssets(opts: {
       timer = window.setTimeout(() => { void fetchAndSeat(); }, 400);
     };
     const retrySeat = () => {
-      if (!awaitingTerrain || isCameraMoving()) return;
+      if (isCameraMoving()) return;
+      const live = opts.mapRef.current;
+      if (live) publishFallback(live);
+      if (!awaitingTerrain) return;
       void seat().then((ready) => {
         if (ready && !sourcesPending) awaitingTerrain = false;
       });
     };
     const onIdle = () => retrySeat();
+    const onPowerTiles = (event: { sourceId?: string }) => {
+      if (event?.sourceId !== 'tpl-power-tiles') return;
+      fallbackKey = '';
+      const live = opts.mapRef.current;
+      if (live) publishFallback(live);
+    };
 
     watchTerrainLoads(map);
     const unsubTerrain = subscribeTerrainRevision(() => {
@@ -466,6 +493,7 @@ export function useGrid3dAssets(opts: {
     void fetchAndSeat();
     map.on('moveend', scheduleFetch);
     map.on('idle', onIdle);
+    map.on('sourcedata', onPowerTiles);
     // Tile loads do not always emit another idle after the fetch resolves.
     terrainTimer = window.setInterval(retrySeat, 700);
 
@@ -479,6 +507,7 @@ export function useGrid3dAssets(opts: {
       abort?.abort();
       map.off('moveend', scheduleFetch);
       map.off('idle', onIdle);
+      map.off('sourcedata', onPowerTiles);
       void runtimePromise.then((runtime) => {
         runtime.resetLayers();
         const live = opts.mapRef.current;

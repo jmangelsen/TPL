@@ -66,6 +66,7 @@ export function syncRangePhoto(map: Map, night: number): void {
         source: RANGE_PHOTO_SOURCE,
         paint: {
           'raster-opacity': opacity,
+          'raster-fade-duration': 0,
           'raster-brightness-max': brightness,
           'raster-brightness-min': brightnessMin,
           'raster-saturation': saturation,

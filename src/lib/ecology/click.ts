@@ -1,6 +1,6 @@
 import type { InspectedFeature } from '../../components/map/InfoCard';
 import { wetlandAt } from './overlay';
-import { classifyCover, ecologyCard, pickEcology, type EcologyKind } from './report';
+import { classifyCover, ecologyCard, ecologyHasSubstance, pickEcology, type EcologyKind } from './report';
 
 type DeckHit = {
   layer?: { id?: string };
@@ -32,6 +32,18 @@ type QueryMap = {
 const LAYERS = ['tpl-nwi', 'tpl-landcover', 'tpl-landuse', 'waterway', 'water-rivers', 'water-rivers-hit'];
 
 export function inspectEcology(
+  map: QueryMap,
+  deck: DeckLike,
+  x: number,
+  y: number,
+  lng: number,
+  lat: number,
+): InspectedFeature | null {
+  const card = inspectEcologyHit(map, deck, x, y, lng, lat);
+  return card && ecologyHasSubstance(card) ? card : null;
+}
+
+function inspectEcologyHit(
   map: QueryMap,
   deck: DeckLike,
   x: number,

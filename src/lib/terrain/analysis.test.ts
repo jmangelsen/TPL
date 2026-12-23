@@ -224,7 +224,7 @@ function near(actual: number, expected: number, tol: number, msg: string): void 
   assert(viirsZoomFade(8) === 1 && viirsZoomFade(9) === 1, 'regional zoom keeps the drape');
   near(viirsZoomFade(9.5), 0.5, 1e-9, 'the drape is halfway out between 9 and 10');
   assert(viirsZoomFade(10) === 0 && viirsZoomFade(12) === 0 && viirsZoomFade(16) === 0, 'zoom 10 and closer drop the drape');
-  assert(viirsLayerOpacity(8, 1, true) === 1, 'night regional layer is fully present');
+  assert(viirsLayerOpacity(8, 1, true) === 0.2, 'night regional layer stays a faint city hint');
   assert(viirsLayerOpacity(12, 1, true) === 0, 'layer is gone at zoom 12');
   assert(viirsLayerOpacity(8, 1, false) === 0, 'city lights can be switched off');
   assert(pointLightsOn(9, 1, true) === false, 'point lights wait until the drape is gone');

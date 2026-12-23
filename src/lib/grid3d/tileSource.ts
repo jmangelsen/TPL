@@ -36,6 +36,7 @@ export async function loadGridTiles(bbox: BBox, signal: AbortSignal): Promise<Ti
   const bundle: TileBundle = { towers: [], spans: [], plants: [], turbines: [], solar: [] };
   const footprints: FootprintHit[] = [];
   const seen = new Set<string>();
+  const towerPool: TowerDraft[] = [];
   for (const coord of coords) {
     if (signal.aborted) break;
     const response = await source.getZxy(coord.z, coord.x, coord.y, signal);
@@ -45,7 +46,7 @@ export async function loadGridTiles(bbox: BBox, signal: AbortSignal): Promise<Ti
       const point = feature.geometry.type === 'Point' ? feature.geometry.coordinates as number[] : null;
       if (!point) return;
       const row = towerFromProps(feature.properties, point[0], point[1]);
-      if (row && hits(row.lng, row.lat, bbox)) bundle.towers.push(row);
+      if (row) towerPool.push(row);
     });
     take(tile, 'spans', coord, seen, (feature) => {
       const path = lineOf(feature.geometry);
@@ -86,7 +87,33 @@ export async function loadGridTiles(bbox: BBox, signal: AbortSignal): Promise<Ti
     const rows = byPlant.get(plant.id);
     if (rows?.length) plant.structures = rows;
   }
+  // A span that only clips the view still needs the towers standing on it.
+  bundle.towers = towerPool.filter((tower) => hits(tower.lng, tower.lat, bbox) || towerOnSpan(tower, bundle.spans));
   return bundle;
+}
+
+function towerOnSpan(tower: TowerDraft, spans: SpanDraft[]): boolean {
+  for (const span of spans) {
+    for (let i = 1; i < span.path.length; i++) {
+      if (metersToSegment(tower.lng, tower.lat, span.path[i - 1], span.path[i]) <= 36) return true;
+    }
+  }
+  return false;
+}
+
+function metersToSegment(lng: number, lat: number, a: [number, number], b: [number, number]): number {
+  const lat0 = ((lat + a[1] + b[1]) / 3) * Math.PI / 180;
+  const mx = 111320 * Math.cos(lat0);
+  const my = 110540;
+  const px = (lng - a[0]) * mx;
+  const py = (lat - a[1]) * my;
+  const bx = (b[0] - a[0]) * mx;
+  const by = (b[1] - a[1]) * my;
+  const len2 = bx * bx + by * by;
+  const t = len2 > 0 ? Math.max(0, Math.min(1, (px * bx + py * by) / len2)) : 0;
+  const dx = px - bx * t;
+  const dy = py - by * t;
+  return Math.hypot(dx, dy);
 }
 
 type GeoFeature = { geometry: { type: string; coordinates: unknown }; properties: Record<string, unknown> };

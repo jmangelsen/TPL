@@ -124,7 +124,7 @@ function ensureViirs(map: Map): void {
       source: VIIRS_SOURCE,
       paint: {
         'raster-opacity': 0,
-        'raster-fade-duration': 400,
+        'raster-fade-duration': 0,
         'raster-resampling': 'linear',
         'raster-layer-blend': 'plus-lighter',
         'raster-contrast': 0,

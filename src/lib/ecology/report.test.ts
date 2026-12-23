@@ -28,8 +28,7 @@ test('public payloads keep only returned fields', () => {
   assert.equal(readNlcd({ features: [{ properties: { Value: 95 } }] }).label, 'Emergent Herbaceous Wetlands');
   const empty = ecologyCard({ kind: 'forest', lng: -105.3, lat: 40.1, nlcd: { code: null, label: null } });
   assert.equal(empty.kind, 'ecology');
-  assert.ok(empty.rows?.some((row) => row.label === 'Species population' && row.value === 'unavailable'));
-  assert.ok(empty.rows?.some((row) => row.label === 'Source date' && row.value === 'unavailable'));
+  assert.ok(!empty.rows?.some((row) => /unavailable/i.test(String(row.value))));
 });
 
 test('a click prefers the top wetland, waterway, or forest feature', () => {
@@ -70,7 +69,7 @@ test('a waterway takes the NHD name when that service answers, and a miss does n
   });
   assert.equal(named.title, 'Saint Vrain Creek');
   assert.equal(named.rows?.find((row) => row.label === 'Source')?.value, 'USGS National Hydrography Dataset');
-  assert.equal(named.rows?.find((row) => row.label === 'NLCD class')?.value, 'unavailable');
+  assert.equal(named.rows?.find((row) => row.label === 'NLCD class'), undefined);
   assert.equal(named.properties?.needsRetry, true);
   const answered = ecologyCard({
     kind: 'waterway',
@@ -85,7 +84,7 @@ test('a waterway takes the NHD name when that service answers, and a miss does n
   assert.equal(answered.title, 'Saint Vrain Creek');
   assert.equal(answered.headline, undefined);
   assert.equal(answered.rows?.find((row) => row.label === 'NLCD class')?.value, 'Emergent Herbaceous Wetlands');
-  assert.equal(answered.rows?.find((row) => row.label === 'Habitat population')?.value, 'unavailable');
+  assert.equal(answered.rows?.some((row) => /unavailable/i.test(String(row.value))), false);
   assert.equal(answered.properties?.needsRetry, false);
   const forest = ecologyCard({
     kind: 'forest',
@@ -99,7 +98,7 @@ test('a waterway takes the NHD name when that service answers, and a miss does n
   assert.equal(forest.headline, undefined);
   assert.equal(forest.rows?.find((row) => row.label === 'NLCD class')?.value, 'Evergreen Forest');
   assert.equal(forest.rows?.find((row) => row.label === 'NLCD code')?.value, '42');
-  assert.equal(forest.rows?.find((row) => row.label === 'Species population')?.value, 'unavailable');
+  assert.equal(forest.rows?.some((row) => /unavailable/i.test(String(row.value))), false);
   const missed = ecologyCard({
     kind: 'waterway',
     lng: -105.1271,
@@ -110,7 +109,7 @@ test('a waterway takes the NHD name when that service answers, and a miss does n
     nlcd: null,
   });
   assert.equal(missed.title, 'Saint Vrain River');
-  assert.equal(missed.rows?.find((row) => row.label === 'NLCD source')?.value, 'unavailable');
+  assert.equal(missed.rows?.find((row) => row.label === 'NLCD source'), undefined);
   assert.equal(missed.properties?.needsRetry, true);
   const cover = preferCover('waterway', [
     { code: 22, label: 'Developed, Low Intensity' },
