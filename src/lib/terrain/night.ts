@@ -8,6 +8,7 @@ import {
 } from './blackMarble';
 import { installBlackMarbleProtocol } from './blackMarbleProtocol';
 import { syncNightPoints } from './nightPointLayer';
+import { seatGroundStack } from './groundStyle';
 import { nightFactor, type SunPose } from './sun';
 
 const VIIRS_SOURCE = 'tpl-viirs';
@@ -123,7 +124,7 @@ function ensureViirs(map: Map): void {
       source: VIIRS_SOURCE,
       paint: {
         'raster-opacity': 0,
-        'raster-fade-duration': 400,
+        'raster-fade-duration': 0,
         'raster-resampling': 'linear',
         'raster-layer-blend': 'plus-lighter',
         'raster-contrast': 0,
@@ -231,6 +232,7 @@ export function syncNightLayers(map: Map, pose: SunPose, cityLights: boolean): v
   }
   syncNightPoints(map, night, cityLights);
   applyNightReadability(map, night);
+  try { seatGroundStack(map); } catch { /* ground fills are optional until the vector source exists */ }
 }
 
 export function clearNightLayers(map: Map): void {

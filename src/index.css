@@ -131,7 +131,7 @@
   display: flex; flex-direction: column;
 }
 .tpl-ic-content-scroll {
-  overflow-y: auto; overflow-x: hidden; flex: 1; margin-top: 4px;
+  overflow-y: auto; overflow-x: hidden; flex: 1 1 auto; min-height: 0; margin-top: 4px;
 }
 .tpl-ic-content-scroll::-webkit-scrollbar { width: 4px; }
 .tpl-ic-content-scroll::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.1); border-radius: 2px; }
@@ -509,8 +509,10 @@
 
 /* TPL MAP STYLES */
 
-.tpl-map-shell { position: fixed; inset: 0; display: flex; z-index: 50; }
-.tpl-map-shell-canvas { flex: 1; position: relative; }
+.tpl-map-shell { position: fixed; inset: 0; display: flex; z-index: 50; background: #07090c; }
+.tpl-map-shell-canvas { flex: 1; position: relative; background: #07090c; }
+.tpl-map-root, .maplibregl-canvas, .maplibregl-map { background: #07090c; }
+.tpl-card-tether { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 40; overflow: visible; }
 .tpl-left-rail { position: absolute; left: 0; top: 0; bottom: 0; z-index: 60; background: #050407; border-right: 1px solid #1a1a1a; display: flex; flex-direction: column; transition: width 0.2s ease; overflow: hidden; }
 .tpl-rail-logo { padding: 16px; border-bottom: 1px solid #1a1a1a; }
 .tpl-rail-seal { width: 24px; height: 24px; }

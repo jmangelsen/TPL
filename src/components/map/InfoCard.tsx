@@ -11,7 +11,7 @@ import { TplMark } from './TplMark';
  * headline, fuel or voltage tag, label/value rows, source badges, and nearby lists.
  * Values with no source render as "—".
  */
-export type InspectedKind = 'plant' | 'dataCenter' | 'substation' | 'transmission' | 'water' | 'watershed' | 'outage' | 'alert' | 'wildfire' | 'psps' | 'drought' | 'balancingAuthority';
+export type InspectedKind = 'plant' | 'dataCenter' | 'substation' | 'transmission' | 'water' | 'watershed' | 'outage' | 'alert' | 'wildfire' | 'psps' | 'drought' | 'balancingAuthority' | 'ecology';
 
 export interface CardRow { label: string; value: string | null | undefined; hint?: string; muteUnknown?: boolean }
 export interface CardListItem { name: string; value?: string; dot?: string; sub?: string; onClick?: () => void }
@@ -40,13 +40,14 @@ interface InfoCardProps {
 const KIND_LABEL: Record<InspectedKind, string> = {
   plant: 'Power plant', dataCenter: 'Data center', substation: 'Substation', transmission: 'Transmission line', water: 'Water body', watershed: 'Watershed',
   outage: 'Outage', alert: 'Weather alert', wildfire: 'Wildfire perimeter', psps: 'Public safety shutoff', drought: 'Drought', balancingAuthority: 'Balancing authority',
+  ecology: 'Ecology',
 };
 export const DASH = '—';
 const show = (v: any) => (v === null || v === undefined || String(v).trim() === '' ? DASH : String(v));
 
 function rowIsEmpty(value: string | null | undefined): boolean {
   const text = show(value).trim().toLowerCase();
-  return text === DASH.toLowerCase() || text === 'unknown' || text === 'no data' || text === 'n/a' || text === '';
+  return text === DASH.toLowerCase() || text === 'unknown' || text === 'unavailable' || text === 'null' || text === 'no data' || text === 'n/a' || text === '';
 }
 
 function RowValue({ row }: { row: CardRow }) {
@@ -72,13 +73,11 @@ export function InfoCard({ inspected, mapWidth, mapHeight, onClose, children }: 
   const sx = inspected.screenPoint?.x ?? 0, sy = inspected.screenPoint?.y ?? 0;
   const rawRows: CardRow[] = inspected.rows ?? inspected.metrics.map(m => ({ label: m.label, value: m.value }));
   const balancing = inspected.kind === 'balancingAuthority';
-  const rows: CardRow[] = balancing ? rawRows.filter((row) => !rowIsEmpty(row.value)) : rawRows;
-  const sections = balancing
-    ? (inspected.sections || []).map((section) => ({
-        ...section,
-        rows: (section.rows || []).filter((row) => !rowIsEmpty(row.value)),
-      })).filter((section) => (section.rows?.length || 0) + (section.items?.length || 0) > 0 || section.note)
-    : inspected.sections;
+  const rows: CardRow[] = rawRows.filter((row) => !rowIsEmpty(row.value));
+  const sections = (inspected.sections || []).map((section) => ({
+    ...section,
+    rows: (section.rows || []).filter((row) => !rowIsEmpty(row.value)),
+  })).filter((section) => (section.rows?.length || 0) + (section.items?.length || 0) > 0 || section.note);
   const estimatedH = 120 + rows.length * 22 + (inspected.explainer ? 90 : 0)
     + (inspected.sections || []).reduce((a, s) => a + 28 + ((s.rows?.length || 0) + (s.items?.length || 0)) * 30, 0)
     + (children ? 220 : 0);
@@ -133,13 +132,20 @@ export function InfoCard({ inspected, mapWidth, mapHeight, onClose, children }: 
   }, [mapWidth, mapHeight, inspected.id, inspected.kind]);
 
   let pos: Rect = { left, top, width: CARD_W, height: cardH };
+  const margin = 12;
+  const cardWidth = phone && pinned ? Math.min(CARD_W, Math.max(220, box.right - box.left - margin * 2)) : CARD_W;
+  if (pos.left + cardWidth > box.right - margin) pos.left = Math.max(box.left + margin, box.right - margin - cardWidth);
+  if (pos.left < box.left + margin) pos.left = box.left + margin;
+  const knownH = size.h > 80 ? size.h : cardH;
+  if (pos.top + knownH > box.bottom - margin) pos.top = Math.max(margin, box.bottom - margin - Math.min(knownH, box.bottom - margin * 2));
+  if (pos.top < margin) pos.top = margin;
   let sheetStyle: React.CSSProperties = {};
   if (pinned && dock === 'sheet') {
-    if (drag) { const H = box.bottom; sheetStyle = { left: box.left, right: 0, bottom: 0, top: 'auto', width: 'auto', height: drag.height, maxHeight: drag.height }; void H; }
+    if (drag) { const H = box.bottom; sheetStyle = { left: box.left, right: 0, bottom: 0, top: 'auto', width: 'auto', height: drag.height, maxHeight: drag.height, overflow: 'hidden', display: 'flex', flexDirection: 'column' }; void H; }
     else {
     const H = box.bottom;
-    const h = Math.min(Math.max(placement.sheetH ?? Math.round(H * 0.45), 140), Math.round(H * 0.88));
-    sheetStyle = { left: box.left, right: 0, bottom: 0, top: 'auto', width: 'auto', height: h, maxHeight: h };
+    const h = Math.min(Math.max(placement.sheetH ?? Math.round(H * 0.62), 140), Math.round(H * 0.88));
+    sheetStyle = { left: box.left, right: 0, bottom: 0, top: 'auto', width: 'auto', height: h, maxHeight: h, overflow: 'hidden', display: 'flex', flexDirection: 'column' };
     }
   } else if (pinned && dock === 'free' && placement.x != null && placement.y != null) {
     pos = clampRect({ left: placement.x, top: placement.y, width: size.w, height: size.h }, box);
@@ -147,10 +153,11 @@ export function InfoCard({ inspected, mapWidth, mapHeight, onClose, children }: 
     pos = dockRect(dock, box, size.w, size.h);
   }
   if (drag) pos = drag;
+  const fittedMax = Math.max(168, Math.min(MAX_H, box.bottom - pos.top - margin));
 
   const style: React.CSSProperties = (pinned && dock === 'sheet')
     ? sheetStyle
-    : { left: pos.left, top: pos.top, width: phone && pinned ? Math.min(CARD_W, box.right - box.left - 20) : CARD_W, maxHeight: MAX_H };
+    : { left: pos.left, top: pos.top, width: cardWidth, maxHeight: fittedMax, overflow: 'hidden', display: 'flex', flexDirection: 'column' };
 
   // ---- drag by header (mouse + touch via pointer events) ----
   const onHeaderPointerDown = (e: React.PointerEvent) => {
@@ -215,13 +222,28 @@ export function InfoCard({ inspected, mapWidth, mapHeight, onClose, children }: 
   return (
     <>
     {hintRect && <div className="tpl-dock-hint" style={{ left: hintRect.left, top: hintRect.top, width: hintRect.width, height: hintRect.height }} />}
+    {pinned && inspected.kind === 'transmission' && inspected.screenPoint && dock !== 'sheet' && (() => {
+      const ax = inspected.screenPoint.x;
+      const ay = inspected.screenPoint.y;
+      const cx = pos.left + (drag?.width ?? size.w) / 2;
+      const cy = pos.top + (drag?.height ?? size.h) / 2;
+      const edgeX = ax < pos.left ? pos.left : ax > pos.left + size.w ? pos.left + size.w : cx;
+      const edgeY = ay < pos.top ? pos.top : ay > pos.top + size.h ? pos.top + size.h : cy;
+      return (
+        <svg className="tpl-card-tether" aria-hidden="true">
+          <line x1={ax} y1={ay} x2={edgeX} y2={edgeY} stroke="rgba(196,180,154,0.9)" strokeWidth="1.25" />
+          <circle cx={ax} cy={ay} r="3.5" fill="#c4b49a" />
+        </svg>
+      );
+    })()}
     <div ref={rootRef} className={'tpl-ic-root tpl-ogw-card' + (pinned ? ' is-pinned' : '') + (dock === 'sheet' ? ' is-sheet' : '') + (drag ? ' is-dragging' : '')}
          data-dock={dock} style={style}
          onMouseDown={e => e.stopPropagation()} onWheel={e => e.stopPropagation()} onDoubleClick={e => e.stopPropagation()}>
       {pinned && (
         <div className={'tpl-card-handle' + (dock === 'sheet' ? ' is-sheet' : '')}
+             title={dock === 'sheet' ? undefined : 'Drag to move. Drop near an edge to snap.'}
              onPointerDown={onHeaderPointerDown}>
-          {dock === 'sheet' ? <span className="tpl-sheet-grip" /> : <><GripVertical size={12} /><span>Drag to move · drop near an edge to snap</span></>}
+          {dock === 'sheet' ? <span className="tpl-sheet-grip" /> : <GripVertical size={12} />}
           <div className="tpl-dock-ctl">
             <button type="button" className="tpl-dock-btn" aria-label="Pin position" title="Pin position" onClick={() => setMenuOpen(o => !o)}><LayoutGrid size={12} /></button>
             {menuOpen && (

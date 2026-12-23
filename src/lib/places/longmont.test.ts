@@ -30,6 +30,10 @@ test('Longmont lamps are the OSM street_lamp nodes, and spans use real poles', (
   }
   assert.ok(shortPoles > 0, 'distribution spans under 1.5 km are kept for Longmont');
   assert.ok(power.unmapped.length >= 1, 'a line with no mapped structure stays unmapped');
+  const harvardGap = power.unmapped.find((line) => line.id === 1377704368);
+  assert.ok(harvardGap, 'the Harvard corridor has no OSM towers, so the cable stays unmapped');
+  assert.ok((harvardGap?.voltageKv ?? 0) >= 115);
+  assert.ok(harvardGap?.path.some((point) => point[1] > 40.175 && point[1] < 40.188));
   assert.ok(place.bbox[2] >= -105.001, 'the extract reaches Union Reservoir');
   assert.ok(place.waterAreas.some((area) => area.name === 'Union Reservoir'));
 });

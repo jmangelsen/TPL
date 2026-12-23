@@ -10,7 +10,7 @@ const FALLBACK_LAYER = 'tpl-grid3d-fallback-lines';
 
 const CELL_M = 0.04;
 
-export function uncoveredLines(lines: LngLat[][], spans: LngLat[][], matchM = 140): LngLat[][] {
+export function uncoveredLines(lines: LngLat[][], spans: LngLat[][], matchM = 220): LngLat[][] {
   const index = spanIndex(spans);
   const out: LngLat[][] = [];
   for (const line of lines.map((row) => densifyLine(row))) {

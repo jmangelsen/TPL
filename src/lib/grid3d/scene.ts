@@ -4,7 +4,7 @@
  */
 
 import type { Feature, FeatureCollection, Point } from 'geojson';
-import { plantHex, plantRgba, towerSteelRgba, voltageRgba, voltageShownAtZoom } from './styleAdapter';
+import { conductorRgba, plantHex, plantRgba, towerSteelRgba, voltageShownAtZoom } from './styleAdapter';
 import { plantRecord, solarRecord, towerRecord, turbineRecord, wireRecord } from './cards';
 import { bearingDeg, haversineM, polylineLengthM, type LngLat } from './geo';
 import { spreadSharedEnds } from './smoothLine';
@@ -198,8 +198,8 @@ export function seatScene(opts: {
       const record = wireRecord(span, [mid[0], mid[1]]);
       records.push(record);
       coveredPaths.push(span.path);
-      const color = voltageRgba(span.voltageKv, 150);
-      const glow = color;
+      const color = conductorRgba(span.voltageKv);
+      const glow: [number, number, number, number] = [color[0], color[1], color[2], 110];
       const lat = span.path[0]?.[1] ?? 39;
       const mpp = (156543.03392 * Math.cos((lat * Math.PI) / 180)) / 2 ** (opts.zoom ?? 16);
       // Three phases only when the camera is close enough that the spacing is

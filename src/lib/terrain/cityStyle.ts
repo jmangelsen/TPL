@@ -12,14 +12,14 @@ export const SIDEWALK_MIN_ZOOM = 16;
 export const MASS_MIN_ZOOM = 13;
 export const SIDEWALK_WIDTH_M = 2;
 
-const DAY_WALL: [number, number, number, number] = [176, 168, 156, 255];
-const DAY_ROOF: [number, number, number, number] = [132, 124, 112, 255];
-const DAY_AO: [number, number, number, number] = [124, 116, 106, 255];
-/** Dark slate, the light end of #2b3138–#343b44, so a mass reads against the night basemap. */
+const DAY_WALL: [number, number, number, number] = [150, 142, 132, 255];
+const DAY_ROOF: [number, number, number, number] = [118, 112, 102, 255];
+const DAY_AO: [number, number, number, number] = [96, 90, 82, 255];
+/** Dark slate, the light end of the locked night range, so a mass reads against the ground. */
 const NIGHT_WALL: [number, number, number, number] = [52, 59, 68, 255];
 /** A step lighter than the wall so the roof plane reads. */
-const NIGHT_ROOF: [number, number, number, number] = [64, 73, 84, 255];
-const NIGHT_EDGE: [number, number, number, number] = [74, 84, 96, 230];
+const NIGHT_ROOF: [number, number, number, number] = [80, 90, 102, 255];
+const NIGHT_EDGE: [number, number, number, number] = [84, 94, 106, 230];
 const WARM: [number, number, number] = [255, 168, 88];
 
 /**
@@ -55,11 +55,11 @@ export function farBuildingMaterial(night: number): {
 
 export function farBuildingColor(night: number): [number, number, number, number] {
   // Dim warm mass. A cool light grey reads as an untextured placeholder slab.
-  return night >= 0.35 ? [92, 78, 68, 255] : [164, 156, 144, 255];
+  return night >= 0.35 ? [108, 94, 82, 255] : [164, 156, 144, 255];
 }
 
 export function farRoofColor(night: number): [number, number, number, number] {
-  return night >= 0.35 ? [118, 98, 82, 255] : [148, 140, 128, 255];
+  return night >= 0.35 ? [120, 106, 92, 255] : [148, 140, 128, 255];
 }
 
 /**
@@ -89,10 +89,10 @@ export function waterBodyColor(night: number): {
   const clock = waterClock(night);
   if (clock === 'night') {
     return {
-      fill: [12, 34, 48, 220],
-      sheen: [28, 52, 64, 24],
-      edge: [48, 82, 96, 120],
-      way: [36, 72, 86, 200],
+      fill: [22, 48, 66, 230],
+      sheen: [40, 72, 92, 36],
+      edge: [64, 108, 128, 150],
+      way: [48, 104, 128, 220],
     };
   }
   if (clock === 'dusk') {
@@ -251,10 +251,10 @@ export function ribbonPixels(widthM: number, lat: number, zoom: number): number 
 export function roadMinPixels(cls: string, zoom: number): { fill: number; casing: number } {
   const z = Number.isFinite(zoom) ? zoom : 13;
   const span = Math.min(1, Math.max(0, (z - 14) / 1.25));
-  const wide = cls === 'motorway' || cls === 'trunk' ? 3.6
-    : cls === 'primary' || cls === 'secondary' ? 3.0
-    : cls === 'tertiary' ? 2.6
-    : 2.2;
+  const wide = cls === 'motorway' || cls === 'trunk' ? 6.4
+    : cls === 'primary' || cls === 'secondary' ? 5.6
+    : cls === 'tertiary' ? 4.8
+    : 4.4;
   const fill = wide + (0.55 - wide) * span;
   const casing = fill + 1.35 + (0.25 - 1.35) * span;
   return { fill, casing };
@@ -275,12 +275,12 @@ export function settledRoadNight(followUp: number, fullNight: boolean): number {
  * step lighter than residential. Yellow and orange stay with the voltage bands.
  */
 export const NIGHT_ROAD: Record<string, [number, number, number]> = {
-  motorway: [176, 164, 150],
-  trunk: [176, 164, 150],
-  primary: [164, 152, 138],
-  secondary: [152, 142, 130],
-  tertiary: [142, 134, 124],
-  residential: [132, 124, 116],
+  motorway: [98, 78, 64],
+  trunk: [94, 74, 62],
+  primary: [90, 72, 60],
+  secondary: [84, 68, 56],
+  tertiary: [80, 64, 54],
+  residential: [74, 60, 50],
 };
 
 export function nightRoadRgb(cls: string): [number, number, number] {

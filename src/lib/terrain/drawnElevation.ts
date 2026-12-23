@@ -106,6 +106,22 @@ export function sampleSeatingTerrain(map: Map, lng: number, lat: number): number
 }
 
 /**
+ * The center mesh has a drawn height. Zero is a real coastal elevation.
+ * queryTerrainElevation falls back to 0 while the tile is missing, so this
+ * reads the drawn mesh and treats a missing sample as unloaded.
+ */
+export function terrainCenterSeated(map: Map): boolean {
+  try {
+    if (!map.getTerrain()) return false;
+    const center = map.getCenter();
+    const drawn = sampleSeatingTerrain(map, center.lng, center.lat);
+    return drawn != null && Number.isFinite(drawn);
+  } catch {
+    return false;
+  }
+}
+
+/**
  * One trailing bump after a burst of DEM tiles, so lines and the town reseat
  * once the rendered zoom has arrived instead of on every tile.
  */

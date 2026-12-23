@@ -25,7 +25,7 @@ export const FUEL_TYPES: FuelSpec[] = [
   { id: 'Hydro', label: 'Hydro', color: '#3DB8C9' },
   { id: 'Wind', label: 'Wind', color: '#3DDC97' },
   { id: 'Solar', label: 'Solar', color: '#F2C14E' },
-  { id: 'Storage', label: 'Battery', color: '#F26D8A' },
+  { id: 'Storage', label: 'Battery', color: '#8E6270' },
   { id: 'Geothermal', label: 'Geothermal', color: '#B85C38' },
   { id: 'Biomass', label: 'Biomass', color: '#8FBF4A' },
   { id: 'Other', label: 'Other', color: '#9AA0A6' },
@@ -64,12 +64,12 @@ export type VoltageTier = {
  * 100–229 kV until a closer one, and under 100 kV until the local view.
  */
 export const VOLTAGE_TIERS: VoltageTier[] = [
-  { id: '735plus', label: '735 kV+', minKv: 735, maxKv: 99999, color: '#F4F7FA', minZoom: 2, glow: 0.16 },
-  { id: '500-734', label: '500–734 kV', minKv: 500, maxKv: 735, color: '#C45CFF', minZoom: 2, glow: 0.15 },
-  { id: '345-499', label: '345–499 kV', minKv: 345, maxKv: 500, color: '#E23B3B', minZoom: 2, glow: 0.14 },
-  { id: '230-344', label: '230–344 kV', minKv: 230, maxKv: 345, color: '#E07A2F', minZoom: 5, glow: 0.1 },
-  { id: '100-229', label: '100–229 kV', minKv: 100, maxKv: 230, color: '#E2C14A', minZoom: 7, glow: 0.08 },
-  { id: '69-99', label: '69–99 kV', minKv: 60, maxKv: 100, color: '#3CB371', minZoom: 9, glow: 0.06 },
+  { id: '735plus', label: '735 kV+', minKv: 735, maxKv: 99999, color: '#F4F7FA', minZoom: 2, glow: 0.28 },
+  { id: '500-734', label: '500–734 kV', minKv: 500, maxKv: 735, color: '#C45CFF', minZoom: 2, glow: 0.26 },
+  { id: '345-499', label: '345–499 kV', minKv: 345, maxKv: 500, color: '#E23B3B', minZoom: 2, glow: 0.24 },
+  { id: '230-344', label: '230–344 kV', minKv: 230, maxKv: 345, color: '#E07A2F', minZoom: 5, glow: 0.2 },
+  { id: '100-229', label: '100–229 kV', minKv: 100, maxKv: 230, color: '#E2C14A', minZoom: 7, glow: 0.18 },
+  { id: '69-99', label: '69–99 kV', minKv: 60, maxKv: 100, color: '#3CB371', minZoom: 9, glow: 0.14 },
 ];
 
 /** Core line opacity once a tier has faded in. */

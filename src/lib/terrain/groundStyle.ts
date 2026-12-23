@@ -10,6 +10,8 @@
 import type { Map as MaplibreMap } from 'maplibre-gl';
 import { conflictsWithVoltage } from './cityStyle';
 import { xrayOn } from '../map/xray';
+import { syncBuildingVolume } from './buildingVolume';
+import { RANGE_PHOTO_LAYER, syncRangePhoto } from './rangePhoto';
 
 const HYPSO_LAYER_ID = 'tpl-hypsometry';
 
@@ -41,13 +43,13 @@ export const GROUND_PAINT: Record<GroundClock, GroundPaint> = {
     background: '#101418',
     water: '#3f7386',
     waterway: '#7094a0',
-    wood: '#2c4634',
+    wood: '#243f30',
     grass: '#314232',
-    wetland: '#2a4c56',
+    wetland: '#1d5558',
     farm: '#3c4a32',
     park: '#356048',
     residential: '#2a3644',
-    industrial: '#222c36',
+    industrial: '#1a242c',
     road: '#b7c6d4',
   },
   dusk: {
@@ -65,16 +67,16 @@ export const GROUND_PAINT: Record<GroundClock, GroundPaint> = {
   },
   night: {
     background: '#07090c',
-    water: '#0c2230',
-    waterway: '#244858',
-    wood: '#16281c',
-    grass: '#18241a',
-    wetland: '#143038',
-    farm: '#1e2a1c',
-    park: '#1a3224',
-    residential: '#182028',
-    industrial: '#141c24',
-    road: '#8a7e72',
+    water: '#102838',
+    waterway: '#2a5464',
+    wood: '#0c1014',
+    grass: '#0b0f13',
+    wetland: '#0c1216',
+    farm: '#0c1012',
+    park: '#0c1114',
+    residential: '#0b0e12',
+    industrial: '#0a0d11',
+    road: '#5a463c',
   },
 };
 
@@ -87,12 +89,51 @@ export function groundPaintConflicts(paint: GroundPaint): string[] {
 }
 
 const LANDCOVER_ID = 'tpl-landcover';
+const COVER_ID = 'tpl-landcover-cover';
 const LANDUSE_ID = 'tpl-landuse';
 
 type Host = MaplibreMap & { __tplGroundClock?: GroundClock };
 
 function paintOf(night: number): GroundPaint {
   return GROUND_PAINT[groundClock(night)];
+}
+
+function landcoverOpacity(night: number): unknown[] {
+  const nightish = night >= 0.55;
+  return [
+    'match', ['get', 'class'],
+    'wood', nightish ? 0.94 : 0.34,
+    'grass', nightish ? 0.9 : 0.3,
+    'farmland', nightish ? 0.86 : 0.42,
+    'wetland', nightish ? 0.94 : 0.62,
+    'sand', nightish ? 0.8 : 0.16,
+    'rock', nightish ? 0.94 : 0.12,
+    nightish ? 0.9 : 0.36,
+  ];
+}
+
+/** Cities stay opaque. Woods, wetland, and rock stay the analysis colors at night. */
+function landuseOpacity(night: number): unknown[] {
+  const nightish = night >= 0.55;
+  const wild = nightish ? 0.32 : 0.38;
+  return [
+    'match', ['get', 'class'],
+    'residential', 1,
+    'industrial', 1,
+    'commercial', 1,
+    'retail', 1,
+    'forest', wild,
+    'park', nightish ? 0.64 : 0.42,
+    'farmland', nightish ? 0.5 : 0.4,
+    'meadow', wild,
+    'grass', wild,
+    'orchard', wild,
+    'vineyard', wild,
+    'wetland', nightish ? 0.86 : 0.7,
+    'recreation_ground', wild,
+    'cemetery', nightish ? 0.2 : 0.4,
+    1,
+  ];
 }
 
 function landcoverColor(paint: GroundPaint): unknown[] {
@@ -102,8 +143,11 @@ function landcoverColor(paint: GroundPaint): unknown[] {
     'grass', paint.grass,
     'farmland', paint.farm,
     'wetland', paint.wetland,
-    'sand', '#2a2824',
-    'rock', '#2a2c30',
+    'sand', '#3a3832',
+    'rock', '#9aa3ac',
+    'ice', '#c5ced6',
+    'glacier', '#c5ced6',
+    'snow', '#c5ced6',
     paint.grass,
   ];
 }
@@ -154,12 +198,29 @@ export function ensureVectorGround(map: MaplibreMap, night = 0): void {
       'source-layer': 'landcover',
       paint: {
         'fill-color': landcoverColor(paint) as never,
-        'fill-opacity': 1,
+        'fill-opacity': landcoverOpacity(night) as never,
         'fill-antialias': true,
       },
     }, before);
   } else {
     map.setPaintProperty(LANDCOVER_ID, 'fill-color', landcoverColor(paint) as never);
+  }
+  if (!map.getLayer(COVER_ID)) {
+    map.addLayer({
+      id: COVER_ID,
+      type: 'fill',
+      source: 'openmaptiles',
+      'source-layer': 'landcover',
+      filter: ['match', ['get', 'class'], ['wood', 'wetland'], true, false],
+      paint: {
+        'fill-color': landcoverColor(paint) as never,
+        'fill-opacity': landcoverOpacity(night) as never,
+        'fill-antialias': true,
+      },
+    }, before);
+  } else {
+    map.setPaintProperty(COVER_ID, 'fill-color', landcoverColor(paint) as never);
+    map.setPaintProperty(COVER_ID, 'fill-opacity', landcoverOpacity(night) as never);
   }
   if (!map.getLayer(LANDUSE_ID)) {
     map.addLayer({
@@ -169,7 +230,7 @@ export function ensureVectorGround(map: MaplibreMap, night = 0): void {
       'source-layer': 'landuse',
       paint: {
         'fill-color': landuseColor(paint) as never,
-        'fill-opacity': 1,
+        'fill-opacity': landuseOpacity(night) as never,
         'fill-antialias': true,
       },
     }, before);
@@ -188,18 +249,58 @@ export function ensureVectorGround(map: MaplibreMap, night = 0): void {
   }
   if (map.getLayer('water-lakes-outline')) map.setPaintProperty('water-lakes-outline', 'line-color', paint.waterway);
   if (map.getLayer('water-rivers')) map.setPaintProperty('water-rivers', 'line-color', paint.waterway);
-  if (map.getLayer(LANDCOVER_ID)) map.setPaintProperty(LANDCOVER_ID, 'fill-opacity', 1);
-  if (map.getLayer(LANDUSE_ID)) map.setPaintProperty(LANDUSE_ID, 'fill-opacity', 1);
+  if (map.getLayer(LANDCOVER_ID)) map.setPaintProperty(LANDCOVER_ID, 'fill-opacity', landcoverOpacity(night) as never);
+  if (map.getLayer(LANDUSE_ID)) map.setPaintProperty(LANDUSE_ID, 'fill-opacity', landuseOpacity(night) as never);
+  for (const layer of map.getStyle()?.layers ?? []) {
+    if (layer.id === LANDCOVER_ID || layer.id === LANDUSE_ID) continue;
+    if (layer.type === 'fill' && (layer.id.startsWith('landcover') || layer.id.startsWith('landuse'))) {
+      try { map.setLayoutProperty(layer.id, 'visibility', 'none'); } catch { /* optional */ }
+    }
+  }
+  try { syncRangePhoto(map, night); } catch { /* imagery is optional */ }
   for (const layer of map.getStyle()?.layers ?? []) {
     if (layer.type !== 'line' || !layer.id.startsWith('highway_')) continue;
-    if (layer.id.includes('casing') || layer.id.includes('subtle') || layer.id.includes('name')) continue;
-    try { map.setPaintProperty(layer.id, 'line-color', paint.road); } catch { /* optional */ }
+    if (layer.id.includes('name')) continue;
+    const casing = layer.id.includes('casing') || layer.id.includes('subtle');
+    try {
+      map.setPaintProperty(layer.id, 'line-color', casing ? '#4a433c' : paint.road);
+      if (!casing) {
+        map.setPaintProperty(layer.id, 'line-width', ['interpolate', ['linear'], ['zoom'], 12, 4.6, 14, 5.4, 17, 3.2]);
+      }
+    } catch { /* optional */ }
   }
   if (map.getLayer(HYPSO_LAYER_ID) && !xrayOn()) {
-    const fade = reliefOpacity(night, map.getPitch?.() ?? 0);
-    try { map.setPaintProperty(HYPSO_LAYER_ID, 'color-relief-opacity', fade); } catch { /* optional */ }
+    // The ramp is clear. Opacity stays 0 so a failed color stop cannot paint a white ridge.
+    try { map.setPaintProperty(HYPSO_LAYER_ID, 'color-relief-opacity', 0); } catch { /* optional */ }
   }
+  seatGroundStack(map);
+  try { syncBuildingVolume(map, night); } catch { /* building source still loading */ }
   (map as Host).__tplGroundClock = groundClock(night);
+}
+
+/**
+ * Analysis night stays the ground. The USGS photograph is the bottom sheet,
+ * under the veil, so it cannot read as a daytime picture. Land color, shade,
+ * and the wetland overlay sit above that and below water, roads, and city lights.
+ */
+export function seatGroundStack(map: MaplibreMap): void {
+  let anchor: string | undefined;
+  for (const layer of map.getStyle()?.layers ?? []) {
+    const id = layer.id;
+    if (id === 'water' || id === 'waterway' || id === 'tpl-viirs' || id.startsWith('water-') || id.startsWith('highway_')) {
+      anchor = id;
+      break;
+    }
+  }
+  if (!anchor) return;
+  // Hillshade is above the land color. Opaque landcover was burying the ridges.
+  // Rock sits on the ground color. Wood and wetland are painted again above it
+  // so a steep face cannot replace forest or a greenway.
+  const stack = [RANGE_PHOTO_LAYER, 'tpl-night-veil', LANDCOVER_ID, LANDUSE_ID, 'tpl-slope-face', COVER_ID, 'tpl-hillshade', 'tpl-nwi'];
+  for (const id of stack) {
+    if (!map.getLayer(id) || id === anchor) continue;
+    try { map.moveLayer(id, anchor); } catch { /* style settling */ }
+  }
 }
 
 /**

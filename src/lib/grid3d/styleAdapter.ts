@@ -47,8 +47,7 @@ export function voltageRgba(kv: number | null, alpha = 230): [number, number, nu
   return rgba(voltageHex(kv), alpha);
 }
 
-const CONDUCTOR_STEEL: [number, number, number] = [54, 60, 68];
-const TOWER_STEEL: [number, number, number] = [206, 210, 214];
+const TOWER_STEEL: [number, number, number] = [168, 174, 182];
 
 function mixRgb(
   base: [number, number, number],
@@ -65,9 +64,9 @@ function mixRgb(
   ];
 }
 
-/** Realistic conductors: dark metal with a faint voltage tint. */
+/** Close conductors use the same voltage palette as the regional HIFLD lines. */
 export function conductorRgba(kv: number | null): [number, number, number, number] {
-  return mixRgb(CONDUCTOR_STEEL, voltageRgba(kv, 255), 0.16, 235);
+  return voltageRgba(kv, 245);
 }
 
 /** Realistic towers stay steel so the lattice reads, with a small voltage tint. */

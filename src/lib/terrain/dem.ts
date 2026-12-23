@@ -1,5 +1,5 @@
 import type { Map } from 'maplibre-gl';
-import { gradedTerrainTiles, installGradedDemProtocol } from './gradeDem';
+import { gradedTerrainTiles, installGradedDemProtocol, noteTerrainView } from './gradeDem';
 
 /** AWS Open Data copy of the Mapzen / Tilezen terrarium tiles. No key. */
 export const TERRAIN_SOURCE_ID = 'tpl-terrarium';
@@ -40,6 +40,7 @@ export const TERRAIN_ATTRIBUTION =
  */
 export function ensureTerrainSource(map: Map): boolean {
   installGradedDemProtocol();
+  noteTerrainView(map);
   try {
     if (map.getSource(TERRAIN_SOURCE_ID)) return true;
   } catch {
@@ -84,7 +85,9 @@ export function ensureReliefSource(map: Map): boolean {
       encoding: 'terrarium',
       tileSize: 256,
       minzoom: 0,
-      maxzoom: TERRAIN_MAX_ZOOM,
+      // The mesh stays at z15. Hillshade stops at z12 so a city street is not
+      // stamped into the shade. Ridges remain; curb-height bumps do not.
+      maxzoom: 12,
       attribution: TERRAIN_ATTRIBUTION,
     });
     return true;

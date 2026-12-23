@@ -11,6 +11,7 @@ import {
   slopePercentFromNeighbors,
   terrariumCellMeters,
 } from './analysis.ts';
+import { clampMeshExaggeration } from './meshClamp.ts';
 import { contourGeoJSON } from './contours.ts';
 import { forgetSavedRelief, reliefOnLoad } from './relief.ts';
 import {
@@ -152,6 +153,11 @@ function near(actual: number, expected: number, tol: number, msg: string): void 
   assert(clampTerrainExaggeration(3) === 3, 'the top of the slider passes through');
   assert(clampTerrainExaggeration(Number.NaN) === 0, 'a non-finite exaggeration becomes 0');
   assert(clampTerrainExaggeration(Number.POSITIVE_INFINITY) === 0, 'infinity becomes 0');
+  assert(clampMeshExaggeration(-3.1169821844218655) === 1, 'a negative mesh exaggeration becomes 1×, never a MapLibre error');
+  assert(clampMeshExaggeration(0) === 1, 'the mesh does not use the hillshade floor');
+  assert(clampMeshExaggeration(1) === 1 && clampMeshExaggeration(3) === 3, 'the slider ends pass through');
+  assert(clampMeshExaggeration(9) === 3, 'the mesh cannot exceed 3×');
+  assert(clampMeshExaggeration(Number.NaN) === 1, 'a non-finite mesh exaggeration resets to 1×');
   const saved = new Map<string, string>([
     ['tpl.relief', '2.6'],
     ['tpl.terrain.exaggeration', '2.6'],
@@ -218,7 +224,7 @@ function near(actual: number, expected: number, tol: number, msg: string): void 
   assert(viirsZoomFade(8) === 1 && viirsZoomFade(9) === 1, 'regional zoom keeps the drape');
   near(viirsZoomFade(9.5), 0.5, 1e-9, 'the drape is halfway out between 9 and 10');
   assert(viirsZoomFade(10) === 0 && viirsZoomFade(12) === 0 && viirsZoomFade(16) === 0, 'zoom 10 and closer drop the drape');
-  assert(viirsLayerOpacity(8, 1, true) === 1, 'night regional layer is fully present');
+  assert(viirsLayerOpacity(8, 1, true) === 0.2, 'night regional layer stays a faint city hint');
   assert(viirsLayerOpacity(12, 1, true) === 0, 'layer is gone at zoom 12');
   assert(viirsLayerOpacity(8, 1, false) === 0, 'city lights can be switched off');
   assert(pointLightsOn(9, 1, true) === false, 'point lights wait until the drape is gone');

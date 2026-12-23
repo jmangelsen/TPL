@@ -14,6 +14,8 @@ import {
   sunPose,
   type LightPreset,
 } from './sun';
+import { daylightAllowed, presetShowsDaylight } from '../map/visibleArea';
+import { getVisualFilters, subscribeVisualFilters } from '../map/visualFilters';
 
 export interface LightState {
   preset: LightPreset;
@@ -25,16 +27,37 @@ export interface LightState {
   cityLights: boolean;
 }
 
-let state: LightState = { preset: 'day', hour: 12, shadows: false, cityLights: true };
+let state: LightState = { preset: 'night', hour: 12, shadows: false, cityLights: true };
+let daylightOk = false;
 const listeners = new Set<() => void>();
 
 export function getLighting(): LightState {
   return state;
 }
 
-export function setLighting(patch: Partial<LightState>): void {
-  state = { ...state, ...patch };
+export function daylightOpen(): boolean {
+  return daylightOk;
+}
+
+function notify(): void {
   for (const listener of listeners) listener();
+}
+
+/** Measured ground area. Daylight presets are forced back to night under 150 sq mi. */
+export function noteVisibleGround(areaSqMi: number | null): void {
+  const open = daylightAllowed(areaSqMi);
+  const was = daylightOk;
+  daylightOk = open;
+  const showedDay = presetShowsDaylight(state.preset, state.hour);
+  if (!open && showedDay) state = { ...state, preset: 'night' };
+  if (was !== open || (!open && showedDay)) notify();
+}
+
+export function setLighting(patch: Partial<LightState>): void {
+  const next = { ...state, ...patch };
+  if (!daylightOk && presetShowsDaylight(next.preset, next.hour)) next.preset = 'night';
+  state = next;
+  notify();
 }
 
 export function subscribeLighting(listener: () => void): () => void {
@@ -62,21 +85,23 @@ export function skyFor(altitudeDeg: number, pitch: number): SkySpecification {
   const daySky = mixHex('#c5ddf0', '#3c86c6', high);
   const dayHorizon = mixHex('#f4dcc0', '#e7f0f7', high);
   const dayFog = mixHex('#e6d3bc', '#c5d5e2', high * 0.55 + 0.45);
-  const warm = { sky: '#2a1424', horizon: '#c46a3a', fog: '#3a221c' };
-  const dark = { sky: '#010206', horizon: '#060a10', fog: '#02040a' };
+  const warm = { sky: '#1a2030', horizon: '#243044', fog: '#141c2c' };
+  const dark = { sky: '#070c1c', horizon: '#121a30', fog: '#0c1428' };
   const sky = mixHex(mixHex(daySky, warm.sky, dusk), dark.sky, night);
   const horizon = mixHex(mixHex(dayHorizon, warm.horizon, dusk), dark.horizon, night);
   const fog = mixHex(mixHex(dayFog, warm.fog, dusk), dark.fog, night);
   const pitched = Math.min(1, Math.max(0, pitch) / 75);
   const haze = (1 - high) * (1 - night);
+  const air = Math.min(1.6, Math.max(0.2, getVisualFilters().atmosphere));
+  const fullNight = night > 0.85;
   return {
     'sky-color': sky,
     'horizon-color': horizon,
     'fog-color': fog,
-    'sky-horizon-blend': 0.38 + haze * 0.2 + night * 0.14,
-    'horizon-fog-blend': 0.22 + pitched * 0.16 + haze * 0.12,
-    'fog-ground-blend': 0.02 + pitched * 0.1 * (1 - night * 0.45) + haze * 0.04,
-    'atmosphere-blend': 0.32 + high * 0.42 + dusk * 0.12,
+    'sky-horizon-blend': (0.38 + haze * 0.2 + night * 0.14) * (fullNight ? 0.85 : 1),
+    'horizon-fog-blend': (fullNight ? 0.06 : 0.22 + pitched * 0.16 + haze * 0.12) * air,
+    'fog-ground-blend': (fullNight ? 0.01 : 0.02 + pitched * 0.1 * (1 - night * 0.45) + haze * 0.04) * air,
+    'atmosphere-blend': (0.32 + high * 0.42 + dusk * 0.12 - night * 0.14) * (fullNight ? 1 : air),
   };
 }
 
@@ -116,11 +141,12 @@ export function sceneEffects(map: Map): LightingEffect[] {
     : dusk > 0.35
       ? [255, 168, 96]
       : [255, 246, 230];
-  const ambientColor: [number, number, number] = night > 0.55 ? [64, 78, 112] : [255, 244, 228];
+  const ambientColor: [number, number, number] = night > 0.55 ? [118, 128, 146] : [255, 244, 228];
   const ambient = new AmbientLight({
     color: ambientColor,
-    // High enough that a shadow map which misses the terrain cannot turn day into night.
-    intensity: night > 0.55 ? 0.58 : 0.62,
+    // High enough that a shadow map which misses the terrain cannot turn day into night,
+    // and a night lattice still reads as steel instead of a hole in the ground.
+    intensity: night > 0.55 ? 0.86 : 0.62,
   });
   const sun = new _SunLight({
     timestamp: date,
@@ -141,6 +167,13 @@ export function applySceneLighting(map: Map): void {
     map.setSky(skyFor(pose.altitudeDeg, map.getPitch()));
   } catch {
     /* sky is optional */
+  }
+  try {
+    const canvas = map.getCanvas();
+    const contrast = getVisualFilters().contrast;
+    canvas.style.filter = Math.abs(contrast - 1) < 0.01 ? '' : `contrast(${contrast})`;
+  } catch {
+    /* canvas not ready */
   }
   try { syncDayLand(map, nightFactor(pose.altitudeDeg)); } catch { /* basemap still loading */ }
   try {
@@ -177,6 +210,7 @@ export function attachSceneLighting(map: Map): () => void {
       center.lat.toFixed(2),
       map.getPitch().toFixed(0),
       map.getZoom().toFixed(1),
+      getVisualFilters().buildingShade.toFixed(2),
     ].join('|');
     if (next === key) return;
     key = next;
@@ -208,8 +242,13 @@ export function attachSceneLighting(map: Map): () => void {
     key = '';
     apply();
   });
+  const unsubFilters = subscribeVisualFilters(() => {
+    key = '';
+    apply();
+  });
   return () => {
     unsub();
+    unsubFilters();
     if (frame) window.cancelAnimationFrame(frame);
     map.off('movestart', onStart);
     map.off('move', onMove);

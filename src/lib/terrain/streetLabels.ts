@@ -5,6 +5,7 @@
  */
 
 import { fullyInside, type ScreenBox } from '../map/labelCollision';
+import { getVisualFilters } from '../map/visualFilters';
 import { pointInRing, type LngLat } from '../seating';
 
 export interface StreetRoad {
@@ -371,7 +372,7 @@ export function streetLabelPoints(
       lat: row.lat,
       text: row.text,
       liftM: row.liftM,
-      sizePx: LABEL_PX,
+      sizePx: LABEL_PX * getVisualFilters().labelScale,
       opacity: Math.round(255 * fade),
     };
   });

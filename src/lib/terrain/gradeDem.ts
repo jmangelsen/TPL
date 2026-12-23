@@ -6,11 +6,11 @@
 import * as maplibregl from 'maplibre-gl';
 import type { Map as MapLibreMap } from 'maplibre-gl';
 import { pointInRing, type LngLat } from '../seating';
+import { terrainCenterSeated } from './drawnElevation';
 import { CORRIDOR_BLEND_MAX_M, CORRIDOR_SHOULDER_M, STREET_MAX_GRADE } from './roadGrade';
 
 /** Same ids as src/lib/terrain/dem.ts. Kept here so the two modules do not import each other. */
 const TERRAIN_SOURCE_ID = 'tpl-terrarium';
-const RELIEF_SOURCE_ID = 'tpl-terrarium-relief';
 const TERRAIN_TILES = 'https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png';
 
 export type TerrainPad = {
@@ -81,36 +81,157 @@ export function gradedTerrainTiles(): string {
   return TERRAIN_TILES.replace(/^https:\/\//, 'tpldem://');
 }
 
+const rawTileBytes = new Map<string, ArrayBuffer>();
+const rawTileInflight = new Map<string, Promise<ArrayBuffer>>();
+const patchedTiles = new Map<string, ArrayBuffer>();
+let patchedRevision = -1;
+let patchActive = 0;
+let centerPatchActive = 0;
+const patchWaiters: Array<{ priority: number; resolve: () => void }> = [];
+let terrainView: { lng: number; lat: number; zoom: number } | null = null;
+
+/** Remember the camera so a pitched fan of DEM tiles does not bury the center tile. */
+export function noteTerrainView(map: MapLibreMap): void {
+  try {
+    const center = map.getCenter();
+    terrainView = { lng: center.lng, lat: center.lat, zoom: map.getZoom() };
+  } catch {
+    /* map already removed */
+  }
+}
+
+function lngLatToTile(lng: number, lat: number, z: number): { x: number; y: number } {
+  const n = 2 ** z;
+  const x = ((lng + 180) / 360) * n;
+  const latRad = (lat * Math.PI) / 180;
+  const y = ((1 - Math.asinh(Math.tan(latRad)) / Math.PI) / 2) * n;
+  return { x, y };
+}
+
+/** Lower is sooner. The tile under the camera beats the far skirt at 68° pitch. */
+export function demPatchPriority(z: number, x: number, y: number): number {
+  if (!terrainView) return 50;
+  const tile = lngLatToTile(terrainView.lng, terrainView.lat, z);
+  const dist = Math.hypot(x + 0.5 - tile.x, y + 0.5 - tile.y);
+  return dist + Math.abs(z - terrainView.zoom) * 0.35;
+}
+
+function wakePatchWaiter(): void {
+  if (!patchWaiters.length) return;
+  patchWaiters.sort((a, b) => a.priority - b.priority);
+  patchWaiters.shift()?.resolve();
+}
+
+/** Keep a few elevation tiles decoding at once so the mesh can seat between them. */
+async function withPatchSlot<T>(priority: number, work: () => Promise<T>): Promise<T> {
+  const center = priority < 1.35;
+  if (center) {
+    if (centerPatchActive >= 1 && patchActive >= 4) {
+      await new Promise<void>((resolve) => {
+        patchWaiters.push({ priority, resolve });
+      });
+    }
+  } else if (patchActive >= 3) {
+    await new Promise<void>((resolve) => {
+      patchWaiters.push({ priority, resolve });
+    });
+  }
+  patchActive += 1;
+  if (center) centerPatchActive += 1;
+  try {
+    return await work();
+  } finally {
+    patchActive -= 1;
+    if (center) centerPatchActive -= 1;
+    wakePatchWaiter();
+  }
+}
+
+function patchedCacheKey(httpsUrl: string): string {
+  if (patchedRevision !== revision) {
+    patchedTiles.clear();
+    patchedRevision = revision;
+  }
+  return httpsUrl;
+}
+
+/** One network read per terrarium tile. Mesh and relief share the bytes. */
+async function loadTerrariumBytes(httpsUrl: string): Promise<ArrayBuffer> {
+  const cached = rawTileBytes.get(httpsUrl);
+  if (cached) return cached.slice(0);
+  const inflight = rawTileInflight.get(httpsUrl);
+  if (inflight) return (await inflight).slice(0);
+  const pending = (async () => {
+    let lastError: unknown = null;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        const response = await fetch(httpsUrl);
+        if (!response.ok) throw new Error(`DEM tile ${response.status}`);
+        const bytes = await response.arrayBuffer();
+        rawTileBytes.set(httpsUrl, bytes);
+        return bytes;
+      } catch (err) {
+        lastError = err;
+      }
+    }
+    const detail = lastError instanceof Error ? lastError.message : 'DEM tile failed';
+    throw new Error(`terrarium ${detail}`);
+  })();
+  rawTileInflight.set(httpsUrl, pending);
+  try {
+    return (await pending).slice(0);
+  } finally {
+    rawTileInflight.delete(httpsUrl);
+  }
+}
+
 export function installGradedDemProtocol(): void {
   if (installed) return;
   installed = true;
+  // DEM tiles share MapLibre's image queue with every raster. The default cap
+  // lets a slow elevation tile hold the slope-face requests behind it.
+  try { maplibregl.setMaxParallelImageRequests(48); } catch { /* older runtime keeps the default */ }
   maplibregl.addProtocol('tpldem', async (params, abortController) => {
     const httpsUrl = params.url.replace(/^tpldem:\/\//, 'https://').split('?')[0];
-    const response = await fetch(httpsUrl, { signal: abortController?.signal });
-    if (!response.ok) throw new Error(`DEM tile ${response.status}`);
-    const original = await response.arrayBuffer();
+    if (abortController?.signal.aborted) throw new Error('terrarium aborted');
+    const cacheKey = patchedCacheKey(httpsUrl);
+    const cachedPatch = patchedTiles.get(cacheKey);
+    if (cachedPatch) return { data: cachedPatch.slice(0) };
+    const original = await loadTerrariumBytes(httpsUrl);
+    if (abortController?.signal.aborted) throw new Error('terrarium aborted');
+    const again = patchedTiles.get(patchedCacheKey(httpsUrl));
+    if (again) return { data: again.slice(0) };
     const tile = parseTile(httpsUrl);
     if (!tile) {
       patchStats.unchanged += 1;
-      return { data: original };
+      patchedTiles.set(httpsUrl, original);
+      return { data: original.slice(0) };
     }
     const pads = padsOnTile(tile.z, tile.x, tile.y);
     const corridors = corridorsOnTile(tile.z, tile.x, tile.y);
     try {
-      const patched = await patchTerrariumPng(original, tile.z, tile.x, tile.y, pads, corridors);
+      const patched = await withPatchSlot(demPatchPriority(tile.z, tile.x, tile.y), () => patchTerrariumPng(original, tile.z, tile.x, tile.y, pads, corridors));
+      if (abortController?.signal.aborted) throw new Error('terrarium aborted');
       if (patched) patchStats.patched += 1;
       else patchStats.unchanged += 1;
-      return { data: patched ?? original };
+      const data = patched ?? original;
+      patchedTiles.set(patchedCacheKey(httpsUrl), data);
+      return { data: data.slice(0) };
     } catch (err) {
+      if (abortController?.signal.aborted) throw err;
       patchStats.failed += 1;
       console.warn('[terrain] pad patch failed', err);
-      return { data: original };
+      return { data: original.slice(0) };
     }
   });
 }
 
 let reloadTimer: number | null = null;
 let reloadMap: MapLibreMap | null = null;
+
+function terrainHasHeight(map: MapLibreMap): boolean {
+  return terrainCenterSeated(map);
+}
 
 export function reloadGradedTerrain(map: MapLibreMap): void {
   reloadMap = map;
@@ -119,11 +240,19 @@ export function reloadGradedTerrain(map: MapLibreMap): void {
     reloadTimer = null;
     const live = reloadMap;
     if (!live) return;
+    // Rebuilding the mesh before the first height arrives drops the tiles that
+    // would have seated the ground. Pads and corridors apply after that seat.
+    if (!terrainHasHeight(live)) {
+      if (typeof window === 'undefined') return;
+      reloadTimer = window.setTimeout(fire, 400) as unknown as number;
+      return;
+    }
     const tiles = [`${gradedTerrainTiles()}?r=${revision}`];
     let refreshed = false;
-    for (const id of [TERRAIN_SOURCE_ID, RELIEF_SOURCE_ID]) {
-      const source = live.getSource(id) as { setTiles?: (tiles: string[]) => void } | undefined;
-      if (!source?.setTiles) continue;
+    // Pads and corridors change the mesh. The relief source is the hillshade
+    // copy of the same tiles and does not need a second rebuild.
+    const source = live.getSource(TERRAIN_SOURCE_ID) as { setTiles?: (tiles: string[]) => void } | undefined;
+    if (source?.setTiles) {
       source.setTiles(tiles);
       refreshed = true;
     }

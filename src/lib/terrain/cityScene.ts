@@ -1,3 +1,4 @@
+import type { Layer } from '@deck.gl/core';
 import { PathLayer, PolygonLayer, TextLayer } from '@deck.gl/layers';
 import type { Map as MapLibreMap } from 'maplibre-gl';
 import { isCameraMoving, setCameraMoving } from '../map/cameraMotion';
@@ -5,8 +6,10 @@ import { liftRoadNames, styleRoadNameLayer } from '../gridTheme';
 import { primaryName } from '../map/labels';
 import { perfMark } from '../map/perf';
 import { syncPlaceLayers } from '../places/localExtract';
-import { centerInLongmont, longmontPavementLayers, whenRoadSurfaceReady } from '../places/roadSurface';
+import { centerInLongmont, ensureLongmontLots, longmontLotContains, longmontPavementLayers, whenRoadSurfaceReady } from '../places/roadSurface';
 import { pointInRing, seatFootprint, seatOnTerrain, type LngLat } from '../seating';
+import { glowRgba, shadeAmbient } from '../map/visualFilters';
+import { BUILDING_VOLUME_ID, setBuildingVolumeVisible, syncBuildingVolume } from './buildingVolume';
 import { getCityDeckLayers, setCityDeckLayers } from './cityBridge';
 import {
   BUILDING_FACADE_TEXTURE,
@@ -41,18 +44,22 @@ import { buildSkyline, clearPeakLayer, currentHorizon, horizonRevision, requestH
 import { syncRangeRelief } from './rangeRelief';
 import { fullyInside, labelBox, reservedLabels, symbolAnchor, symbolText, type ScreenBox } from '../map/labelCollision';
 import { subscribeXray, xrayBuildingColor } from '../map/xray';
-import { sampleSeatingTerrain, subscribeTerrainRevision, terrainRevision, watchTerrainLoads } from './drawnElevation';
+import { sampleDrawnTerrain, sampleSeatingTerrain, subscribeTerrainRevision, terrainRevision, watchTerrainLoads } from './drawnElevation';
 import { reloadGradedTerrain, setTerrainCorridorGroup, type TerrainCorridor } from './gradeDem';
 import { horizonRoadLines, reseatLamps } from './nightPointLayer';
 import { subscribeCityRefresh } from './cityRefresh';
 import {
   ROAD_LIFT_M,
   bridgeDeck,
+  filletLine,
   overlapEnds,
   edgeSeats,
   coveredRoadRuns,
+  densifyProfile,
   maxGradeForClass,
   offsetProfile,
+  raiseProfileToTerrain,
+  ribbonQuads,
   ROAD_SAMPLE_M,
   smoothRoadProfile,
   type EdgeSeat,
@@ -151,8 +158,12 @@ let reloadKey = '';
 let pendingResample = false;
 let waitingForDem = false;
 let emptyTries = 0;
+let roadWaitTries = 0;
 let tileTries = 0;
 let seatStamp = '';
+let cameraStamp = '';
+let reseatTimer = 0;
+let roadReseatOnly = false;
 
 function meters(aLng: number, aLat: number, bLng: number, bLat: number): number {
   const lat = ((aLat + bLat) / 2) * Math.PI / 180;
@@ -171,6 +182,8 @@ function rememberStock(map: MapLibreMap, id: string): void {
   }
 }
 
+let trailsLive = false;
+
 function suppressStock(map: MapLibreMap, zoom: number, hold = false): void {
   const streetIds = new Set([...STOCK_ROADS, ...stockStreetIds(map)]);
   const hideStreets = zoom >= STREET_MIN_ZOOM && !hold;
@@ -183,7 +196,7 @@ function suppressStock(map: MapLibreMap, zoom: number, hold = false): void {
   for (const id of STOCK_PATHS) {
     rememberStock(map, id);
     if (!map.getLayer(id)) continue;
-    try { map.setLayoutProperty(id, 'visibility', zoom >= SIDEWALK_MIN_ZOOM && !hold ? 'none' : stockVisibility.get(id) ?? 'visible'); }
+    try { map.setLayoutProperty(id, 'visibility', (trailsLive || zoom >= STREET_MIN_ZOOM) && !hold ? 'none' : stockVisibility.get(id) ?? 'visible'); }
     catch { /* layer gone */ }
   }
 }
@@ -257,6 +270,8 @@ interface RoadStroke {
   color: [number, number, number, number];
   casing: [number, number, number, number];
   floor: number;
+  quads: [number, number, number][][];
+  curb: [number, number, number][][];
 }
 
 /** Roads do not write depth, so lamp glow and the night drape paint over them. */
@@ -278,33 +293,150 @@ interface RoadGeometry {
   edges: RoadStroke[];
   fills: RoadStroke[];
   walks: RoadStroke[];
+  marks: RoadStroke[];
+  trails: RoadStroke[];
   corridors: TerrainCorridor[];
   seats: EdgeSeat[];
   missedDem: boolean;
 }
 
 function emptyRoads(): RoadGeometry {
-  return { edges: [], fills: [], walks: [], corridors: [], seats: [], missedDem: false };
+  return { edges: [], fills: [], walks: [], marks: [], trails: [], corridors: [], seats: [], missedDem: false };
 }
 
 function wantsSidewalk(cls: string): boolean {
   return cls !== 'motorway' && cls !== 'trunk';
 }
 
+/** Same street drawn in either direction is one road. */
+function roadKey(cls: string, line: [number, number][]): string {
+  const start = line[0];
+  const end = line[line.length - 1];
+  const flip = start[0] > end[0] || (start[0] === end[0] && start[1] > end[1]);
+  const oriented = flip ? line.slice().reverse() : line;
+  const a = oriented[0];
+  const b = oriented[oriented.length - 1];
+  const mid = oriented[Math.floor(oriented.length / 2)];
+  return `${cls}:${a[0].toFixed(5)}:${a[1].toFixed(5)}:${b[0].toFixed(5)}:${b[1].toFixed(5)}:${oriented.length}:${mid[0].toFixed(5)}:${mid[1].toFixed(5)}`;
+}
+
+function neighborhoodStreet(cls: string): boolean {
+  return cls === 'residential' || cls === 'living_street' || cls === 'minor' || cls === 'unclassified' || cls === 'service' || cls === 'tertiary';
+}
+
+/** Parking aisles and driveways are mapped, and drawing each one paints a comb through the block. */
+function parkingRibbon(service: string): boolean {
+  return service === 'parking_aisle' || service === 'driveway';
+}
+
+function metersBetween(a: [number, number], b: [number, number]): number {
+  const lat = ((a[1] + b[1]) / 2) * Math.PI / 180;
+  return Math.hypot((a[0] - b[0]) * 111320 * Math.cos(lat), (a[1] - b[1]) * 110540);
+}
+
+function lineMeters(line: [number, number][]): number {
+  let sum = 0;
+  for (let i = 1; i < line.length; i++) sum += metersBetween(line[i - 1], line[i]);
+  return sum;
+}
+
+const STREET_CELL = 0.00025;
+
+function streetCell(lng: number, lat: number): string {
+  return `${Math.floor(lng / STREET_CELL)}:${Math.floor(lat / STREET_CELL)}`;
+}
+
+/** Street samples in ~20 m cells, so a path check does not scan every street. */
+function indexStreetSamples(streets: [number, number][][]): Map<string, [number, number][]> {
+  const cells = new Map<string, [number, number][]>();
+  for (const street of streets) {
+    for (let i = 1; i < street.length; i++) {
+      const a = street[i - 1];
+      const b = street[i];
+      const span = metersBetween(a, b);
+      const steps = Math.max(1, Math.min(24, Math.ceil(span / 10)));
+      for (let s = 0; s <= steps; s++) {
+        const t = s / steps;
+        const point: [number, number] = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+        const key = streetCell(point[0], point[1]);
+        const list = cells.get(key);
+        if (list) list.push(point);
+        else cells.set(key, [point]);
+      }
+    }
+  }
+  return cells;
+}
+
+function nearIndexedStreet(sample: [number, number], cells: Map<string, [number, number][]>): boolean {
+  const cx = Math.floor(sample[0] / STREET_CELL);
+  const cy = Math.floor(sample[1] / STREET_CELL);
+  for (let dx = -1; dx <= 1; dx++) {
+    for (let dy = -1; dy <= 1; dy++) {
+      const list = cells.get(`${cx + dx}:${cy + dy}`);
+      if (!list) continue;
+      for (const point of list) {
+        if (metersBetween(sample, point) <= 14) return true;
+      }
+    }
+  }
+  return false;
+}
+
+/** A path that runs along a street is a second outline on the same pavement. */
+function pathFollowsStreet(line: [number, number][], cells: Map<string, [number, number][]>): boolean {
+  if (!cells.size || line.length < 2) return false;
+  const mid = line[Math.floor(line.length / 2)];
+  // A sidewalk sits beside the curb, often a little farther than the 9 m sample.
+  if (nearIndexedStreet(mid, cells)) return true;
+  const samples = [line[0], mid, line[line.length - 1]];
+  let hits = 0;
+  for (const sample of samples) {
+    if (nearIndexedStreet(sample, cells)) hits += 1;
+  }
+  return hits >= 2;
+}
+
 function buildRoads(map: MapLibreMap, night: number, exaggeration: number, camLng: number, camLat: number): RoadGeometry {
   const out = emptyRoads();
   const zoom = map.getZoom();
   const radius = roadRadius(zoom);
+  const bounds = map.getBounds();
+  const west = bounds.getWest();
+  const east = bounds.getEast();
+  const south = bounds.getSouth();
+  const north = bounds.getNorth();
+  const inView = (line: [number, number][]) => {
+    let minLng = Infinity;
+    let maxLng = -Infinity;
+    let minLat = Infinity;
+    let maxLat = -Infinity;
+    for (const [lng, lat] of line) {
+      minLng = Math.min(minLng, lng);
+      maxLng = Math.max(maxLng, lng);
+      minLat = Math.min(minLat, lat);
+      maxLat = Math.max(maxLat, lat);
+    }
+    return maxLng >= west && minLng <= east && maxLat >= south && minLat <= north;
+  };
   const ex = exaggeration > 0.05 ? exaggeration : 1;
   const sampleTrue = (lng: number, lat: number): number | null => {
     const drawn = sampleSeatingTerrain(map, lng, lat);
     if (drawn == null || !Number.isFinite(drawn)) return null;
     return drawn / ex;
   };
+  // The seating cache is about 20 m wide. A ribbon edge can sit on a higher
+  // mesh sample inside that cell, so the lift reads the drawn mesh itself.
+  const sampleMeshTrue = (lng: number, lat: number): number | null => {
+    const drawn = sampleDrawnTerrain(map, lng, lat);
+    if (drawn != null && Number.isFinite(drawn)) return drawn / ex;
+    return sampleTrue(lng, lat);
+  };
   const casingColor = hexRgba(roadCasingColor(night));
   const walkColor = hexRgba(concreteColor(night));
+  if (centerInLongmont(camLng, camLat)) ensureLongmontLots();
   const seen = new Set<string>();
-  const ranked: { dist: number; cls: string; line: [number, number][]; bridge: boolean; ramp: boolean; lanes: number | null }[] = [];
+  const ranked: { dist: number; cls: string; line: [number, number][]; raw: [number, number][]; bridge: boolean; ramp: boolean; lanes: number | null; trail: boolean; curb: boolean }[] = [];
   let attempted = 0;
   let missed = 0;
   for (const feature of query(map, 'transportation', ['match', ['get', 'class'], ROAD_CLASSES, true, false])) {
@@ -319,8 +451,9 @@ function buildRoads(map: MapLibreMap, night: number, exaggeration: number, camLn
         meters(camLng, camLat, line[0][0], line[0][1]),
         meters(camLng, camLat, end[0], end[1]),
       );
-      if (dist > radius) continue;
-      const key = `${cls}:${line[0][0].toFixed(5)}:${line[0][1].toFixed(5)}:${end[0].toFixed(5)}:${end[1].toFixed(5)}:${line.length}`;
+      // In the view, not inside a circle around the camera. Far streets stay, dimmed.
+      if (!inView(line)) continue;
+      const key = roadKey(cls, line);
       if (seen.has(key)) continue;
       seen.add(key);
       const brunnel = String(feature.properties?.brunnel ?? '');
@@ -329,39 +462,92 @@ function buildRoads(map: MapLibreMap, night: number, exaggeration: number, camLn
       const rampTag = feature.properties?.ramp;
       const ramp = rampTag === 'yes' || rampTag === 1 || rampTag === true;
       const lanes = laneCount(feature.properties?.lanes);
-      ranked.push({ dist, cls, line, bridge, ramp, lanes });
+      const service = String(feature.properties?.service ?? '');
+      // Parking aisles and driveways stay mapped. Drawing each one as a ribbon
+      // paints a comb of outlines through the block. The lot surface stays.
+      // OpenMapTiles leaves most of those ways as untagged service, and the
+      // baked lots cover only a few of them, so an untagged service ribbon
+      // still draws the comb. Alleys stay: they are the street behind the block.
+      if (parkingRibbon(service)) continue;
+      if (cls === 'service' && service !== 'alley') continue;
+      if (cls === 'service' && longmontLotContains(mid[0], mid[1])) continue;
+      ranked.push({ dist, cls, line: filletLine(line), raw: line, bridge, ramp, lanes, trail: false, curb: true });
     }
   }
   ranked.sort((a, b) => a.dist - b.dist);
   const close = zoom >= 15.2;
-  const step = close ? 6 : ROAD_SAMPLE_M;
-  const cap = close ? 220 : 80;
-  const seatLine = (cls: string, line: [number, number][], bridge: boolean, width: number) => {
+  const seatLine = (cls: string, line: [number, number][], bridge: boolean, width: number, dist: number, trail: boolean, raw: [number, number][], curb = true) => {
     attempted += 1;
     const grade = maxGradeForClass(cls);
+    // Near streets get the finer sample. Farther streets in the same view stay
+    // on the previous step so this pass does not reseat the whole horizon.
+    const fine = close && dist <= radius;
+    // Polygon edges carry the close detail. A 3 m sample doubled the mesh and
+    // the view already seats every street in frame.
+    const step = fine ? 4 : close ? 8 : ROAD_SAMPLE_M;
+    const cap = fine ? 260 : close ? 160 : 80;
     const profile = smoothRoadProfile(overlapEnds(line), sampleTrue, grade, step, cap);
     const runs = profile ? [profile] : coveredRoadRuns(overlapEnds(line), sampleTrue, step, cap);
     if (!runs.length) {
       missed += 1;
       return;
     }
-    const fill = hexRgba(streetColor(cls, night));
+    const base = trail ? (night >= 0.35 ? '#3a4744' : '#8d9188') : streetColor(cls, night);
+    const fill = glowRgba(hexRgba(base));
+    const fade = dist > radius ? Math.max(0.42, 1 - (dist - radius) / (radius * 1.6)) : 1;
+    fill[3] = Math.round(fill[3] * fade);
+    // Only the streets that were already flattening the mesh stay in the corridor set.
+    // Adding the neighborhood streets must not rebuild the terrain.
+    const flatten = !trail && dist <= radius;
+    // Corridor samples stay on the previous step and the unfilleted line, so the
+    // graded mesh is not rebuilt just because the drawn ribbon got finer.
+    let bed: ProfileSample[] | null = null;
+    if (flatten && !bridge) {
+      const oldStep = close ? 6 : ROAD_SAMPLE_M;
+      const oldCap = close ? 220 : 80;
+      bed = smoothRoadProfile(overlapEnds(raw), sampleTrue, grade, oldStep, oldCap);
+    }
     for (const run of runs) {
-      const deck = bridge ? bridgeDeck(run) : run;
-      pushRoad(out, deck, width, cls, zoom, ex, casingColor, fill, walkColor, bridge);
+      // Bridges keep the abutment chord. Ground ribbons are split and lifted
+      // so the terrain mesh cannot cut a notch through the pavement.
+      const seated = bridge
+        ? bridgeDeck(run)
+        : raiseProfileToTerrain(densifyProfile(run, fine ? 4 : 6), sampleMeshTrue, width / 2 + (curb ? 0.7 : 0));
+      pushRoad(out, seated, width, cls, zoom, ex, casingColor, fill, walkColor, bridge, trail, flatten, bed, curb);
+      bed = null;
     }
   };
-  for (const item of ranked.slice(0, ROAD_CAP)) {
-    let width = ribbonWidthM(item.cls, zoom, ex, item.lanes);
+  for (const item of ranked) {
+    let width = item.trail ? 2.6 : ribbonWidthM(item.cls, zoom, ex, item.lanes);
     if (width == null) continue;
     if (item.ramp) width = Math.min(width, item.cls === 'motorway' || item.cls === 'trunk' ? 9 : 7.5);
-    seatLine(item.cls, item.line, item.bridge, width);
+    seatLine(item.cls, item.line, item.bridge, width, item.dist, item.trail, item.raw, item.curb);
+  }
+  if (zoom >= 15) {
+    const streetCells = indexStreetSamples(ranked.map((item) => item.raw));
+    for (const feature of query(map, 'transportation', ['match', ['get', 'class'], ['path', 'footway', 'cycleway', 'pedestrian'], true, false])) {
+      const cls = String(feature.properties?.class ?? 'path');
+      for (const line of asLines(feature.geometry)) {
+        if (line.length < 2 || !inView(line)) continue;
+        const mid = line[Math.floor(line.length / 2)];
+        const dist = meters(camLng, camLat, mid[0], mid[1]);
+        const key = roadKey(`trail:${cls}`, line);
+        if (seen.has(key)) continue;
+        seen.add(key);
+        // Sidewalks and lot walks that follow a street stack a second outline.
+        // A path away from the street, including the creek trail, stays.
+        if (pathFollowsStreet(line, streetCells)) continue;
+        if (lineMeters(line) < 16 && (nearIndexedStreet(line[0], streetCells) || nearIndexedStreet(line[line.length - 1], streetCells))) continue;
+        const drawn = filletLine(line);
+        seatLine(cls, drawn, false, 3.2, dist, true, line, false);
+      }
+    }
   }
   if (out.fills.length < 8) {
     for (const extra of horizonRoadLines(map)) {
       const width = ribbonWidthM(extra.cls, zoom, ex);
       if (width == null) continue;
-      seatLine(extra.cls, extra.line, false, width);
+      seatLine(extra.cls, extra.line, false, width, 0, false, extra.line);
       if (out.fills.length >= ROAD_CAP) break;
     }
   }
@@ -385,27 +571,36 @@ function pushRoad(
   fillColor: [number, number, number, number],
   walkColor: [number, number, number, number],
   bridge = false,
+  trail = false,
+  flatten = true,
+  bedProfile: ProfileSample[] | null = null,
+  curb = true,
 ): void {
   const path = roadPath(profile, exaggeration);
   const half = width / 2;
-  out.fills.push({ path, width, color: fillColor, casing: _edgeColorHex, floor: roadFloorPx(cls) });
-  const sidewalk = zoom >= SIDEWALK_MIN_ZOOM && wantsSidewalk(cls);
-  if (sidewalk) {
-    const shift = curbOffsetMeters(width);
-    for (const side of [shift, -shift]) {
-      out.walks.push({
-        path: roadPath(offsetProfile(profile, side), exaggeration),
-        width: SIDEWALK_WIDTH_M,
-        color: walkColor,
-        casing: walkColor,
-        floor: 1.2,
-      });
-    }
+  const stroke: RoadStroke = {
+    path,
+    width,
+    color: fillColor,
+    casing: _edgeColorHex,
+    floor: roadFloorPx(cls),
+    quads: ribbonQuads(profile, half, exaggeration),
+    curb: curb ? ribbonQuads(profile, half + 0.7, exaggeration, ROAD_LIFT_M - 0.05) : [],
+  };
+  if (trail) out.trails.push(stroke);
+  else out.fills.push(stroke);
+  // Neighborhood streets keep one surface and one curb. Center dashes and
+  // sidewalk strokes stacked into nested rings on the same pavement.
+  const neighborhood = neighborhoodStreet(cls);
+  if (!trail && !neighborhood && zoom >= 15 && width >= 8) {
+    out.marks.push({ ...stroke, width: 0.42, color: [188, 192, 196, Math.round(fillColor[3] * 0.78)] });
   }
-  const bed = half + (sidewalk ? SIDEWALK_WIDTH_M + 1 : 0);
-  if (!bridge) out.corridors.push({
-    id: `${cls}:${profile[0].lng.toFixed(5)}:${profile[0].lat.toFixed(5)}:${profile[profile.length - 1].lng.toFixed(5)}:${profile.length}`,
-    samples: profile.map((s) => ({ lng: s.lng, lat: s.lat, z: s.z })),
+  // Sidewalks and road-parallel walks stay off the map. The asphalt ribbon is the street.
+  const bed = half;
+  const corridor = bedProfile && bedProfile.length >= 2 ? bedProfile : null;
+  if (!bridge && flatten && corridor) out.corridors.push({
+    id: `${cls}:${corridor[0].lng.toFixed(5)}:${corridor[0].lat.toFixed(5)}:${corridor[corridor.length - 1].lng.toFixed(5)}:${corridor.length}`,
+    samples: corridor.map((s) => ({ lng: s.lng, lat: s.lat, z: s.z })),
     halfWidthM: bed,
   });
   out.seats.push(...edgeSeats(profile, half, exaggeration));
@@ -416,7 +611,102 @@ function floorMinPx(floor: number, zoom: number): { fill: number; casing: number
   return roadMinPixels(cls, zoom);
 }
 
-function roadLayers(roads: RoadGeometry, lat: number, night: number, zoom: number): PathLayer<RoadStroke>[] {
+function drapedRoadLayer(id: string): boolean {
+  return id.startsWith('tpl-road-') || id === 'tpl-street-names' || id === 'tpl-lm-lot';
+}
+
+/** Put the ribbons on the bridge before the building pass. A later far-building job must not be the first time the streets exist. */
+function publishDrapedRoads(
+  map: MapLibreMap,
+  roads: RoadGeometry,
+  surfaceLayers: Layer[],
+  night: number,
+  zoom: number,
+): void {
+  const kept = getCityDeckLayers().filter((layer) => !drapedRoadLayer(String(layer.id ?? '')));
+  const labels = labelsOn && zoom >= STREET_MIN_ZOOM ? streetNameLayer(map, zoom) : null;
+  setCityDeckLayers([
+    ...surfaceLayers,
+    ...roadLayers(roads, map.getCenter().lat, night, zoom),
+    ...(labels ? [labels] : []),
+    ...kept,
+  ]);
+}
+
+function streetNameLayer(map: MapLibreMap, zoom: number): TextLayer<StreetGlyph> | null {
+  if (!labelsOn) return null;
+  const canvas = map.getCanvas();
+  const labelSize = cssLabelSize(
+    canvas?.clientWidth || 0,
+    canvas?.clientHeight || 0,
+    canvas?.width || 0,
+    canvas?.height || 0,
+  );
+  const center = map.getCenter();
+  const streetView: StreetView = {
+    centerLng: center.lng,
+    centerLat: center.lat,
+    zoom,
+    pitch: map.getPitch(),
+    bearing: map.getBearing(),
+    width: labelSize.width,
+    height: labelSize.height,
+  };
+  const terrain = (lng: number, lat: number) => sampleSeatingTerrain(map, lng, lat);
+  const streetLabels: StreetGlyph[] = [];
+  for (const row of streetLabelPoints(namedRoads(map), streetLabelBlocks(map), streetView, [...reservedLabels(), ...renderedSymbolBoxes(map, streetView)], (lng, lat) => {
+    const screen = projectLabel(map, lng, lat, streetView);
+    return screen ? { x: screen.x, y: screen.y } : null;
+  })) {
+    const z = seatOnTerrain(row.lng, row.lat, terrain);
+    if (z == null) continue;
+    streetLabels.push({
+      position: [row.lng, row.lat, z + row.liftM],
+      text: row.text,
+      sizePx: row.sizePx,
+      opacity: row.opacity,
+    });
+  }
+  if (!streetLabels.length) return null;
+  return new TextLayer<StreetGlyph>({
+    id: 'tpl-street-names',
+    data: streetLabels,
+    pickable: false,
+    billboard: true,
+    fontFamily: 'Noto Sans, sans-serif',
+    fontSettings: { sdf: true },
+    outlineWidth: 4,
+    outlineColor: [11, 16, 22, 230],
+    getPosition: (row) => row.position,
+    getText: (row) => row.text,
+    getSize: (row) => row.sizePx,
+    sizeUnits: 'pixels',
+    sizeMaxPixels: 13,
+    getColor: (row) => [231, 237, 244, row.opacity],
+    getTextAnchor: 'middle',
+    getAlignmentBaseline: 'center',
+    parameters: {
+      // Buildings write depth. A street name has to stay readable when a
+      // roof crosses the glyph, so the label ignores that depth.
+      depthCompare: 'always',
+      depthWriteEnabled: false,
+    },
+  });
+}
+
+function streetLabelBlocks(map: MapLibreMap): { ring: LngLat[]; heightM: number }[] {
+  const blocks: { ring: LngLat[]; heightM: number }[] = [];
+  for (const feature of query(map, 'building')) {
+    const sized = heightOf(feature.properties);
+    for (const ring of asRings(feature.geometry)) {
+      if (ring.length < 3) continue;
+      blocks.push({ ring: ring as LngLat[], heightM: sized.lift + sized.height });
+    }
+  }
+  return blocks;
+}
+
+function roadLayers(roads: RoadGeometry, lat: number, night: number, zoom: number): (PathLayer<RoadStroke> | PolygonLayer<{ polygon: [number, number, number][]; color: [number, number, number, number] }>)[] {
   const common = {
     widthUnits: 'meters' as const,
     widthScale: ribbonWidthScale(lat),
@@ -428,35 +718,51 @@ function roadLayers(roads: RoadGeometry, lat: number, night: number, zoom: numbe
     material: { unlit: true, ambient: 1, diffuse: 0, shininess: 1, specularColor: [0, 0, 0] } as const,
     updateTriggers: { getColor: `${night.toFixed(2)}:${zoom.toFixed(1)}` },
   };
-  const layers: PathLayer<RoadStroke>[] = [];
-  const byFloor = new Map<number, RoadStroke[]>();
-  for (const row of roads.fills) {
-    const bucket = byFloor.get(row.floor) ?? [];
-    bucket.push(row);
-    byFloor.set(row.floor, bucket);
-  }
-  const floors = [...byFloor.keys()].sort((a, b) => a - b);
-  for (const floor of floors) {
-    const data = byFloor.get(floor) ?? [];
-    const px = floorMinPx(floor, zoom);
-    layers.push(new PathLayer<RoadStroke>({
-      ...common,
-      id: `tpl-road-casing-${floor}`,
-      data,
-      widthMinPixels: px.casing,
-      parameters: ROAD_PASS,
+  const layers: (PathLayer<RoadStroke> | PolygonLayer<{ polygon: [number, number, number][]; color: [number, number, number, number] }>)[] = [];
+  const surfaces = [...roads.trails, ...roads.fills];
+  const curb = surfaces.flatMap((row) => row.curb.map((polygon) => ({ polygon, color: row.casing })));
+  const fill = surfaces.flatMap((row) => row.quads.map((polygon) => ({ polygon, color: row.color })));
+  // Trails already have a polygon surface and curb. The extra path strokes
+  // drew a second outline beside that surface.
+  if (curb.length) {
+    layers.push(new PolygonLayer<{ polygon: [number, number, number][]; color: [number, number, number, number] }>({
+      id: 'tpl-road-casing-surface',
+      data: curb,
+      pickable: false,
+      filled: true,
+      stroked: false,
+      extruded: false,
+      material: { unlit: true, ambient: 1, diffuse: 0, shininess: 1, specularColor: [0, 0, 0] } as never,
+      // Write depth so a creek drawn later cannot paint across the deck.
+      parameters: { depthCompare: 'less-equal', depthWriteEnabled: true },
       getPolygonOffset: () => [-1, -1],
-      getPath: (row) => row.path,
-      getColor: (row) => row.casing,
-      getWidth: (row) => row.width + 1.7,
+      getPolygon: (row) => row.polygon,
+      getFillColor: (row) => row.color,
     }));
+  }
+  if (fill.length) {
+    layers.push(new PolygonLayer<{ polygon: [number, number, number][]; color: [number, number, number, number] }>({
+      id: 'tpl-road-fill-surface',
+      data: fill,
+      pickable: false,
+      filled: true,
+      stroked: false,
+      extruded: false,
+      material: { unlit: true, ambient: 1, diffuse: 0, shininess: 1, specularColor: [0, 0, 0] } as never,
+      parameters: { depthCompare: 'less-equal', depthWriteEnabled: true },
+      getPolygonOffset: () => [-2, -2],
+      getPolygon: (row) => row.polygon,
+      getFillColor: (row) => row.color,
+    }));
+  }
+  if (roads.marks.length) {
     layers.push(new PathLayer<RoadStroke>({
       ...common,
-      id: `tpl-road-fill-${floor}`,
-      data: data.map((row) => ({ ...row })),
-      widthMinPixels: px.fill,
+      id: 'tpl-road-center',
+      data: roads.marks,
+      widthMinPixels: 1.15,
       parameters: ROAD_PASS,
-      getPolygonOffset: () => [-1, -1],
+      getPolygonOffset: () => [-3, -3],
       getPath: (row) => row.path,
       getColor: (row) => row.color,
       getWidth: (row) => row.width,
@@ -498,7 +804,9 @@ function syncCorridors(map: MapLibreMap, zoom: number, corridors: TerrainCorrido
   if (reloadBudget >= 3) return;
   reloadBudget += 1;
   pendingResample = true;
-  reloadGradedTerrain(map);
+  // Rebuilding the mesh in the same turn as the first ribbon publish froze the
+  // street camera. Let the seated roads paint, then flatten the corridors.
+  window.setTimeout(() => reloadGradedTerrain(map), 2800);
 }
 
 function seatKey(seats: EdgeSeat[]): string {
@@ -519,12 +827,44 @@ function syncSeats(map: MapLibreMap, seats: EdgeSeat[]): void {
 
 function hideFlatFootprints(map: MapLibreMap, hide: boolean): void {
   if (!map.getLayer(BUILDING_FILL)) return;
-  if (fillOpacity === undefined) {
-    try { fillOpacity = map.getPaintProperty(BUILDING_FILL, 'fill-opacity'); } catch { fillOpacity = 1; }
+  if (fillOpacity === undefined || fillOpacity === 0) {
+    try {
+      const current = map.getPaintProperty(BUILDING_FILL, 'fill-opacity');
+      fillOpacity = current === 0 || current == null ? 1 : current;
+    } catch { fillOpacity = 1; }
   }
+  // The flat fill stays until a volume is actually on the map. Hiding it early left street outlines.
+  let volumeShown = false;
+  if (map.getLayer(BUILDING_VOLUME_ID)) {
+    try { volumeShown = map.getLayoutProperty(BUILDING_VOLUME_ID, 'visibility') !== 'none'; } catch { volumeShown = true; }
+  }
+  const reallyHide = !buildingsOn || (hide && volumeShown);
   try {
-    map.setPaintProperty(BUILDING_FILL, 'fill-opacity', hide ? 0 : fillOpacity as never);
+    map.setLayoutProperty(BUILDING_FILL, 'visibility', reallyHide ? 'none' : 'visible');
+    map.setPaintProperty(BUILDING_FILL, 'fill-opacity', reallyHide ? 0 : fillOpacity as never);
+    if (reallyHide) map.setPaintProperty(BUILDING_FILL, 'fill-outline-color', 'rgba(0,0,0,0)');
   } catch { /* the fill is optional */ }
+}
+
+function streetNamesPublished(): boolean {
+  return getCityDeckLayers().some((layer) => {
+    if (String(layer.id ?? '') !== 'tpl-street-names') return false;
+    const data = (layer.props as { data?: unknown }).data;
+    return Array.isArray(data) && data.length > 0;
+  });
+}
+
+function stockHeldUntilRibbons(): boolean {
+  return roadsOn && !roadRibbonsDrawn();
+}
+
+function roadRibbonsDrawn(): boolean {
+  return getCityDeckLayers().some((layer) => {
+    const id = String(layer.id ?? '');
+    if (!id.startsWith('tpl-road-fill')) return false;
+    const data = (layer.props as { data?: unknown }).data;
+    return Array.isArray(data) && data.length > 0;
+  });
 }
 
 interface SrcFeature {
@@ -613,6 +953,24 @@ function plantCover(map: MapLibreMap): (lng: number, lat: number) => boolean {
   return (lng, lat) => rings.some((ring) => pointInRing(lng, lat, ring));
 }
 
+function ringIsRound(ring: LngLat[]): boolean {
+  if (ring.length < 8) return false;
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minY = Infinity;
+  let maxY = -Infinity;
+  for (const [lng, lat] of ring) {
+    if (lng < minX) minX = lng;
+    if (lng > maxX) maxX = lng;
+    if (lat < minY) minY = lat;
+    if (lat > maxY) maxY = lat;
+  }
+  const w = maxX - minX;
+  const h = maxY - minY;
+  if (w <= 0 || h <= 0) return false;
+  return Math.max(w, h) / Math.min(w, h) < 1.35;
+}
+
 function heightOf(props: Record<string, unknown> | null | undefined): { lift: number; height: number } {
   const top = Number(props?.render_height);
   const base = Number(props?.render_min_height);
@@ -697,29 +1055,105 @@ function publishMasses(map: MapLibreMap, night: number): void {
     massStamp = 'off';
     return;
   }
+  try {
+    setBuildingVolumeVisible(buildingsOn);
+    syncBuildingVolume(map, night);
+  } catch { /* vector tiles still loading */ }
   const center = map.getCenter();
   const zoom = map.getZoom();
   const ex = meshExaggeration(map);
   night = settledRoadNight(night, fullNight);
-  const viewKey = `${center.lng.toFixed(3)}|${center.lat.toFixed(3)}|${zoom.toFixed(1)}|${night.toFixed(2)}|${ex.toFixed(2)}|${buildingsOn ? 1 : 0}|${horizonRevision()}|${terrainRevision()}`;
+  const cameraKey = `${center.lng.toFixed(3)}|${center.lat.toFixed(3)}|${zoom.toFixed(1)}|${night.toFixed(2)}|${ex.toFixed(2)}|${buildingsOn ? 1 : 0}|${horizonRevision()}`;
+  const viewKey = `${cameraKey}|${terrainRevision()}`;
   if (viewKey === massStamp) return;
+  // Terrain tiles keep arriving after the streets are seated. Rebuilding on
+  // every tile froze the production page and the local check never saw the ribbons.
+  if (cameraKey === cameraStamp && roadRibbonsDrawn() && zoom >= STREET_MIN_ZOOM) {
+    // The street pass can finish before the lot bake seats. Do that seat here
+    // without rebuilding the far buildings, or the lots never appear.
+    if (centerInLongmont(center.lng, center.lat) && !getCityDeckLayers().some((layer) => layer.id === 'tpl-lm-lot')) {
+      const lots = longmontPavementLayers(map, night, zoom);
+      if (lots?.layers.length && heldRoads) {
+        publishDrapedRoads(map, heldRoads.roads, lots.layers, night, zoom);
+      } else {
+        massStamp = '';
+        schedule(map, 900);
+        return;
+      }
+    }
+    massStamp = viewKey;
+    // Do not restart this timer on every tile. A fresh tile kept arriving and
+    // the reseat, including the parking lots, never ran.
+    if (!reseatTimer) {
+      reseatTimer = window.setTimeout(() => {
+        reseatTimer = 0;
+        massStamp = '';
+        roadReseatOnly = true;
+        if (sceneOn) schedule(map, 40);
+      }, 1600);
+    }
+    return;
+  }
+  cameraStamp = cameraKey;
   massStamp = viewKey;
   const cityStarted = performance.now();
   const painted = night;
+  // Ribbons and masses sample the drawn tile. Starting that pass before the
+  // camera tile exists holds the main thread, and the west view stays at
+  // elevation 0 while the DEM callbacks wait.
+  if (zoom >= STREET_MIN_ZOOM) {
+    const ground = sampleSeatingTerrain(map, center.lng, center.lat);
+    if (ground == null || !Number.isFinite(ground)) {
+      waitingForDem = true;
+      massStamp = '';
+      suppressStock(map, zoom, true);
+      roadWaitTries += 1;
+      schedule(map, roadWaitTries < 16 ? 350 : 900);
+      return;
+    }
+  }
   const local = centerInLongmont(center.lng, center.lat);
   const surface = local && zoom >= STREET_MIN_ZOOM ? longmontPavementLayers(map, painted, zoom) : null;
+  const roadStarted = performance.now();
   let roads = roadsOn && zoom >= STREET_MIN_ZOOM ? buildRoads(map, painted, ex, center.lng, center.lat) : emptyRoads();
+  perfMark('city-roads', performance.now() - roadStarted, `fills=${roads.fills.length}`);
   const nightPaint = painted >= 0.35;
   if (roads.fills.length) heldRoads = { night: nightPaint, roads };
   else if (heldRoads && heldRoads.night === nightPaint && zoom >= STREET_MIN_ZOOM) roads = heldRoads.roads;
   const roadsDrawing = roads.fills.length > 0 && !roads.missedDem;
+  trailsLive = roads.trails.length > 0;
   if (surface?.pending || (zoom >= STREET_MIN_ZOOM && !roadsDrawing)) waitingForDem = true;
   else waitingForDem = false;
-  // Hide the stock stroke only once a ribbon is actually on the mesh.
+  // Lots and ribbons can miss the first pass while the camera tile is still
+  // seating. A short retry lets that seat finish. Rebuilding every frame kept
+  // the west view from seating towers.
+  // Once the ribbons are up, a pending lot seat must not rebuild the whole
+  // city every second. That rebuild hid the streets again on the production page.
+  const stillWaiting = roadsOn && zoom >= STREET_MIN_ZOOM && !roadsDrawing;
+  if (stillWaiting) {
+    roadWaitTries += 1;
+    massStamp = '';
+    schedule(map, roadWaitTries < 16 ? 450 : 1200);
+  } else if (surface?.pending && !getCityDeckLayers().some((layer) => layer.id === 'tpl-lm-lot')) {
+    roadWaitTries = 0;
+    massStamp = '';
+    schedule(map, 900);
+  } else {
+    roadWaitTries = 0;
+  }
+  const surfaceLayers = surface?.layers?.length
+    ? surface.layers
+    : getCityDeckLayers().filter((layer) => layer.id === 'tpl-lm-lot');
+  // Publish the ribbons before the building pass. The far-building job used to
+  // return early after the stock stroke was hidden, and the overlay never
+  // received tpl-road-fill-surface.
+  if (zoom >= STREET_MIN_ZOOM && (roads.fills.length || surfaceLayers.length)) {
+    publishDrapedRoads(map, roads, surfaceLayers, painted, zoom);
+  }
+  // Hide the stock stroke only once a ribbon is actually on the bridge.
   // An empty ribbon set used to leave the foothills with no roads at all.
   // Roads off hides both the ribbons and the stock stroke.
-  suppressStock(map, zoom, roadsOn && roads.fills.length === 0);
-  const surfaceLayers = surface?.layers ?? [];
+  suppressStock(map, zoom, stockHeldUntilRibbons());
   if (zoom < STREET_MIN_ZOOM) {
     syncCorridors(map, zoom, [], center.lng, center.lat);
     syncSeats(map, []);
@@ -730,11 +1164,13 @@ function publishMasses(map: MapLibreMap, night: number): void {
     waitingForDem = false;
   } else waitingForDem = true;
   const showMasses = buildingsOn && zoom >= MASS_MIN_ZOOM && !BUILDING_FACADE_TEXTURE;
-  if (showMasses) stockRoadNames(map, false);
+  if (labelsOn && streetNamesPublished()) stockRoadNames(map, false);
+  else if (!labelsOn || !streetNamesPublished()) stockRoadNames(map, true);
   if (!showMasses) {
-    stockRoadNames(map, true);
-    hideFlatFootprints(map, false);
-    const layers = [...surfaceLayers, ...roadLayers(roads, center.lat, night, zoom), ...skylineDeck(map, night)];
+    if (!streetNamesPublished()) stockRoadNames(map, true);
+    hideFlatFootprints(map, !buildingsOn);
+    const labels = labelsOn && zoom >= STREET_MIN_ZOOM ? streetNameLayer(map, zoom) : null;
+    const layers = [...surfaceLayers, ...roadLayers(roads, center.lat, night, zoom), ...(labels ? [labels] : []), ...skylineDeck(map, night)];
     if (!layers.length && emptyTries < 8) {
       emptyTries += 1;
       massStamp = '';
@@ -746,10 +1182,23 @@ function publishMasses(map: MapLibreMap, night: number): void {
     return;
   }
   if (farBusy) {
+    // The ribbons are already on the bridge. The running far job keeps its
+    // buildings and asks for another pass when it finishes.
     farAgain = true;
     massStamp = '';
+    schedule(map, 160);
     return;
   }
+  // A terrain tile arriving after the streets are up only needs the ribbons
+  // reseated. Rebuilding every far mass froze the production street camera.
+  if (roadReseatOnly && roadRibbonsDrawn()) {
+    roadReseatOnly = false;
+    publishDrapedRoads(map, roads, surfaceLayers, painted, zoom);
+    massStamp = viewKey;
+    perfMark('city-scene', performance.now() - cityStarted, 'road-reseat');
+    return;
+  }
+  roadReseatOnly = false;
   const canvas = map.getCanvas();
   const labelSize = cssLabelSize(
     canvas?.clientWidth || 0,
@@ -811,8 +1260,11 @@ function publishMasses(map: MapLibreMap, night: number): void {
   // That box is not the town. Fall back to the disk around the camera.
   const boxOk = boundsContain(frame.getWest(), frame.getSouth(), frame.getEast(), frame.getNorth(), center.lng, center.lat);
   const reach = visibleMassRadiusM(zoom, map.getPitch(), center.lat, labelSize.width, labelSize.height);
+  const pitched = map.getPitch() >= 20;
   const inFrame = (lng: number, lat: number) => {
-    if (!boxOk) return meters(center.lng, center.lat, lng, lat) <= reach;
+    // A pitched unproject can shrink the bounds short of the far streets.
+    // The visible-radius disk is the ground the camera actually sees.
+    if (!boxOk || pitched) return meters(center.lng, center.lat, lng, lat) <= reach;
     return lng >= west && lng <= east && lat >= south && lat <= north;
   };
   const lakes: LngLat[][] = [];
@@ -860,7 +1312,10 @@ function publishMasses(map: MapLibreMap, night: number): void {
   const near = chooseNear(candidates, nearRadius, NEAR_CAP, nearHold);
   nearHold = new Set(near.map((item) => item.key));
   const nearKeys = new Set(nearHold);
-  const farItems = candidates.filter((item) => !nearKeys.has(item.key));
+  const farItems = candidates
+    .filter((item) => !nearKeys.has(item.key))
+    .sort((a, b) => a.dist - b.dist)
+    .slice(0, 8000);
   const slices: Slice[] = [];
   const roofs: Roof[] = [];
   const edges: Edge[] = [];
@@ -870,15 +1325,18 @@ function publishMasses(map: MapLibreMap, night: number): void {
     const graded = seatFootprint(item.ring, terrain);
     const point = graded ? graded.padElev : seatOnTerrain(item.center[0], item.center[1], terrain);
     if (point == null) continue;
-    const { lift, height } = heightOf(item.props);
-    const base = point + lift + BUILDING_CLEAR_M;
-    const spill = spillAt(item.center[0], item.center[1]);
+    const baseSpill = spillAt(item.center[0], item.center[1]);
     const open = item.ring.length > 1 && item.ring[0][0] === item.ring[item.ring.length - 1][0] && item.ring[0][1] === item.ring[item.ring.length - 1][1]
       ? item.ring.slice(0, -1)
       : item.ring;
+    const sized = heightOf(item.props);
+    let height = sized.height;
+    const lift = sized.lift;
+    if (!Number.isFinite(Number(item.props?.render_height)) && ringIsRound(open) && height < 18) height = 18;
+    const base = point + lift + BUILDING_CLEAR_M;
     const verts = simplifyFootprint(open, 48);
     if (verts.length < 3) continue;
-    for (const band of wallBands(height, night, spill)) {
+    for (const band of wallBands(height, night, baseSpill)) {
       slices.push({
         ring: verts.map(([lng, lat]) => [lng, lat, base + band.fromM]),
         height: band.heightM + 0.08,
@@ -924,7 +1382,7 @@ function publishMasses(map: MapLibreMap, night: number): void {
       opacity: row.opacity,
     });
   }
-  stockRoadNames(map, false);
+  if (labelsOn && (streetLabels.length > 0 || streetNamesPublished())) stockRoadNames(map, false);
   const epoch = `${ex.toFixed(2)}|${night.toFixed(1)}|${terrainRevision()}`;
   if (epoch !== farEpoch) {
     farMesh = new Map();
@@ -944,10 +1402,99 @@ function publishMasses(map: MapLibreMap, night: number): void {
         return;
       }
     }
-    hideFlatFootprints(map, slices.length + rows.length > 0);
+    if (!buildingsOn) {
+      hideFlatFootprints(map, true);
+      const labels = labelsOn && zoom >= STREET_MIN_ZOOM ? streetNameLayer(map, zoom) : null;
+      const keptLots = surfaceLayers.length
+        ? surfaceLayers
+        : getCityDeckLayers().filter((layer) => layer.id === 'tpl-lm-lot');
+      setCityDeckLayers([
+        ...keptLots,
+        ...roadLayers(heldRoads && heldRoads.night === (painted >= 0.35) ? heldRoads.roads : roads, center.lat, night, zoom),
+        ...(labels ? [labels] : []),
+        ...skylineDeck(map, night),
+      ]);
+      return;
+    }
+    const volumeOn = Boolean(map.getLayer(BUILDING_VOLUME_ID));
+    hideFlatFootprints(map, volumeOn);
+    const drawnRoads = heldRoads && heldRoads.night === (painted >= 0.35) ? heldRoads.roads : roads;
+    // The far job captured the lot layers from the pass that started it. A later
+    // seat can publish the lots, and this emit must not wipe them.
+    const drawnLots = surfaceLayers.length
+      ? surfaceLayers
+      : getCityDeckLayers().filter((layer) => layer.id === 'tpl-lm-lot');
+    const masses = volumeOn ? [] : [
+      new PolygonLayer<FarMass>({
+        id: 'tpl-building-far',
+        data: rows,
+        extruded: true,
+        filled: true,
+        stroked: false,
+        wireframe: false,
+        pickable: true,
+        material: { ...farBuildingMaterial(night), ambient: shadeAmbient(farBuildingMaterial(night).ambient) },
+        getPolygonOffset: () => [-1, -1],
+        getPolygon: (row) => row.ring,
+        getElevation: (row) => row.height,
+        getFillColor: () => xrayBuildingColor(farColor),
+      }),
+      new PolygonLayer<FarMass>({
+        id: 'tpl-building-far-roof',
+        data: rows,
+        extruded: false,
+        filled: true,
+        stroked: false,
+        pickable: false,
+        material: { ...farBuildingMaterial(night), ambient: shadeAmbient(farBuildingMaterial(night).ambient) },
+        getPolygonOffset: () => [-2, -2],
+        getPolygon: (row) => row.ring.map(([lng, lat, z]) => [lng, lat, z + row.height]),
+        getFillColor: () => xrayBuildingColor(farRoofColor(night)),
+      }),
+      new PolygonLayer<Slice>({
+        id: 'tpl-building-mass',
+        data: slices,
+        extruded: true,
+        filled: true,
+        stroked: false,
+        wireframe: false,
+        pickable: true,
+        material: { ...buildingMaterial(night), ambient: shadeAmbient(buildingMaterial(night).ambient) },
+        getPolygonOffset: () => [-1, -1],
+        getPolygon: (row) => row.ring,
+        getElevation: (row) => row.height,
+        getFillColor: (row) => xrayBuildingColor(row.color),
+      }),
+      new PolygonLayer<Roof>({
+        id: 'tpl-building-roof',
+        data: roofs,
+        extruded: false,
+        filled: true,
+        stroked: true,
+        pickable: false,
+        material: { ...buildingMaterial(night), ambient: shadeAmbient(buildingMaterial(night).ambient) },
+        getPolygonOffset: () => [-2, -2],
+        getPolygon: (row) => row.ring,
+        getFillColor: (row) => xrayBuildingColor(row.color),
+        getLineColor: (row) => row.edge,
+        getLineWidth: 1.25,
+        lineWidthUnits: 'pixels',
+        lineWidthMinPixels: 1,
+      }),
+      new PathLayer<Edge>({
+        id: 'tpl-building-edge',
+        data: edges,
+        pickable: false,
+        getPath: (row) => row,
+        getColor: edge,
+        getWidth: 1.15,
+        widthUnits: 'pixels',
+        widthMinPixels: 1,
+      }),
+    ];
     setCityDeckLayers([
-      ...surfaceLayers,
-      ...roadLayers(roads, center.lat, night, zoom),
+      ...drawnLots,
+      ...roadLayers(drawnRoads, center.lat, night, zoom),
       ...skylineDeck(map, night),
       new TextLayer<StreetGlyph>({
         id: 'tpl-street-names',
@@ -967,76 +1514,11 @@ function publishMasses(map: MapLibreMap, night: number): void {
         getTextAnchor: 'middle',
         getAlignmentBaseline: 'center',
         parameters: {
-          depthCompare: 'less-equal',
-          depthWriteEnabled: true,
+          depthCompare: 'always',
+          depthWriteEnabled: false,
         },
       }),
-      new PolygonLayer<FarMass>({
-        id: 'tpl-building-far',
-        data: rows,
-        extruded: true,
-        filled: true,
-        stroked: false,
-        wireframe: false,
-        pickable: false,
-        material: farBuildingMaterial(night),
-        getPolygonOffset: () => [-1, -1],
-        getPolygon: (row) => row.ring,
-        getElevation: (row) => row.height,
-        getFillColor: () => xrayBuildingColor(farColor),
-      }),
-      new PolygonLayer<FarMass>({
-        id: 'tpl-building-far-roof',
-        data: rows,
-        extruded: false,
-        filled: true,
-        stroked: false,
-        pickable: false,
-        material: farBuildingMaterial(night),
-        getPolygonOffset: () => [-2, -2],
-        getPolygon: (row) => row.ring.map(([lng, lat, z]) => [lng, lat, z + row.height]),
-        getFillColor: () => xrayBuildingColor(farRoofColor(night)),
-      }),
-      new PolygonLayer<Slice>({
-        id: 'tpl-building-mass',
-        data: slices,
-        extruded: true,
-        filled: true,
-        stroked: false,
-        wireframe: false,
-        pickable: false,
-        material: buildingMaterial(night),
-        getPolygonOffset: () => [-1, -1],
-        getPolygon: (row) => row.ring,
-        getElevation: (row) => row.height,
-        getFillColor: (row) => xrayBuildingColor(row.color),
-      }),
-      new PolygonLayer<Roof>({
-        id: 'tpl-building-roof',
-        data: roofs,
-        extruded: false,
-        filled: true,
-        stroked: true,
-        pickable: false,
-        material: buildingMaterial(night),
-        getPolygonOffset: () => [-2, -2],
-        getPolygon: (row) => row.ring,
-        getFillColor: (row) => xrayBuildingColor(row.color),
-        getLineColor: (row) => row.edge,
-        getLineWidth: 1.25,
-        lineWidthUnits: 'pixels',
-        lineWidthMinPixels: 1,
-      }),
-      new PathLayer<Edge>({
-        id: 'tpl-building-edge',
-        data: edges,
-        pickable: false,
-        getPath: (row) => row,
-        getColor: edge,
-        getWidth: 1.15,
-        widthUnits: 'pixels',
-        widthMinPixels: 1,
-      }),
+      ...masses,
     ]);
   };
   const visibleFar = () => {
@@ -1072,7 +1554,7 @@ function publishMasses(map: MapLibreMap, night: number): void {
   let index = 0;
   let missed = 0;
   const step = () => {
-    if (job !== farJob || !sceneOn) {
+    if (job !== farJob || !sceneOn || !buildingsOn) {
       farBusy = false;
       return;
     }
@@ -1089,7 +1571,8 @@ function publishMasses(map: MapLibreMap, night: number): void {
       window.setTimeout(step, 140);
       return;
     }
-    const end = Math.min(pending.length, index + 24);
+    const sliceStarted = performance.now();
+    const end = Math.min(pending.length, index + 12);
     for (; index < end; index++) {
       const item = pending[index];
       const point = seatOnTerrain(item.center[0], item.center[1], terrain);
@@ -1109,6 +1592,11 @@ function publishMasses(map: MapLibreMap, night: number): void {
         ring: verts.map(([lng, lat]) => [lng, lat, point + lift + BUILDING_CLEAR_M]),
         height,
       });
+      // Keep the page answering while the far masses seat. The streets are already drawn.
+      if (performance.now() - sliceStarted > 8) {
+        index += 1;
+        break;
+      }
     }
     if (index < pending.length) {
       if (index % 240 === 0) emit(visibleFar());
@@ -1146,8 +1634,9 @@ function refresh(map: MapLibreMap): void {
   if (!sceneOn || !map.getStyle()) return;
   try {
     dropPixelStreets(map);
-    suppressStock(map, map.getZoom());
-    if (buildingsOn && map.getZoom() >= MASS_MIN_ZOOM && !BUILDING_FACADE_TEXTURE) stockRoadNames(map, false);
+    suppressStock(map, map.getZoom(), stockHeldUntilRibbons());
+    if (labelsOn && streetNamesPublished()) stockRoadNames(map, false);
+    else stockRoadNames(map, true);
     legibleRoadNames(map);
     const center = map.getCenter();
     requestHorizon(center.lng, center.lat, () => schedule(map, 80));
@@ -1177,9 +1666,13 @@ function hook(map: MapLibreMap): void {
   host.__tplCityHooked = true;
   watchTerrainLoads(map);
   subscribeTerrainRevision(() => {
-    massStamp = '';
-    farEpoch = '';
-    if (sceneOn) schedule(map, 40);
+    if (!roadRibbonsDrawn()) {
+      massStamp = '';
+      farEpoch = '';
+    }
+    // A tile burst used to restart the full ribbon build immediately. Once the
+    // streets are up, wait for the burst to finish so the seated roads stay up.
+    if (sceneOn) schedule(map, roadRibbonsDrawn() ? 480 : 40);
   });
   subscribeCityRefresh(() => {
     massStamp = '';
@@ -1210,7 +1703,7 @@ function hook(map: MapLibreMap): void {
     const hide = map.getZoom() >= STREET_MIN_ZOOM;
     if (hide === stockHidden) return;
     stockHidden = hide;
-    suppressStock(map, map.getZoom());
+    suppressStock(map, map.getZoom(), stockHeldUntilRibbons());
   });
   map.on('sourcedata', (event) => {
     if (!sceneOn) return;
@@ -1225,8 +1718,12 @@ function hook(map: MapLibreMap): void {
     if (update.sourceId === terrainId) {
       pendingResample = false;
       waitingForDem = false;
-      massStamp = '';
-      farEpoch = '';
+      // Once the ribbons are up, a terrain tile must not throw the seated
+      // buildings away. The camera pass reseats after the tile burst settles.
+      if (!roadRibbonsDrawn()) {
+        massStamp = '';
+        farEpoch = '';
+      }
     }
     if (update.sourceDataType && update.sourceDataType !== 'content') return;
     if (update.sourceId === 'openmaptiles') massStamp = '';
@@ -1249,7 +1746,7 @@ export function syncCityScene(map: MapLibreMap, night = nightT, fromLighting = f
   hook(map);
   try {
     dropPixelStreets(map);
-    suppressStock(map, map.getZoom());
+    suppressStock(map, map.getZoom(), stockHeldUntilRibbons());
   } catch (err) {
     console.warn('[city] streets skipped', err);
   }
@@ -1258,8 +1755,12 @@ export function syncCityScene(map: MapLibreMap, night = nightT, fromLighting = f
 
 export function setCityBuildings(map: MapLibreMap, on: boolean): void {
   buildingsOn = on;
+  if (!on) farJob += 1;
+  setBuildingVolumeVisible(on);
+  try { syncBuildingVolume(map, nightT); } catch { /* vector tiles still loading */ }
   notifyFilters();
   if (!sceneOn) return;
+  massStamp = '';
   schedule(map, 0);
 }
 
@@ -1293,11 +1794,16 @@ export function clearCityScene(map: MapLibreMap): void {
   farEpoch = '';
   if (timer) window.clearTimeout(timer);
   timer = 0;
+  if (reseatTimer) window.clearTimeout(reseatTimer);
+  reseatTimer = 0;
+  roadReseatOnly = false;
+  cameraStamp = '';
   massStamp = '';
   corridorRev = -1;
   pendingResample = false;
   waitingForDem = false;
   emptyTries = 0;
+  roadWaitTries = 0;
   seatStamp = '';
   setCityDeckLayers([]);
   try { clearPeakLayer(map); } catch { /* style already gone */ }

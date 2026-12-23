@@ -198,7 +198,9 @@ async function loadFeed(path: string): Promise<FeedPayload> {
 
 export function useLiveMapLayers(mapRef: RefObject<MlMap | null>, mapLoaded: boolean) {
   const [on, setOn] = useState<Record<string, boolean>>({
-    outages: true, alerts: true, fires: true, psps: true, drought: true, stress: true,
+    // Drought and balancing-authority fills cover whole regions. Leave them off
+    // so the night basemap stays one dark ground; the panel can turn them on.
+    outages: true, alerts: true, fires: true, psps: true, drought: false, stress: false,
   });
   const [rows, setRows] = useState<LiveLayerRow[]>([
     rowShell("outages", "Outages", "#F08A24", "ODIN, Xcel, and PG&E, about every 5 minutes."),

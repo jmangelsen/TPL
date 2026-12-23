@@ -260,7 +260,7 @@ function massView(map: MapLibreMap): ViewBounds {
     south: center.lat - dLat,
     north: center.lat + dLat,
   };
-  if (!boundsContain(bounds.getWest(), bounds.getSouth(), bounds.getEast(), bounds.getNorth(), center.lng, center.lat)) {
+  if (map.getPitch() >= 20 || !boundsContain(bounds.getWest(), bounds.getSouth(), bounds.getEast(), bounds.getNorth(), center.lng, center.lat)) {
     return disk;
   }
   const view = {

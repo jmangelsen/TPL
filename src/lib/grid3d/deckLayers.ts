@@ -3,6 +3,7 @@ import { PathLayer, PolygonLayer, ScatterplotLayer } from '@deck.gl/layers';
 import { ScenegraphLayer, SimpleMeshLayer } from '@deck.gl/mesh-layers';
 import { GRID3D_LAYER_IDS } from './ids';
 import { buildModelMesh, modelAsset, type ModelKind } from './gltf';
+import { markStaysLocal, towerMarks } from './towerMark';
 import { detailFade } from './lod';
 import { plantRgba, plantShadeRgba } from './styleAdapter';
 import { STANDARD_MATERIAL } from '../seating';
@@ -126,15 +127,19 @@ const PANEL_MESH = (() => {
   };
 })();
 
-/** Screen pixels for a conductor whose width is given in meters. Clamped so a close view stays about 1–5 px. */
+/** Screen pixels for a conductor whose width is given in meters. Clamped so a close view stays a line, not a band. */
 export function conductorPixels(widthM: number, lat: number, zoom: number): number {
   const mpp = (156543.03392 * Math.cos((lat * Math.PI) / 180)) / 2 ** zoom;
-  if (!Number.isFinite(mpp) || mpp <= 0) return 1.5;
-  return Math.min(5, Math.max(1.15, widthM / mpp));
+  if (!Number.isFinite(mpp) || mpp <= 0) return 2;
+  return Math.min(5, Math.max(1.8, widthM / mpp));
 }
 
 const towerPosition = (row: SeatedTower) => row.position;
-const towerScale = (row: SeatedTower) => [row.scale, row.scale, row.scale] as [number, number, number];
+
+/** Mapped height only. Readability is contrast and member weight, not a screen-size boost. */
+function towerScale(row: SeatedTower): [number, number, number] {
+  return [row.scale, row.scale, row.scale];
+}
 const towerColor = (row: SeatedTower) => row.color;
 const towerOrientation = (row: SeatedTower): [number, number, number] => [0, row.heading, 0];
 const wireGlowWidth = (row: SeatedWire) => conductorWorldMeters(row.width) * 1.4;
@@ -169,6 +174,26 @@ export function staticGridLayers(scene: SeatedScene, zoom = 16, palette: PlantPa
     monopole: GRID3D_LAYER_IDS.towerMonopole,
     'h-frame': GRID3D_LAYER_IDS.towerHframe,
   };
+  // Billboard member lines keep a far tower readable. Once the 3D model is
+  // large enough to read, the same strokes draw a second flat tower on top of it.
+  const marks = zoom >= 14
+    ? []
+    : scene.towers.flatMap((tower) => towerMarks(tower).filter(markStaysLocal).map((path) => ({ path, color: tower.color })));
+  if (marks.length) {
+    layers.push(new PathLayer<{ path: [number, number, number][]; color: [number, number, number, number] }>({
+      id: 'tpl-grid3d-tower-mark',
+      data: marks,
+      pickable: false,
+      billboard: true,
+      widthUnits: 'pixels',
+        widthMinPixels: 2.6,
+        widthMaxPixels: 3.4,
+        getPath: (row) => row.path,
+        getColor: () => [168, 174, 182, 230],
+        getWidth: 2.8,
+      opacity: fade,
+    }));
+  }
   for (const [kind, rows] of byKind) {
     const id = towerLayerId[kind];
     if (!id || !rows.length) continue;
@@ -178,13 +203,14 @@ export function staticGridLayers(scene: SeatedScene, zoom = 16, palette: PlantPa
       getColor: towerColor,
       getOrientation: towerOrientation,
       opacity: fade,
+      lighting: 'flat',
     }));
   }
 
   if (scene.wires.length) {
     const lat = scene.wires[0]?.path[0]?.[1] ?? 39;
     const widthScale = Math.cos((lat * Math.PI) / 180);
-    if (zoom >= 15.5) {
+    if (zoom >= 12) {
       layers.push(new PathLayer<SeatedWire>({
         id: GRID3D_LAYER_IDS.wireGlow,
         data: scene.wires,
@@ -194,8 +220,8 @@ export function staticGridLayers(scene: SeatedScene, zoom = 16, palette: PlantPa
         capRounded: false,
         widthUnits: 'meters',
         widthScale,
-        widthMinPixels: 0.35,
-        widthMaxPixels: 2.6,
+        widthMinPixels: 1.2,
+        widthMaxPixels: 3.2,
         getPath: wirePath,
         getColor: wireGlowColor,
         getWidth: wireGlowWidth,
@@ -212,8 +238,8 @@ export function staticGridLayers(scene: SeatedScene, zoom = 16, palette: PlantPa
       capRounded: false,
       widthUnits: 'meters',
       widthScale,
-      widthMinPixels: 0.9,
-      widthMaxPixels: 2.1,
+      widthMinPixels: 2.6,
+      widthMaxPixels: 4.2,
       getPath: wirePath,
       getColor: wireColor,
       getWidth: wireMeterWidth,
@@ -322,6 +348,8 @@ function modelLayer<T extends Pickable>(
     getColor: ((row: T) => [number, number, number, number]) | [number, number, number, number];
     getOrientation: ((row: T) => [number, number, number]) | [number, number, number];
     opacity?: number;
+    /** Flat keeps steel at the authored color. PBR night light was crushing the lattice to the ground. */
+    lighting?: 'flat' | 'pbr';
   },
 ): ScenegraphLayer<T> {
   return new ScenegraphLayer<T>({
@@ -330,9 +358,7 @@ function modelLayer<T extends Pickable>(
     scenegraph: modelAsset(model),
     pickable: true,
     opacity: accessors.opacity ?? 1,
-    // PBR so a deck LightingEffect (sun, ambient, night) shades the mesh.
-    // The glTF base color stays white and getColor tints it.
-    _lighting: 'pbr',
+    _lighting: accessors.lighting ?? 'pbr',
     sizeScale: 1,
     onError: (error: Error) => {
       console.error(`[grid3d] model ${id}`, error);

@@ -2,13 +2,16 @@ import { terrariumDecode, terrariumEncode } from '../seating.ts';
 import { patchTerrariumRgba, tileLngLat, type TerrainCorridor } from './gradeDem.ts';
 import {
   HIGHWAY_MAX_GRADE,
+  ROAD_CLEAR_M,
   STREET_MAX_GRADE,
   groundMeters,
   maxDrawnGrade,
   maxGradeForClass,
+  raiseProfileToTerrain,
   ribbonQuads,
   bridgeDeck,
   coveredRoadRuns,
+  densifyProfile,
   overlapEnds,
   smoothRoadProfile,
 } from './roadGrade.ts';
@@ -228,6 +231,16 @@ function eastLine(lng: number, lat: number, count: number, stepM: number): [numb
   assert(runs.length === 2, 'a DEM hole splits the road instead of dropping it');
   const across = runs.some((run) => run[0].lng < line[4][0] && run[run.length - 1].lng > line[7][0]);
   assert(!across, 'the hole is not bridged');
+}
+
+{
+  const line = eastLine(-105.11, 40.152, 4, 12).map((point, index) => ({ lng: point[0], lat: point[1], z: 1510 + index }));
+  const dense = densifyProfile(line, 4);
+  assert(dense.length > line.length, 'a 12 m segment is split before the ribbon is built');
+  const raised = raiseProfileToTerrain(dense, () => 1516, 6);
+  assert(raised.every((sample) => sample.z >= 1516 + ROAD_CLEAR_M - 0.001), 'the ribbon rises above terrain that sits over the grade line');
+  const held = raiseProfileToTerrain(dense, () => 1500, 6);
+  assert(held.every((sample, index) => Math.abs(sample.z - dense[index].z) < 0.001), 'terrain below the grade line does not pull the road down');
 }
 
 console.log('road grade tests passed');
